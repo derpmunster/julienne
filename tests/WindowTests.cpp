@@ -132,8 +132,10 @@ void testEverything (const juce::File& file, float scale)
     Window w (s, tools);
     s.onChange = [&] { w.refresh(); };
     w.setTopLeftPosition (60, 60);
+    w.setAlwaysOnTop (true);                    // on a small screen the taskbar would catch some of the clicks
     w.addToDesktop (0);
     w.setVisible (true);
+    w.toFront (false);
     pump (100);
     Mouse m (w);
     auto& board = dynamic_cast<Board&> (m.find ("board"));
