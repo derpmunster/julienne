@@ -272,13 +272,13 @@ void SliceVoice::playRecording (float* left, float* right, int n, double step, f
     {
         // Before the first hit of a repeating loop comes the end of the loop.
         const double at = repeating && recording < first ? recording + (last - first) : recording;
-        const int full = (int) std::floor (at);
-        const float* taps = kernel.at (at - full);
+        const int frame = (int) std::floor (at);
+        const float* taps = kernel.at (at - frame);
         float l = 0.0f, r = 0.0f;
 
-        if (full >= Kernel::before && full + Kernel::points / 2 + 1 < audio.frames)
+        if (frame >= Kernel::before && frame + Kernel::points / 2 + 1 < audio.frames)
         {
-            const size_t k = (size_t) full * (size_t) audio.channels;
+            const size_t k = (size_t) frame * (size_t) audio.channels;
             if (audio.is16Bit())
                 audio.channels == 2 ? Kernel::read<2> (audio.pcm16.data() + k, taps, l, r) : Kernel::read<1> (audio.pcm16.data() + k, taps, l, r);
             else
@@ -289,8 +289,8 @@ void SliceVoice::playRecording (float* left, float* right, int n, double step, f
         else
             for (int k = 0; k < Kernel::points; ++k)
             {
-                l += taps[k] * audio.at (0, full - Kernel::before + k);
-                r += taps[k] * audio.at (1, full - Kernel::before + k);
+                l += taps[k] * audio.at (0, frame - Kernel::before + k);
+                r += taps[k] * audio.at (1, frame - Kernel::before + k);
             }
 
         left[i] += l * gain;
