@@ -282,6 +282,14 @@ void render (Sound& s, double seconds)
     }
 }
 
+/** As FL reads it: a float, whatever the C++ header says. */
+float volumeOf (const TNoteParams& n)
+{
+    float volume;
+    std::memcpy (&volume, &n.Vol, sizeof (volume));
+    return volume;
+}
+
 void setTempo (float bpm)
 {
     int value;
@@ -455,8 +463,12 @@ int main (int argc, char** argv)
     check (waitFor ([&] { return host.dumps > 0; }), "it loads and writes its pattern to the Piano roll by itself");
     bool right = host.pianoRoll.size() == 16;
     for (size_t i = 0; i < host.pianoRoll.size(); ++i)
-        right = right && host.pianoRoll[i].Position == (int) i * 48 && host.pianoRoll[i].Length == 48 && host.pianoRoll[i].Note == 60 + (int) i && host.pianoRoll[i].Vol == 100;
+        right = right && host.pianoRoll[i].Position == (int) i * 48 && host.pianoRoll[i].Length == 48 && host.pianoRoll[i].Note == 60 + (int) i;
     check (right, "%d notes, each on its 1/8 and on its own key", (int) host.pianoRoll.size());
+    bool audible = true;
+    for (const TNoteParams& n : host.pianoRoll)
+        audible = audible && std::abs (volumeOf (n) - 100.0f / 128.0f) < 1.0e-6f;
+    check (audible, "at the volume of a note drawn by hand (%.2f)", volumeOf (host.pianoRoll.front()));
     check (nameOf (FPN_Semitone, 60) == "Slice 1" && nameOf (FPN_Semitone, 75) == "Slice 16" && nameOf (FPN_Semitone, 76).empty() && nameOf (FPN_Semitone, 59) == "Whole loop" && host.names > 0,
            "the keys have names: %s, %s", nameOf (FPN_Semitone, 59).c_str(), nameOf (FPN_Semitone, 60).c_str());
     check (host.dirty > 0, "FL knows that the project has changed");
@@ -475,7 +487,7 @@ int main (int argc, char** argv)
             at = start;
             if (playing >= 0 && host.notes[(size_t) playing]->alive)
                 plug->Voice_Release (host.notes[(size_t) playing]->handle);
-            playing = host.start (n.Note);
+            playing = host.start (n.Note, volumeOf (n));
         }
         render (out, 480.0 / bpm - at + 0.2);
         plug->Voice_Release (host.notes[(size_t) playing]->handle);

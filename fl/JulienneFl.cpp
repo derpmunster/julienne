@@ -351,7 +351,11 @@ private:
             TNoteParams note {};
             note.Position = start;
             note.Length = std::max (1, end - start);
-            note.Vol = 100;
+            // The C++ header calls this an int, but FL reads a float from 0 to 1, as its Delphi header says.
+            // This is the volume of a note drawn by hand.
+            const float volume = 100.0f / 128.0f;
+            static_assert (sizeof (note.Vol) == sizeof (volume));
+            std::memcpy (&note.Vol, &volume, sizeof (volume));
             note.Note = (short) pattern[i].key;
             std::memcpy (block.data() + offsetof (TNotesParams, NoteParams) + i * sizeof (TNoteParams), &note, sizeof (note));
         }
