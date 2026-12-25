@@ -36,17 +36,26 @@ struct Shape
     float decay = 0.0f;         // seconds from there back to silence; 0 = it stays
     bool reverse = false;
 
-    /** A straight line up, then a fall that is fast at first, as a struck sound's, and really arrives at zero. */
+    /** -1..1. 0 is a straight line; above it the change is fast at first, below it fast at the end.
+        The standard decay falls as a struck sound does. */
+    float attackCurve = 0.0f, decayCurve = 0.5f;
+
+    /** Starts at silence and really arrives there again. */
     double gainAt (double seconds) const noexcept
     {
         if (seconds < attack)
-            return seconds / attack;
+            return bend (seconds / attack, attackCurve);
         if (decay <= 0.0f)
             return 1.0;
-        const double rest = std::exp (-steepness);
-        return std::max (0.0, (std::exp (-steepness * (seconds - attack) / decay) - rest) / (1.0 - rest));
+        return 1.0 - bend (std::min (1.0, (seconds - attack) / decay), decayCurve);
     }
-    static constexpr double steepness = 5.0;
+
+    /** From 0 to 1 as x does. */
+    static double bend (double x, double curve) noexcept
+    {
+        const double k = 10.0 * curve;
+        return std::abs (k) < 1.0e-3 ? x : std::expm1 (-k * x) / std::expm1 (-k);
+    }
 
     bool operator== (const Shape&) const = default;
 };

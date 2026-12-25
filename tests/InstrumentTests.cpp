@@ -307,11 +307,24 @@ void testShapes()
         }
     };
 
+    bool right = true;
+    for (float c : { -1.0f, -0.4f, 0.0f, 0.4f, 1.0f })
+    {
+        const Shape s { 0.1f, 0.2f, false, c, c };
+        right = right && s.gainAt (0.0) == 0.0 && std::abs (s.gainAt (0.0999999) - 1.0) < 1.0e-3 && std::abs (s.gainAt (0.1) - 1.0) < 1.0e-6
+                && std::abs (s.gainAt (0.3)) < 1.0e-6 && s.gainAt (9.0) <= 1.0e-9
+                && (c > 0.0f) == (s.gainAt (0.05) > 0.5001) && (c > 0.0f) == (s.gainAt (0.2) < 0.4999)
+                && (c < 0.0f) == (s.gainAt (0.05) < 0.4999) && (c < 0.0f) == (s.gainAt (0.2) > 0.5001);
+        for (int k = 0; k < 300; ++k)
+            right = right && (k < 100) == (s.gainAt ((k + 1) * 0.001) > s.gainAt (k * 0.001));
+    }
+    check (right, "curves bend the line both ways, and it still starts at silence, reaches full level and ends in silence");
+
     for (double bpm : { 120.0, 80.0 })
     {
         set (1, {});
         const Output plain = play (1, bpm, 22050);
-        const Shape shape { 0.05f, 0.2f, false };
+        const Shape shape { 0.05f, 0.2f, false, -0.5f, 0.5f };
         set (1, shape);
         const Output shaped = play (1, bpm, 22050, 177);
         double worst = 0.0;

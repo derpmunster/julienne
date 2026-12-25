@@ -105,7 +105,7 @@ public:
     void fileDragExit (const juce::StringArray&) override { view.setDropping (false); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
-    static constexpr int width = 900, height = 440;
+    static constexpr int width = 900, height = 452;
 
 private:
     void timerCallback() override { showPlaying(); }
@@ -119,7 +119,7 @@ private:
 
     juce::TextButton load { "Load" }, half { juce::String::fromUTF8 ("\xc2\xbd") }, twice { juce::String::fromUTF8 ("\xc3\x97" "2") },
                      dump { "Dump to Piano roll" }, byItself { "Auto-dump" }, reverse { "Reverse" };
-    juce::Slider bpm, punch, slices, attack, decay;
+    juce::Slider bpm, punch, slices, attack, attackCurve, decay, decayCurve;
     juce::Rectangle<int> shapeName;
     int selected = Session::allSlices;                      // what attack, decay and reverse work on
     WaveView view;

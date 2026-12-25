@@ -252,6 +252,16 @@ void Session::setReverse (int slice, bool on)
     shape (slice, [=] (Shape& s) { s.reverse = on; });
 }
 
+void Session::setAttackCurve (int slice, float curve)
+{
+    shape (slice, [=] (Shape& s) { s.attackCurve = juce::jlimit (-1.0f, 1.0f, curve); });
+}
+
+void Session::setDecayCurve (int slice, float curve)
+{
+    shape (slice, [=] (Shape& s) { s.decayCurve = juce::jlimit (-1.0f, 1.0f, curve); });
+}
+
 //==============================================================================
 namespace
 {
@@ -264,6 +274,8 @@ juce::ValueTree toProject (const Shape& s, int at)
     t.setProperty ("attack", s.attack, nullptr);
     t.setProperty ("decay", s.decay, nullptr);
     t.setProperty ("reverse", s.reverse, nullptr);
+    t.setProperty ("attackCurve", s.attackCurve, nullptr);
+    t.setProperty ("decayCurve", s.decayCurve, nullptr);
     return t;
 }
 
@@ -276,6 +288,13 @@ Shape fromProject (const juce::ValueTree& t)
     if (decay >= Shape::shortestDecay && decay <= Shape::longestDecay)
         s.decay = decay;
     s.reverse = t["reverse"];
+    auto curve = [&t] (const char* key, float& c)
+    {
+        if (const float x = t.getProperty (key, c); x >= -1.0f && x <= 1.0f)
+            c = x;
+    };
+    curve ("attackCurve", s.attackCurve);
+    curve ("decayCurve", s.decayCurve);
     return s;
 }
 

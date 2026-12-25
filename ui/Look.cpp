@@ -66,6 +66,13 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
     g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (b.getClickingTogglesState() ? 16 : 0).reduced (4, 0), juce::Justification::centred);
 }
 
+static constexpr int trackHeight = 13;
+
+static bool isAmount (const juce::Slider& s)
+{
+    return s.getProperties()["amount"] || s.getProperties()["centred"];
+}
+
 void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float position, float, float, juce::Slider::SliderStyle, juce::Slider& s)
 {
     const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
@@ -75,17 +82,28 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     g.setColour (colours::field.brighter (s.isMouseOverOrDragging() ? 0.08f : 0.0f).withAlpha (alpha));
     g.fillPath (shape);
 
-    // Amounts show how full they are; a BPM is just a number.
-    if (s.getProperties()["amount"])
+    // Amounts have a track with a handle; a BPM is just a number. The whole field can be dragged.
+    auto text = area.reduced (8.0f, 0.0f);
+    if (isAmount (s))
     {
-        const juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (shape);
-        g.setColour (colours::carrot.withAlpha (0.38f * alpha));
-        g.fillRect (area.withRight (position));
+        text.removeFromBottom (trackHeight);
+        const float from = area.getX() + 10.0f, to = area.getRight() - 10.0f, middle = area.getBottom() - 8.0f;
+        const float at = from + (to - from) * (position - area.getX()) / juce::jmax (1.0f, area.getWidth());
+        const float start = s.getProperties()["centred"] ? 0.5f * (from + to) : from;
+        auto line = [&] (float a, float b, juce::Colour c)
+        {
+            g.setColour (c.withAlpha (alpha));
+            g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (a, b), middle - 1.5f, juce::jmax (a, b), middle + 1.5f), 1.5f);
+        };
+        line (from, to, colours::line.brighter (0.25f));
+        line (start, at, colours::carrot);
+        const float size = s.isMouseOverOrDragging() ? 12.0f : 10.0f;
+        g.setColour (s.isEnabled() ? colours::text : colours::line);
+        g.fillEllipse (juce::Rectangle<float> (size, size).withCentre ({ at, middle }));
     }
     g.setColour (colours::quiet.withAlpha (alpha));
     g.setFont (font (13.0f));
-    g.drawText (s.getName(), area.reduced (8.0f, 0.0f), juce::Justification::centredLeft);
+    g.drawText (s.getName(), text, juce::Justification::centredLeft);
 }
 
 juce::Label* Look::createSliderTextBox (juce::Slider& s)
@@ -93,7 +111,7 @@ juce::Label* Look::createSliderTextBox (juce::Slider& s)
     auto* label = LookAndFeel_V4::createSliderTextBox (s);
     label->setJustificationType (juce::Justification::centredRight);
     label->setFont (font (16.0f, true));
-    label->setBorderSize ({ 0, 8, 0, 8 });
+    label->setBorderSize ({ 0, 8, isAmount (s) ? trackHeight : 0, 8 });
     label->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
     return label;
 }

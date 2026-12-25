@@ -506,6 +506,18 @@ Window::Window (Session& s, HostTools tools)
     time (decay, "Decay", Shape::shortestDecay * 1000.0f, Shape::longestDecay * 1000.0f, 400.0f, full);
     decay.onValueChange = [this] { session.setDecay (selected, decay.getValue() >= full ? 0.0f : (float) decay.getValue() / 1000.0f); };
 
+    auto curve = [&] (juce::Slider& slider, float standard)
+    {
+        field (slider, "Curve", -100.0, 100.0, 1.0);
+        slider.setTextValueSuffix (" %");
+        slider.getProperties().set ("centred", true);
+        slider.setDoubleClickReturnValue (true, standard * 100.0f);
+    };
+    curve (attackCurve, Shape().attackCurve);
+    curve (decayCurve, Shape().decayCurve);
+    attackCurve.onValueChange = [this] { session.setAttackCurve (selected, (float) attackCurve.getValue() / 100.0f); };
+    decayCurve.onValueChange = [this] { session.setDecayCurve (selected, (float) decayCurve.getValue() / 100.0f); };
+
     reverse.setWantsKeyboardFocus (false);
     reverse.setMouseClickGrabsKeyboardFocus (false);
     reverse.setClickingTogglesState (true);
@@ -560,9 +572,13 @@ void Window::showShape()
     const bool there = session.loop() != nullptr;
     attack.setValue (s.attack * 1000.0, juce::dontSendNotification);
     decay.setValue (s.decay > 0.0f ? s.decay * 1000.0 : decay.getMaximum(), juce::dontSendNotification);
+    attackCurve.setValue (s.attackCurve * 100.0, juce::dontSendNotification);
+    decayCurve.setValue (s.decayCurve * 100.0, juce::dontSendNotification);
     reverse.setToggleState (s.reverse, juce::dontSendNotification);
     for (juce::Component* c : std::initializer_list<juce::Component*> { &attack, &decay, &reverse })
         c->setEnabled (there);
+    attackCurve.setEnabled (there && s.attack > 0.0f);          // a curve needs a time to bend
+    decayCurve.setEnabled (there && s.decay > 0.0f);
 }
 
 void Window::showPlaying()
@@ -615,7 +631,7 @@ void Window::resized()
 {
     auto area = getLocalBounds();
     area.removeFromBottom (26);
-    auto top = area.removeFromTop (48).reduced (12, 9);
+    auto top = area.removeFromTop (54).reduced (12, 8);
     auto place = [&top] (juce::Component& c, int w, int gap)
     {
         c.setBounds (top.removeFromLeft (w));
@@ -635,13 +651,14 @@ void Window::resized()
 
     keys.setBounds (area.removeFromBottom (72).reduced (12, 0).withTrimmedTop (8));
 
-    auto row = area.removeFromBottom (40).reduced (12, 0).withTrimmedTop (10);
+    auto row = area.removeFromBottom (46).reduced (12, 0).withTrimmedTop (8);
     shapeName = row.removeFromLeft (92);
-    attack.setBounds (row.removeFromLeft (170));
-    row.removeFromLeft (6);
-    decay.setBounds (row.removeFromLeft (170));
-    row.removeFromLeft (6);
-    reverse.setBounds (row.removeFromLeft (86));
+    for (const auto& [c, w, gap] : std::initializer_list<std::tuple<juce::Component*, int, int>> {
+             { &attack, 160, 4 }, { &attackCurve, 120, 14 }, { &decay, 160, 4 }, { &decayCurve, 120, 14 }, { &reverse, 86, 0 } })
+    {
+        c->setBounds (row.removeFromLeft (w));
+        row.removeFromLeft (gap);
+    }
 
     view.setBounds (area.reduced (12, 0));
 }

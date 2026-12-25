@@ -55,6 +55,8 @@ public:
     void setAttack (int slice, float seconds);
     void setDecay (int slice, float seconds);       // 0 = none
     void setReverse (int slice, bool);
+    void setAttackCurve (int slice, float);         // -1..1, see Shape
+    void setDecayCurve (int slice, float);
 
     //==============================================================================
     void save (juce::MemoryBlock&) const;

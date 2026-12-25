@@ -20,6 +20,7 @@ Drop a loop on the window or on the channel's button. It finds the tempo, cuts t
 | Slices | How long a slice is: 2 bars to 1/4 beat, or one for every hit. A section starts on the hit that is played there, so nothing is cut off |
 | Punch | How much kicks and plucks keep their recorded length in a slower song |
 | Attack, Decay, Reverse | For the slice you clicked last. Click "Whole loop" to set all slices at once. The times stay the same at every tempo |
+| Curve | Bends the attack or the decay: 0 is a straight line, to the right it moves fast at first, to the left fast at the end |
 | Dump to Piano roll | Writes the groove again. It adds notes and deletes none |
 | Auto-dump | Whether the first loop on a new channel does that by itself |
 | Keys | The slices go up from C5. B4 plays the whole loop |

@@ -38,7 +38,10 @@ int main (int argc, char** argv)
         session.setDecay (1, 0.25f);
         session.setAttack (3, 0.15f);
         session.setReverse (5, true);
-        session.setAttack (7, 0.05f);
+        session.setAttackCurve (3, -0.6f);
+        session.setAttack (7, 0.12f);
+        session.setAttackCurve (7, 0.4f);
+        session.setDecayCurve (7, -0.3f);
         session.setDecay (7, 0.3f);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     }

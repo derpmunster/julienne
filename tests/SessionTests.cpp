@@ -141,6 +141,8 @@ void testProjects()
         a.setPunch (0.25f);
         a.setAttack (Session::allSlices, 0.02f);
         a.setDecay (1, 0.3f);
+        a.setDecayCurve (1, -0.37f);
+        a.setAttackCurve (Session::allSlices, 0.8f);
         a.setReverse (2, true);
         a.setBpm (a.loop()->bpm * 2.0);
         settle (a);
