@@ -11,7 +11,9 @@ int beatsIn (int frames, double sampleRate, double bpm) noexcept
 namespace
 {
 
-/** The strongest cuts, when there are more than fit on the keys. */
+constexpr float clearHits = 0.5f;           // of what the detector finds: without the faintest ghost notes
+
+/** The strongest hits, when there are more than fit on the keys. */
 void keepStrongest (std::vector<int>& cuts, const std::vector<Hit>& hits)
 {
     if ((int) cuts.size() <= mostSlices)
@@ -32,9 +34,37 @@ void keepStrongest (std::vector<int>& cuts, const std::vector<Hit>& hits)
     std::sort (cuts.begin(), cuts.end());
 }
 
+/** One cut per line, on the hit that belongs to it. Without one the cut is on the line itself. */
+std::vector<int> cutSections (const Loop& loop, const Sample& sample, double framesPerBeat)
+{
+    const double step = loop.section * framesPerBeat;
+    const double reach = std::min (0.06 * sample.audio.sampleRate, step / 3.0);
+    const std::vector<int> clear = pickSlices (sample.hits, clearHits);
+
+    std::vector<int> cuts { 0 };
+    for (int i = 1; i * loop.section < loop.beats; ++i)
+    {
+        const double line = i * step;
+        double cut = line, best = 0.0;
+        for (const Hit& h : sample.hits)
+        {
+            const double off = std::abs (h.position - line);
+            if (off > reach || ! std::binary_search (clear.begin(), clear.end(), h.position))
+                continue;
+            if (const double score = h.strength * (1.0 - 0.5 * off / reach); score > best)
+            {
+                best = score;
+                cut = h.position;
+            }
+        }
+        cuts.push_back ((int) std::lround (cut));
+    }
+    return cuts;
+}
+
 } // namespace
 
-std::shared_ptr<const Loop> makeLoop (std::shared_ptr<const Sample> sample, int recorded, double bpm, float sensitivity)
+std::shared_ptr<const Loop> makeLoop (std::shared_ptr<const Sample> sample, int recorded, double bpm, double section)
 {
     auto loop = std::make_shared<Loop>();
     const AudioData& audio = sample->audio;
@@ -43,11 +73,13 @@ std::shared_ptr<const Loop> makeLoop (std::shared_ptr<const Sample> sample, int 
     loop->bpm = bpm;
     loop->beats = beatsIn (recorded, audio.sampleRate, bpm);
     loop->length = std::min (audio.frames, (int) std::lround (loop->beats * framesPerBeat));
-    loop->sensitivity = sensitivity;
+    loop->section = section;
+    while (loop->section > 0.0 && loop->beats / loop->section > mostSlices)
+        loop->section *= 2.0;
 
     // A hit right at the start belongs to the first slice, and what rings on after the last beat is no slice.
     const int nearest = (int) (0.02 * audio.sampleRate);
-    std::vector<int> cuts = pickSlices (sample->hits, sensitivity);
+    std::vector<int> cuts = loop->section > 0.0 ? cutSections (*loop, *sample, framesPerBeat) : pickSlices (sample->hits, clearHits);
     std::erase_if (cuts, [&] (int c) { return c != 0 && (c < nearest || c > loop->length - nearest); });
     keepStrongest (cuts, sample->hits);
 

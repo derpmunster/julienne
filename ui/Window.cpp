@@ -324,6 +324,14 @@ void KeyStrip::mouseUp (const juce::MouseEvent&)
 }
 
 //==============================================================================
+static const char* const sectionNames[] = { "2 bars", "1 bar", "1/2 bar", "1 beat", "1/2 beat", "1/4 beat", "Every hit" };
+static_assert (std::size (sectionNames) == std::size (sections));
+
+static double stepOf (double section)
+{
+    return (double) std::distance (std::begin (sections), std::find (std::begin (sections), std::end (sections), section));
+}
+
 Window::Window (Session& s, HostTools tools)
     : session (s), host (std::move (tools)), view (s, look), keys (s, look)
 {
@@ -352,8 +360,14 @@ Window::Window (Session& s, HostTools tools)
     amount (punch, "Punch", 100.0);
     punch.onValueChange = [this] { session.setPunch ((float) (punch.getValue() / 100.0)); };
     punch.addMouseListener (this, true);
-    amount (sensitivity, "Slices", 50.0);
-    sensitivity.onValueChange = [this] { session.setSensitivity ((float) (sensitivity.getValue() / 100.0)); };
+
+    // From long sections on the left to single hits on the right, a step at a time.
+    slices.textFromValueFunction = [] (double step) { return juce::String (sectionNames[juce::roundToInt (step)]); };
+    field (slices, "Slices", 0.0, (double) std::size (sections) - 1.0, 1.0);
+    slices.setTextBoxIsEditable (false);
+    slices.getProperties().set ("amount", true);
+    slices.setDoubleClickReturnValue (true, stepOf (standardSection));
+    slices.onValueChange = [this] { session.setSection (sections[juce::roundToInt (slices.getValue())]); };
 
     for (juce::TextButton* b : { &load, &half, &twice, &dump, &byItself })
     {
@@ -395,7 +409,7 @@ void Window::refresh()
         c->setEnabled (l != nullptr);
     bpm.setValue (l != nullptr ? l->bpm : session.instrument.tempo(), juce::dontSendNotification);
     punch.setValue (session.instrument.getPunch() * 100.0, juce::dontSendNotification);
-    sensitivity.setValue (session.getSensitivity() * 100.0, juce::dontSendNotification);
+    slices.setValue (stepOf (session.getSection()), juce::dontSendNotification);
     view.refresh();
     keys.repaint();
     repaint();
@@ -453,7 +467,7 @@ void Window::resized()
     place (bpm, 118, 4);
     place (half, 34, 4);
     place (twice, 34, 14);
-    place (sensitivity, 140, 6);
+    place (slices, 140, 6);
     place (punch, 140, 6);
     if (dump.isVisible())
         dump.setBounds (top.removeFromRight (150));

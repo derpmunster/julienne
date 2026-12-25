@@ -2,7 +2,7 @@
 
 A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and macOS.
 
-![The window with a guitar loop in 20 slices](docs/window.png)
+![The window with a loop cut into sections of one beat](docs/window.png)
 
 **Where it stands:** step 2 of 3. The engine is done, and there is a first native FL Studio version for Windows to try. VST3, Standalone, macOS and editing single slices come in step 3.
 
@@ -12,12 +12,12 @@ A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and 
 2. Close FL Studio and copy the folder `Julienne` from the zip into `C:\Program Files\Image-Line\FL Studio 2026\Plugins\Fruity\Generators` (use the folder of your own FL version).
 3. In FL, open the Plugin Manager, press **Find installed plugins**, and add Julienne from there.
 
-Drop a loop on the window or on the channel's button. It finds the tempo, cuts the loop at its hits, and writes the groove to the Piano roll. Change the project tempo and it follows.
+Drop a loop on the window or on the channel's button. It finds the tempo, cuts the loop into sections of one beat, and writes the groove to the Piano roll. Change the project tempo and it follows.
 
 | Control | What it does |
 | --- | --- |
 | BPM, ½, ×2 | The loop's own tempo. When the guess is half or double, one click fixes it |
-| Slices | How many hits become slices |
+| Slices | How long a slice is: 2 bars to 1/4 beat, or one for every hit. A section starts on the hit that is played there, so nothing is cut off |
 | Punch | How much kicks and plucks keep their recorded length in a slower song |
 | Dump to Piano roll | Writes the groove again. It adds notes and deletes none |
 | Auto-dump | Whether the first loop on a new channel does that by itself |

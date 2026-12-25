@@ -108,7 +108,7 @@ private:
 
     juce::TextButton load { "Load" }, half { juce::String::fromUTF8 ("\xc2\xbd") }, twice { juce::String::fromUTF8 ("\xc3\x97" "2") },
                      dump { "Dump to Piano roll" }, byItself { "Auto-dump" };
-    juce::Slider bpm, punch, sensitivity;
+    juce::Slider bpm, punch, slices;
     WaveView view;
     KeyStrip keys;
     std::unique_ptr<juce::FileChooser> chooser;

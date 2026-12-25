@@ -105,7 +105,7 @@ void testSlices()
 
     const auto sample = drumLoop (2, 140.0, 0.6);
     const int recorded = (int) std::lround (2 * 240.0 / 140.0 * 44100.0);
-    const auto loop = makeLoop (sample, recorded, 140.0, 0.5f);
+    const auto loop = makeLoop (sample, recorded, 140.0, everyHit);
 
     check (loop->beats == 8 && loop->slices.size() == 16, "two bars of 1/8 notes: %d beats, %d slices", loop->beats, (int) loop->slices.size());
     bool onGrid = true, joined = loop->slices.back().end == loop->length;
@@ -126,7 +126,7 @@ void testSlices()
     std::vector<Part> swung = drums (1, 120.0);
     swung[3].seconds += 0.04;
     swung[5].seconds += 0.008;
-    const auto s = makeLoop (std::make_shared<const Sample> (mix (swung, 2.0, 44100.0, 1, true)), 88200, 120.0, 0.5f);
+    const auto s = makeLoop (std::make_shared<const Sample> (mix (swung, 2.0, 44100.0, 1, true)), 88200, 120.0, everyHit);
     check (s->slices.size() == 8 && std::abs (s->slices[3].beat - 1.58) < 0.01 && s->slices[5].beat == 2.5,
            "a hit 40 ms off the grid stays there (%.2f), one that is 8 ms off goes on the line (%.2f)", s->slices[3].beat, s->slices[5].beat);
 
@@ -134,21 +134,35 @@ void testSlices()
     std::vector<Part> roll;
     for (int i = 0; i < 128; ++i)
         roll.push_back ({ i * 0.0625, 't', i % 2 == 0 ? 1.0f : 0.3f });
-    const auto many = makeLoop (std::make_shared<const Sample> (mix (roll, 8.0, 44100.0, 1, true)), 352800, 120.0, 1.0f);
+    const auto many = makeLoop (std::make_shared<const Sample> (mix (roll, 8.0, 44100.0, 1, true)), 352800, 120.0, everyHit);
     int loud = 0;
     for (const Slice& c : many->slices)
         loud += (int) std::lround (c.start / 44100.0 / 0.0625) % 2 == 0;
     check (many->slices.size() == 64 && loud >= 60, "of 128 hits the 64 strongest stay (%d slices, %d of them loud)", (int) many->slices.size(), loud);
 
-    int previous = 0;
-    bool grows = true;
-    for (float sensitivity : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
-    {
-        const int n = (int) makeLoop (sample, recorded, 140.0, sensitivity)->slices.size();
-        grows = grows && n >= previous;
-        previous = n;
-    }
-    check (grows, "more sensitivity never gives fewer slices");
+    // Sections, for playing a drum loop in parts.
+    bool counts = true;
+    for (double section : sections)
+        if (section > 0.0)
+        {
+            const auto l = makeLoop (sample, recorded, 140.0, section);
+            counts = counts && (int) l->slices.size() == (int) (8.0 / section);
+            for (size_t k = 0; k < l->slices.size(); ++k)
+                counts = counts && l->slices[k].beat == section * (double) k;
+        }
+    check (counts, "sections of 2 bars to 1/4 beat: always the right number of slices, on their lines");
+
+    const auto late = makeLoop (s->sample, 88200, 120.0, 1.0);
+    std::vector<Part> pushed = drums (1, 120.0);
+    pushed[2].seconds += 0.03;
+    const auto p = makeLoop (std::make_shared<const Sample> (mix (pushed, 2.0, 44100.0, 1, true)), 88200, 120.0, 1.0);
+    check (late->slices.size() == 4 && p->slices.size() == 4 && std::abs (p->slices[1].start / 44100.0 - 0.53) < 0.003,
+           "a section starts on its hit, also when that is 30 ms late (%.3f s)", p->slices[1].start / 44100.0);
+
+    const auto held = std::make_shared<const Sample> (mix ({ { 0.0, 'K' } }, 8.0, 44100.0, 1, true));
+    check (makeLoop (held, 352800, 120.0, 1.0)->slices.size() == 16, "without hits it is cut on the lines");
+    const auto fast = makeLoop (held, 352800, 180.0, 0.25);
+    check (fast->section == 0.5 && fast->slices.size() == 48 && fast->slices.back().end == fast->length, "more than 64 sections: they get longer, and none is lost");
     check (onKey (*loop, 59).end == loop->length && onKey (*loop, 60).start == 0 && onKey (*loop, 58).end == 0 && onKey (*loop, 76).end == 0, "B4 plays the loop, C5 the first slice, keys without a slice nothing");
 }
 
@@ -158,7 +172,7 @@ void testNotes()
     std::puts ("Notes");
 
     const auto sample = drumLoop (2, 140.0);
-    const auto loop = makeLoop (sample, sample->audio.frames, 140.0, 0.5f);
+    const auto loop = makeLoop (sample, sample->audio.frames, 140.0, everyHit);
 
     {   // Slices played one after the other at the loop's tempo are the loop.
         Instrument i;
@@ -242,7 +256,7 @@ void testNotes()
         for (int k = 0; k < tone.frames; ++k)
             tone.pcm16.push_back ((int16_t) std::lround (12000.0 * std::sin (2.0 * pi * 220.0 * k / 44100.0)));
         const auto sine = std::make_shared<const Sample> (std::move (tone));
-        i.setLoop (makeLoop (sine, sine->audio.frames, 120.0, 0.5f));
+        i.setLoop (makeLoop (sine, sine->audio.frames, 120.0, everyHit));
         i.setTempo (100.0);
         const int note = i.noteOn (60, {}, false);
         auto pitch = [&]
@@ -268,7 +282,7 @@ void testVoices()
 
     std::vector<Part> chord { { 0.0, 'C' } };
     const auto sample = std::make_shared<const Sample> (mix (chord, 8.0, 44100.0, 2, true));
-    const auto loop = makeLoop (sample, sample->audio.frames, 120.0, 0.5f);
+    const auto loop = makeLoop (sample, sample->audio.frames, 120.0, everyHit);
     Instrument i;
     i.setSampleRate (44100.0);
     i.setTempo (100.0);
@@ -315,7 +329,7 @@ void testVoices()
     i.setTempo (90.0);
     const int held = i.noteOn (60, {}, true);
     render (i, quiet, 0, 15000);
-    i.setLoop (makeLoop (drumLoop (1, 120.0), 88200, 120.0, 0.5f));
+    i.setLoop (makeLoop (drumLoop (1, 120.0), 88200, 120.0, everyHit));
     render (i, quiet, 15000, 30000);
     double step = 0.0;
     for (size_t k = 14000; k < 16000; ++k)
@@ -338,7 +352,7 @@ void testTempoChange()
     Instrument i;
     i.setSampleRate (44100.0);
     i.setTempo (120.0);
-    i.setLoop (makeLoop (sample, sample->audio.frames, 120.0, 0.5f));
+    i.setLoop (makeLoop (sample, sample->audio.frames, 120.0, everyHit));
     i.noteOn (wholeLoopKey, {}, false);
 
     // One bar at 120, then 90 without a new note: the kick on beat 5 comes after 2 s, the snare one beat later.
@@ -350,7 +364,7 @@ void testTempoChange()
     check (o.level (snare, snare + 600) > 4.0 * o.level (snare - 700, snare - 100), "a held loop follows from 120 to 90 BPM, the next snare is on time");
 
     // Fixing the loop's own tempo with x2 is heard at once and keeps the notes playing.
-    i.setLoop (makeLoop (sample, sample->audio.frames, 240.0, 0.5f));
+    i.setLoop (makeLoop (sample, sample->audio.frames, 240.0, everyHit));
     Output after (2000);
     render (i, after, 0, 2000);
     check (soundingVoices (i) == 1, "correcting the BPM doesn't cut the note off");
@@ -366,8 +380,8 @@ void testThreads()
     for (double bpm : { 100.0, 140.0 })
     {
         const auto s = drumLoop (1, bpm);
-        for (float sensitivity : { 0.2f, 0.6f })
-            loops.push_back (makeLoop (s, s->audio.frames, bpm, sensitivity));
+        for (double section : { standardSection, everyHit })
+            loops.push_back (makeLoop (s, s->audio.frames, bpm, section));
     }
     std::weak_ptr<const Sample> watched = loops[0]->sample;
 
@@ -443,7 +457,7 @@ void testBudget()
     i.setSampleRate (48000.0);
     i.setTempo (105.0);
     std::vector<float> l (512), r (512);
-    i.setLoop (makeLoop (sample, sample->audio.frames, 140.0, 0.5f));
+    i.setLoop (makeLoop (sample, sample->audio.frames, 140.0, everyHit));
     auto time = [&] (int blocks)
     {
         const auto start = std::chrono::steady_clock::now();

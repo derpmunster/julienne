@@ -81,7 +81,7 @@ void Session::use (LoopFile&& next, double bpm)
 
 void Session::rebuild (double bpm)
 {
-    instrument.setLoop (makeLoop (file.sample, file.recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), sensitivity));
+    instrument.setLoop (makeLoop (file.sample, file.recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), section));
     startTimer (250);
 }
 
@@ -110,12 +110,11 @@ void Session::setBpm (double bpm)
     }
 }
 
-void Session::setSensitivity (float amount)
+void Session::setSection (double beats)
 {
-    amount = juce::jlimit (0.0f, 1.0f, amount);
-    if (juce::exactlyEqual (amount, sensitivity))
+    if (juce::exactlyEqual (beats, section))
         return;
-    sensitivity = amount;
+    section = beats;
     if (const auto l = loop())
         rebuild (l->bpm);
     edited();
@@ -134,7 +133,7 @@ void Session::save (juce::MemoryBlock& out) const
 {
     juce::ValueTree t ("Julienne");
     t.setProperty ("punch", instrument.getPunch(), nullptr);
-    t.setProperty ("sensitivity", sensitivity, nullptr);
+    t.setProperty ("section", section, nullptr);
     if (const auto l = loop())
     {
         t.setProperty ("bpm", l->bpm, nullptr);
@@ -186,7 +185,9 @@ bool Session::restore (const void* data, size_t size)
         return x >= 0.0f && x <= 1.0f ? x : standard;   // also when it's no number at all
     };
     instrument.setPunch (amount ("punch", 1.0f));
-    sensitivity = amount ("sensitivity", 0.5f);
+    section = everyHit;                                 // the first test builds knew nothing else
+    if (const double saved = t.getProperty ("section", everyHit); std::find (std::begin (sections), std::end (sections), saved) != std::end (sections))
+        section = saved;
 
     double bpm = t.getProperty ("bpm", 120.0);
     if (! (bpm >= slowestBpm && bpm <= fastestBpm))

@@ -43,8 +43,8 @@ public:
 
     //==============================================================================
     void setBpm (double);
-    void setSensitivity (float);
-    float getSensitivity() const noexcept { return sensitivity; }
+    void setSection (double beats);                 // one of julienne::sections
+    double getSection() const noexcept { return section; }
     void setPunch (float);
 
     //==============================================================================
@@ -66,7 +66,7 @@ private:
 
     LoopFile file;
     juce::String error;
-    float sensitivity = 0.5f;
+    double section = standardSection;
     bool loading = false;
 
     std::mutex arrivalLock;                         // between the loader and the message thread only

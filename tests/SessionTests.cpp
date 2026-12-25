@@ -121,7 +121,7 @@ void testProjects()
             check (false, "%d bit: loads", bits);
             continue;
         }
-        a.setSensitivity (0.7f);
+        a.setSection (0.5);
         a.setPunch (0.25f);
         a.setBpm (a.loop()->bpm * 2.0);
         juce::MemoryBlock state;

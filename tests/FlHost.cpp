@@ -461,15 +461,15 @@ int main (int argc, char** argv)
     std::puts ("Dropping a loop on the channel");
     plug->Dispatcher (FPD_LoadFile, 0, (intptr_t) first.data());
     check (waitFor ([&] { return host.dumps > 0; }), "it loads and writes its pattern to the Piano roll by itself");
-    bool right = host.pianoRoll.size() == 16;
+    bool right = host.pianoRoll.size() == 8;
     for (size_t i = 0; i < host.pianoRoll.size(); ++i)
-        right = right && host.pianoRoll[i].Position == (int) i * 48 && host.pianoRoll[i].Length == 48 && host.pianoRoll[i].Note == 60 + (int) i;
-    check (right, "%d notes, each on its 1/8 and on its own key", (int) host.pianoRoll.size());
+        right = right && host.pianoRoll[i].Position == (int) i * 96 && host.pianoRoll[i].Length == 96 && host.pianoRoll[i].Note == 60 + (int) i;
+    check (right, "%d notes, one per beat, each on its own key", (int) host.pianoRoll.size());
     bool audible = true;
     for (const TNoteParams& n : host.pianoRoll)
         audible = audible && std::abs (volumeOf (n) - 100.0f / 128.0f) < 1.0e-6f;
     check (audible, "at the volume of a note drawn by hand (%.2f)", volumeOf (host.pianoRoll.front()));
-    check (nameOf (FPN_Semitone, 60) == "Slice 1" && nameOf (FPN_Semitone, 75) == "Slice 16" && nameOf (FPN_Semitone, 76).empty() && nameOf (FPN_Semitone, 59) == "Whole loop" && host.names > 0,
+    check (nameOf (FPN_Semitone, 60) == "Slice 1" && nameOf (FPN_Semitone, 67) == "Slice 8" && nameOf (FPN_Semitone, 68).empty() && nameOf (FPN_Semitone, 59) == "Whole loop" && host.names > 0,
            "the keys have names: %s, %s", nameOf (FPN_Semitone, 59).c_str(), nameOf (FPN_Semitone, 60).c_str());
     check (host.dirty > 0, "FL knows that the project has changed");
 
@@ -501,7 +501,7 @@ int main (int argc, char** argv)
         const double eighth = 30.0 / bpm;
         for (int i = 1; i < 16; ++i)
             onTime += p.level (i * eighth, i * eighth + 0.01) > 1.5 * p.level (i * eighth - 0.012, i * eighth - 0.003);
-        check (onTime == 15 && host.alive() == 0, "the pattern at %.0f BPM: %d of 15 hits on time, every voice given back", bpm, onTime);
+        check (onTime == 15 && host.alive() == 0, "the pattern at %.0f BPM: %d of 15 hits on time, two to a slice, every voice given back", bpm, onTime);
     }
 
     // Every key plays its own slice, however FL counts, and the channel's pitch knob bends it instead of picking another.
@@ -524,7 +524,7 @@ int main (int argc, char** argv)
            "C5 plays slice 1 and C#5 slice 2, whether FL counts keys from 0 or from C5");
     check (playKey (76).peak (0, 0.1) <= 0.0f && playKey (0).peak (0, 0.1) <= 0.0f && playKey (120).peak (0, 0.1) <= 0.0f, "keys without a slice are silent");
     host.pitchKnob = 200.0f;
-    const Sound bent = playKey (75);
+    const Sound bent = playKey (67);
     host.pitchKnob = 0.0f;
     check (bent.peak (0, 0.1) > 0.05f, "with the channel's pitch up two semitones the last key still plays the last slice");
 
@@ -587,7 +587,7 @@ int main (int argc, char** argv)
     Sound reopened;
     host.start (60);
     render (reopened, 0.2);                         // at once, as when FL renders from the command line
-    check (reopened.peak (0, 0.2) > 0.1f && plug->ProcessParam (0, 0, REC_GetValue) == 16384 && nameOf (FPN_Semitone, 75) == "Slice 16",
+    check (reopened.peak (0, 0.2) > 0.1f && plug->ProcessParam (0, 0, REC_GetValue) == 16384 && nameOf (FPN_Semitone, 67) == "Slice 8",
            "a project opens with its loop and Punch, although the file is gone, and plays at once");
     check (host.dumps == dumpsBefore, "and writes nothing to the Piano roll");
    #ifdef _WIN32

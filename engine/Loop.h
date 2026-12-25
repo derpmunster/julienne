@@ -23,6 +23,10 @@ constexpr int firstSliceKey = 60, wholeLoopKey = 59, mostSlices = 64;
 
 constexpr double slowestBpm = 20.0, fastestBpm = 400.0;
 
+/** How long a slice is, in beats. A drum loop is played in sections, so one beat is the standard. */
+constexpr double everyHit = 0.0, standardSection = 1.0;
+constexpr double sections[] = { 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, everyHit };
+
 struct Slice
 {
     int start = 0, end = 0;     // in the sample; no audio in here
@@ -36,14 +40,15 @@ struct Loop
     double bpm = 120.0;
     int beats = 4;              // the whole loop, always whole beats
     int length = 0;             // the same in source samples
-    float sensitivity = 0.5f;
+    double section = standardSection;       // longer than asked for when a long loop would run out of keys
 };
 
 /** Whole beats in a recording, at least one. */
 int beatsIn (int frames, double sampleRate, double bpm) noexcept;
 
-/** Cuts the sample at its hits. recorded = frames in the file, without the silence the loader adds. */
-std::shared_ptr<const Loop> makeLoop (std::shared_ptr<const Sample>, int recorded, double bpm, float sensitivity);
+/** Cuts the sample into sections, or at every hit. A section starts on the hit that is played on its line, early or late.
+    recorded = frames in the file, without the silence the loader adds. */
+std::shared_ptr<const Loop> makeLoop (std::shared_ptr<const Sample>, int recorded, double bpm, double section = standardSection);
 
 /** The slice, or the whole loop, on a key. start == end when there is none. */
 Slice onKey (const Loop&, int key) noexcept;

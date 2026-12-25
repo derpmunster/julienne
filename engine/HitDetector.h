@@ -11,7 +11,7 @@
       2. On which sample does it start?  The steepest rise in short-time energy
          near that spot, walked back to where the hit leaves the background.
 
-    The result keeps every hit with its strength. The sensitivity knob only
+    The result keeps every hit with its strength. The sensitivity only
     filters this list, so turning it never re-analyses anything. The stretcher
     uses the full list: it needs to know about ghost notes that the producer
     does not want as slices.
@@ -33,7 +33,7 @@ struct Hit
 /** All hits in time order, including very soft ones. */
 std::vector<Hit> findHits (const AudioData&);
 
-/** The slices the producer sees. sensitivity 0..1; the loop start is always a slice. */
+/** Where the hits are that stand out enough. sensitivity 0..1, from only the loudest to nearly all; the loop start is always a slice. */
 std::vector<int> pickSlices (const std::vector<Hit>&, float sensitivity);
 
 } // namespace julienne
