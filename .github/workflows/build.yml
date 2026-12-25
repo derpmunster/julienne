@@ -40,6 +40,7 @@ jobs:
         run: |
           dll=$(find build/release -name Julienne_x64.dll)
           "$(find build -name julienne_fl_host.exe)" "$(cygpath -w "$dll")" window.bmp
+          powershell -Command "Add-Type -AssemblyName System.Drawing; [Drawing.Image]::FromFile(\"\$PWD\\window.bmp\").Save(\"\$PWD\\window.png\", [Drawing.Imaging.ImageFormat]::Png)"
 
       - name: No C++ runtime needed
         shell: pwsh
@@ -63,15 +64,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Julienne-Windows-x64
-          path: Julienne-Windows-x64.zip
+          path: |
+            Julienne-Windows-x64.zip
+            window.png
           compression-level: 0
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: window
-          path: window.bmp
-          if-no-files-found: ignore
 
   # The plugin's own formats for these come later; the code has to work there from the start.
   others:
@@ -108,7 +104,7 @@ jobs:
   # A "dev" pre-release that every push to main replaces, as in ÄfÄX.
   release:
     name: Dev build
-    needs: [windows, others]
+    needs: windows      # not the others: Mac runners can take an hour to turn up
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -124,5 +120,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete dev --yes --cleanup-tag || true
-          gh release create dev Julienne-Windows-x64.zip --target "$GITHUB_SHA" --prerelease --title "Julienne dev build" \
-            --notes "Test build (${GITHUB_SHA::7}) of the native FL Studio version for Windows. How to install it: README.txt in the zip. Julienne is freeware: free to use for personal and commercial work."
+          gh release create dev Julienne-Windows-x64.zip window.png --target "$GITHUB_SHA" --prerelease --title "Julienne dev build" \
+            --notes "Test build (${GITHUB_SHA::7}) of the native FL Studio version for Windows. How to install it: README.txt in the zip. window.png is what its window looked like in the test. Julienne is freeware: free to use for personal and commercial work."
