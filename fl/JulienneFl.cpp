@@ -218,7 +218,7 @@ public:
     //==============================================================================
     TVoiceHandle _stdcall TriggerVoice (PVoiceParams p, intptr_t tag) override
     {
-        const int key = firstSliceKey + (int) std::lround (p->InitLevels.Pitch / 100.0f);     // FL counts cents from C5
+        const int key = keyOf (*p);
         const int handle = session.instrument.noteOn (key, levelsOf (*p, key), true);
         if (handle == Instrument::none)
             return FVH_Null;
@@ -309,6 +309,16 @@ private:
     };
 
     Voice& voiceOf (int handle) { return voices[(size_t) (handle % Instrument::slots)]; }
+
+    /** The MIDI key of a note. FinalLevels counts cents from C5, but includes the channel's pitch knob, which should bend
+        a slice and not pick another one. InitLevels has the key alone, counted from MIDI note 0. Some channels are reported
+        to count that from C5 as well, so the two are compared: the starting points are 60 semitones apart. */
+    static int keyOf (const TVoiceParams& p)
+    {
+        const float own = p.InitLevels.Pitch, toPlay = p.FinalLevels.Pitch;
+        const bool fromC5 = own - toPlay < 3000.0f;
+        return (int) std::lround (own / 100.0f) + (fromC5 ? 60 : 0);
+    }
 
     Levels levelsOf (const TVoiceParams& p, int key)
     {

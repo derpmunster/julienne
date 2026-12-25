@@ -52,6 +52,9 @@ struct Host final : TFruityPlugHost
     int dumps = 0, dirty = 0, names = 0, mixLocks = 0, returned = 0;
     std::map<int, int> params;
     std::string hint;
+    // FL counts a note's own pitch from MIDI note 0 and the pitch to play from C5. On some channels it counts both from C5.
+    bool initFromC5 = false;
+    float pitchKnob = 0.0f;                         // the channel's, in cents: only in the pitch to play
 
     intptr_t _stdcall Dispatcher (TPluginTag, intptr_t id, intptr_t index, intptr_t value) override
     {
@@ -95,7 +98,9 @@ struct Host final : TFruityPlugHost
     int start (int key, float volume = 1.0f)
     {
         auto n = std::make_unique<Note>();
-        n->params.InitLevels = n->params.FinalLevels = { 0.0f, volume, (float) (key - 60) * 100.0f, 0.0f, 0.0f };
+        const float cents = (float) (key - 60) * 100.0f;
+        n->params.InitLevels = { 0.0f, volume, cents + (initFromC5 ? 0.0f : 6000.0f), 0.0f, 0.0f };
+        n->params.FinalLevels = { 0.0f, volume, cents + pitchKnob, 0.0f, 0.0f };
         int tag;
         {
             const std::lock_guard<std::recursive_mutex> guard (lock);
@@ -466,6 +471,30 @@ int main (int argc, char** argv)
             onTime += p.level (i * eighth, i * eighth + 0.01) > 1.5 * p.level (i * eighth - 0.012, i * eighth - 0.003);
         check (onTime == 15 && host.alive() == 0, "the pattern at %.0f BPM: %d of 15 hits on time, every voice given back", bpm, onTime);
     }
+
+    // Every key plays its own slice, however FL counts, and the channel's pitch knob bends it instead of picking another.
+    setTempo (120.0f);
+    auto playKey = [&] (int key)
+    {
+        Sound k;
+        const int tag = host.start (key);
+        render (k, 0.1);
+        host.end (tag);
+        Sound tail;
+        render (tail, 0.05);
+        return k;
+    };
+    const Sound kick = playKey (60), hat = playKey (61);
+    host.initFromC5 = true;
+    const Sound sameKick = playKey (60), sameHat = playKey (61);
+    host.initFromC5 = false;
+    check (kick.peak (0, 0.1) > 0.05f && hat.peak (0, 0.1) > 0.05f && kick.samples != hat.samples && kick.samples == sameKick.samples && hat.samples == sameHat.samples,
+           "C5 plays slice 1 and C#5 slice 2, whether FL counts keys from 0 or from C5");
+    check (playKey (76).peak (0, 0.1) <= 0.0f && playKey (0).peak (0, 0.1) <= 0.0f && playKey (120).peak (0, 0.1) <= 0.0f, "keys without a slice are silent");
+    host.pitchKnob = 200.0f;
+    const Sound bent = playKey (75);
+    host.pitchKnob = 0.0f;
+    check (bent.peak (0, 0.1) > 0.05f, "with the channel's pitch up two semitones the last key still plays the last slice");
 
     // A held loop, and the tempo changes under it.
     setTempo (120.0f);
