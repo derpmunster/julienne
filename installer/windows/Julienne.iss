@@ -66,8 +66,15 @@ Source: "{#Files}\Julienne\*"; DestDir: "{code:FlTarget|{#Slot}}"; Check: UseFl(
 #define Slot
 #for {Slot = 0; Slot < FlSlots; Slot++} FlFile
 Source: "..\art\Julienne.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\docs\Julienne Users Guide.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; DestName: "THIRD_PARTY_NOTICES.txt"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Julienne User's Guide"; Filename: "{app}\Julienne Users Guide.pdf"
+
+[Run]
+Filename: "{app}\Julienne Users Guide.pdf"; Description: "Open the user's guide"; Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist
 
 [UninstallDelete]
 ; Setup leaves a folder that was there before it, so one made by hand would stay behind empty.

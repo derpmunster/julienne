@@ -13,6 +13,7 @@ $imageLine = "$env:ProgramFiles\Image-Line"
 $fl = @("$imageLine\FL Studio 2025", "$imageLine\FL Studio 2026")
 $folders = $fl | ForEach-Object { "$_\Plugins\Fruity\Generators\Julienne" }
 $plugins = $folders | ForEach-Object { "$_\Julienne_x64.dll" }
+$guide = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Julienne User's Guide.lnk"
 $uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5B7A1F0E-94C3-4D27-8E1B-7C02A6D3F958}_is1'
 $failed = 0
 
@@ -35,12 +36,12 @@ function Remove-Julienne {
     $code
 }
 function CheckAll([string] $wanted) {
-    foreach ($f in @("$app\LICENSE.txt", "$app\THIRD_PARTY_NOTICES.txt") + $plugins) { Check (Test-Path -LiteralPath $f -PathType Leaf) $f }
+    foreach ($f in @("$app\Julienne Users Guide.pdf", $guide, "$app\LICENSE.txt", "$app\THIRD_PARTY_NOTICES.txt") + $plugins) { Check (Test-Path -LiteralPath $f -PathType Leaf) $f }
     $entry = Get-ItemProperty $uninstallKey
     Check ($entry.DisplayName -eq 'Julienne' -and $entry.DisplayVersion -eq $wanted) "listed in Windows as $($entry.DisplayName) $($entry.DisplayVersion)"
 }
 function CheckNothing {
-    foreach ($f in @($app, $uninstallKey) + $folders) { Check (-not (Test-Path -LiteralPath $f)) "gone: $f" }
+    foreach ($f in @($app, $guide, $uninstallKey) + $folders) { Check (-not (Test-Path -LiteralPath $f)) "gone: $f" }
 }
 
 foreach ($f in $fl) { New-Item -ItemType Directory -Force "$f\Plugins\Fruity\Generators" | Out-Null }

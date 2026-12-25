@@ -14,6 +14,8 @@ A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and 
 
 To copy the files by hand instead, take the zip and follow its `README.txt`.
 
+How to use everything is in the [user's guide](docs/Julienne%20Users%20Guide.pdf), which the installer brings along. In short:
+
 Drop a loop on the window or on the channel's button. It finds the tempo, cuts the loop into sections of one beat, and writes the groove to the Piano roll. Change the project tempo and it follows.
 
 | Where | What it does |

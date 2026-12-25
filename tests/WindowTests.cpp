@@ -20,6 +20,15 @@ namespace
 
 void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 
+/** Percent of one core while a second goes by. */
+double load()
+{
+    const auto began = std::clock();
+    const double from = juce::Time::getMillisecondCounterHiRes();
+    pump (1000);
+    return 100000.0 * (double) (std::clock() - began) / CLOCKS_PER_SEC / (juce::Time::getMillisecondCounterHiRes() - from);
+}
+
 struct Mouse
 {
     explicit Mouse (Window& w) : window (w) {}
@@ -40,13 +49,7 @@ struct Mouse
         pump (3);
     }
 
-    /** JUCE looks at the real mouse as well, so it has to be there. */
-    void move (juce::Point<float> p, int keys = 0)
-    {
-        juce::Desktop::setMousePosition (window.localPointToGlobal (p).roundToInt());
-        pump (3);
-        send (p, keys);
-    }
+    void move (juce::Point<float> p, int keys = 0) { send (p, keys); }
 
     void down (juce::Point<float> p, int keys = 0) { send (p, juce::ModifierKeys::leftButtonModifier | keys); }
     void up (juce::Point<float> p, int keys = 0) { send (p, keys); }
@@ -105,6 +108,15 @@ void testEverything (const juce::File& file, float scale)
     std::printf ("At %d %%\n", juce::roundToInt (scale * 100.0f));
     juce::Desktop::getInstance().setGlobalScaleFactor (scale);
 
+    double resting = 0.0;
+    {
+        juce::Component blank;                  // what any window costs
+        blank.setBounds (60, 60, Window::width, Window::height);
+        blank.addToDesktop (0);
+        blank.setVisible (true);
+        pump (100);
+        resting = load();
+    }
     Session s;
     int sent = 0;
     bool automatic = false;
@@ -114,7 +126,7 @@ void testEverything (const juce::File& file, float scale)
     tools.setDumpsByItself = [&] (bool on) { automatic = on; };
     Window w (s, tools);
     s.onChange = [&] { w.refresh(); };
-    w.setTopLeftPosition (0, 0);
+    w.setTopLeftPosition (60, 60);
     w.addToDesktop (0);
     w.setVisible (true);
     pump (100);
@@ -339,14 +351,11 @@ void testEverything (const juce::File& file, float scale)
     texts.addIfNotAlreadyThere (w.explanation());
     check (explained && texts.size() == 19, "the line at the bottom explains whatever the mouse is on (%d texts)", texts.size());
 
-    // Left alone.
+    // Left alone. An empty window and the test's own waiting cost something as well.
     pump (300);
-    const auto began = std::clock();
-    const double from = juce::Time::getMillisecondCounterHiRes();
-    pump (1000);
-    const double busy = 100000.0 * (double) (std::clock() - began) / CLOCKS_PER_SEC / (juce::Time::getMillisecondCounterHiRes() - from);
+    const double busy = load() - resting;
    #ifndef _WIN32                              // where clock() is no CPU time
-    check (busy < 1.0, "it rests when nothing happens (%.2f %% of one core)", busy);
+    check (busy < 1.0, "it rests when nothing happens (%.2f %% of one core, and %.2f %% for an empty window)", busy, resting);
    #endif
     juce::ignoreUnused (busy);
 }
@@ -357,6 +366,10 @@ int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI juceInit;
     const juce::File file = loopFile();
+
+    // Windows reports the real mouse late and with no button held, which would end a drag here. So it stays off the window.
+    juce::Desktop::setMousePosition ({ 2, 2 });
+    pump (200);
     for (const float scale : { 1.0f, 1.25f, 1.5f, 2.0f })
         if (argc < 2 || juce::approximatelyEqual ((float) std::atof (argv[1]), scale))
             testEverything (file, scale);

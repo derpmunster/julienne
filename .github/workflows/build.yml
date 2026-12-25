@@ -57,7 +57,7 @@ jobs:
           mkdir -p dist
           cp -R "$(dirname "$(find build/release -name Julienne_x64.dll)")" dist/Julienne
           rm -f dist/Julienne/*.lib dist/Julienne/*.exp
-          cp LICENSE.txt THIRD_PARTY_NOTICES.md installer/windows/README.txt dist/
+          cp LICENSE.txt THIRD_PARTY_NOTICES.md installer/windows/README.txt "docs/Julienne Users Guide.pdf" dist/
           (cd dist && 7z a -tzip -r ../Julienne-Windows-x64.zip . > /dev/null)
           7z l Julienne-Windows-x64.zip
 
