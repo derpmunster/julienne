@@ -335,7 +335,7 @@ void testWindow (Host& host, const char* picture)
     c.lpfnWndProc = DefWindowProcW;
     c.lpszClassName = L"FL";
     RegisterClassW (&c);
-    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 900, 400, nullptr, nullptr, nullptr, nullptr);
+    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 900, 440, nullptr, nullptr, nullptr, nullptr);
 
     for (int i = 0; i < 3; ++i)
     {
@@ -344,7 +344,7 @@ void testWindow (Host& host, const char* picture)
         RECT r {};
         GetClientRect (plug->EditorHandle, &r);
         if (i == 0)
-            check (IsWindow (plug->EditorHandle) && GetParent (plug->EditorHandle) == parent && r.right >= 900 && r.bottom >= 400, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
+            check (IsWindow (plug->EditorHandle) && GetParent (plug->EditorHandle) == parent && r.right >= 900 && r.bottom >= 440, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
         if (i < 2)
             plug->Dispatcher (FPD_ShowEditor, 0, 0);
     }
@@ -388,9 +388,14 @@ void testWindow (Host& host, const char* picture)
         pump (30);
         return k;
     };
-    const Sound white = press (115, 360), black = press (150, 325), beyond = press (880, 360);
+    const Sound white = press (115, 402), black = press (150, 365), beyond = press (880, 402);
     check (white.peak (0.0, 0.1) > 0.02f && black.peak (0.0, 0.1) > 0.02f && white.samples != black.samples && beyond.peak (0.0, 0.1) <= 0.0f,
            "the piano plays: white %.2f, black %.2f, a key without a slice %.2f", white.peak (0.0, 0.1), black.peak (0.0, 0.1), beyond.peak (0.0, 0.1));
+
+    // Clicking a slice also selects it, so this is for the one the piano played last.
+    const int edits = host.dirty;
+    press (500, 327);
+    check (host.dirty == edits + 1, "the Reverse button works on the selected slice");
 
     const int dumps = host.dumps;
     p = { (int) (820 * scale), (int) (24 * scale) };

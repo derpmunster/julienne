@@ -21,6 +21,7 @@ juce::int64 checksum (const void* data, size_t size)
 Session::~Session()
 {
     ++wanted;                               // what is still loading is for nobody
+    ++wantedTurn;
     loader.removeAllJobs (true, -1);
     cancelPendingUpdate();
 }
@@ -48,9 +49,21 @@ void Session::load (const juce::File& source)
 void Session::handleAsyncUpdate()
 {
     std::unique_ptr<LoopFile> result;
+    std::vector<std::shared_ptr<const Reversed>> parts;
+    std::shared_ptr<const Sample> source;
     {
         const std::lock_guard<std::mutex> guard (arrivalLock);
         result = std::move (arrived);
+        parts = std::move (arrivedTurned);
+        arrivedTurned.clear();
+        source = std::move (arrivedFor);
+    }
+    if (const auto l = loop(); l != nullptr && ! parts.empty() && source == file.sample)
+    {
+        turned.insert (turned.end(), parts.begin(), parts.end());
+        rebuild (l->bpm);
+        if (onChange)
+            onChange();
     }
     if (result == nullptr)
         return;
@@ -66,6 +79,8 @@ void Session::handleAsyncUpdate()
 
     const bool first = loop() == nullptr;
     const double bpm = result->tempo.bpm;
+    standard = {};                                          // another loop starts clean
+    shapes.clear();
     use (std::move (*result), bpm);
     edited();
     if (onLoaded)
@@ -76,13 +91,76 @@ void Session::use (LoopFile&& next, double bpm)
 {
     file = std::move (next);
     error.clear();
-    rebuild (bpm);
+    turned.clear();
+    rebuild (bpm, true);
 }
 
-void Session::rebuild (double bpm)
+void Session::rebuild (double bpm, bool wait)
 {
-    instrument.setLoop (makeLoop (file.sample, file.recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), section));
+    const auto next = makeLoop (file.sample, file.recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), section);
+
+    // Another BPM moves the cuts that are not on a hit. The slices stay the same ones.
+    if (const auto now = loop(); now != nullptr && now->sample == next->sample && now->slices.size() == next->slices.size()
+                                 && juce::exactlyEqual (now->section, next->section))
+    {
+        std::vector<std::pair<int, Shape>> moved;
+        for (size_t i = 0; i < now->slices.size(); ++i)
+            if (const auto s = shapes.find (now->slices[i].start); s != shapes.end() && now->slices[i].start != next->slices[i].start)
+            {
+                moved.push_back ({ next->slices[i].start, s->second });
+                shapes.erase (s);
+            }
+        for (const auto& [at, s] : moved)
+            shapes[at] = s;
+    }
+
+    std::vector<std::pair<int, int>> missing;
+    for (Slice& slice : next->slices)
+    {
+        const auto own = shapes.find (slice.start);
+        slice.shape = own != shapes.end() ? own->second : standard;
+        if (! slice.shape.reverse)
+            continue;
+
+        auto ready = std::find_if (turned.begin(), turned.end(), [&] (const auto& t) { return t->from == slice.start && t->to == slice.end; });
+        if (ready == turned.end() && wait)
+            ready = turned.insert (turned.end(), reverse (*file.sample, slice.start, slice.end));
+        if (ready == turned.end())
+        {
+            missing.push_back ({ slice.start, slice.end });
+            continue;
+        }
+        slice.reversed = ready->get();
+        next->reversed.push_back (*ready);
+    }
+    turned = next->reversed;                                // the rest is not needed any more
+
+    instrument.setLoop (next);
     startTimer (250);
+    reverseInBackground (std::move (missing));
+}
+
+void Session::reverseInBackground (std::vector<std::pair<int, int>> parts)
+{
+    const int ticket = ++wantedTurn;
+    if (parts.empty())
+        return;
+    loader.addJob ([this, ticket, parts = std::move (parts), sample = file.sample]
+    {
+        std::vector<std::shared_ptr<const Reversed>> done;
+        for (const auto& [from, to] : parts)
+        {
+            if (ticket != wantedTurn)
+                return;
+            done.push_back (reverse (*sample, from, to));
+        }
+        const std::lock_guard<std::mutex> guard (arrivalLock);
+        if (ticket != wantedTurn)
+            return;
+        arrivedTurned = std::move (done);
+        arrivedFor = sample;
+        triggerAsyncUpdate();
+    });
 }
 
 /** Frees a replaced loop once its last note has faded, then sleeps again. */
@@ -129,11 +207,89 @@ void Session::setPunch (float amount)
 }
 
 //==============================================================================
+Shape Session::shapeOf (int slice) const
+{
+    const auto l = loop();
+    return l != nullptr && slice >= 0 && slice < (int) l->slices.size() ? l->slices[(size_t) slice].shape : standard;
+}
+
+template <typename Change>
+void Session::shape (int slice, Change change)
+{
+    const auto l = loop();
+    if (l == nullptr || slice >= (int) l->slices.size())
+        return;
+    if (slice < 0)
+    {
+        change (standard);
+        for (auto& [at, s] : shapes)
+            change (s);
+    }
+    else
+    {
+        Shape s = shapeOf (slice);
+        change (s);
+        if (s == shapeOf (slice))
+            return;
+        shapes[l->slices[(size_t) slice].start] = s;
+    }
+    rebuild (l->bpm);
+    edited();
+}
+
+void Session::setAttack (int slice, float seconds)
+{
+    shape (slice, [=] (Shape& s) { s.attack = juce::jlimit (0.0f, Shape::longestAttack, seconds); });
+}
+
+void Session::setDecay (int slice, float seconds)
+{
+    shape (slice, [=] (Shape& s) { s.decay = seconds > 0.0f ? juce::jlimit (Shape::shortestDecay, Shape::longestDecay, seconds) : 0.0f; });
+}
+
+void Session::setReverse (int slice, bool on)
+{
+    shape (slice, [=] (Shape& s) { s.reverse = on; });
+}
+
+//==============================================================================
+namespace
+{
+
+juce::ValueTree toProject (const Shape& s, int at)
+{
+    juce::ValueTree t ("Shape");
+    if (at >= 0)                                            // without a position: all the others
+        t.setProperty ("at", at, nullptr);
+    t.setProperty ("attack", s.attack, nullptr);
+    t.setProperty ("decay", s.decay, nullptr);
+    t.setProperty ("reverse", s.reverse, nullptr);
+    return t;
+}
+
+Shape fromProject (const juce::ValueTree& t)
+{
+    const float attack = t["attack"], decay = t["decay"];
+    Shape s;
+    if (attack > 0.0f && attack <= Shape::longestAttack)
+        s.attack = attack;
+    if (decay >= Shape::shortestDecay && decay <= Shape::longestDecay)
+        s.decay = decay;
+    s.reverse = t["reverse"];
+    return s;
+}
+
+} // namespace
+
 void Session::save (juce::MemoryBlock& out) const
 {
     juce::ValueTree t ("Julienne");
     t.setProperty ("punch", instrument.getPunch(), nullptr);
     t.setProperty ("section", section, nullptr);
+    if (standard != Shape())
+        t.appendChild (toProject (standard, -1), nullptr);
+    for (const auto& [at, s] : shapes)
+        t.appendChild (toProject (s, at), nullptr);
     if (const auto l = loop())
     {
         t.setProperty ("bpm", l->bpm, nullptr);
@@ -179,15 +335,26 @@ bool Session::restore (const void* data, size_t size)
     loading = false;
     error.clear();
 
-    auto amount = [&] (const char* key, float standard)
+    auto amount = [&] (const char* key, float otherwise)
     {
-        const float x = t.getProperty (key, standard);
-        return x >= 0.0f && x <= 1.0f ? x : standard;   // also when it's no number at all
+        const float x = t.getProperty (key, otherwise);
+        return x >= 0.0f && x <= 1.0f ? x : otherwise;   // also when it's no number at all
     };
     instrument.setPunch (amount ("punch", 1.0f));
     section = everyHit;                                 // the first test builds knew nothing else
     if (const double saved = t.getProperty ("section", everyHit); std::find (std::begin (sections), std::end (sections), saved) != std::end (sections))
         section = saved;
+
+    standard = {};
+    shapes.clear();
+    for (const juce::ValueTree& child : t)
+        if (child.hasType ("Shape"))
+        {
+            if (! child.hasProperty ("at"))
+                standard = fromProject (child);
+            else if (const int at = child["at"]; at >= 0)
+                shapes[at] = fromProject (child);
+        }
 
     double bpm = t.getProperty ("bpm", 120.0);
     if (! (bpm >= slowestBpm && bpm <= fastestBpm))

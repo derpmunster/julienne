@@ -276,6 +276,110 @@ void testNotes()
 }
 
 //==============================================================================
+void testShapes()
+{
+    std::puts ("Attack, decay and reverse");
+
+    const auto sample = drumLoop (1, 120.0);
+    const auto loop = makeLoop (sample, 88200, 120.0, 1.0);
+
+    // One slice alone, from the start of its note.
+    auto play = [&] (int slice, double bpm, int frames, int block = 256)
+    {
+        Instrument i;
+        i.setSampleRate (44100.0);
+        i.setTempo (bpm);
+        i.setLoop (loop);
+        i.noteOn (firstSliceKey + slice, {}, true);
+        Output o (frames);
+        render (i, o, 0, frames, block);
+        return o;
+    };
+    auto set = [&] (int slice, Shape shape)
+    {
+        Slice& s = loop->slices[(size_t) slice];
+        s.shape = shape;
+        s.reversed = nullptr;
+        if (shape.reverse)
+        {
+            loop->reversed.push_back (reverse (*sample, s.start, s.end));
+            s.reversed = loop->reversed.back().get();
+        }
+    };
+
+    for (double bpm : { 120.0, 80.0 })
+    {
+        set (1, {});
+        const Output plain = play (1, bpm, 22050);
+        const Shape shape { 0.05f, 0.2f, false };
+        set (1, shape);
+        const Output shaped = play (1, bpm, 22050, 177);
+        double worst = 0.0;
+        for (int k = 0; k < 22050; ++k)
+            worst = std::max (worst, std::abs (shaped.left[(size_t) k] - plain.left[(size_t) k] * shape.gainAt (k / 44100.0)));
+        check (worst < 0.002 && shaped.level (0, 200) < 0.1 * plain.level (0, 200) + 1.0e-6 && shaped.level (11100, 22050) <= 0.0,
+               "at %.0f BPM: 50 ms up, 200 ms down, then silence (off by %.5f)", bpm, worst);
+    }
+    {
+        Instrument i;
+        i.setSampleRate (44100.0);
+        i.setTempo (120.0);
+        i.setLoop (loop);
+        const int h = i.noteOn (firstSliceKey + 1, {}, true);
+        Output o (12000);
+        render (i, o, 0, 12000);
+        check (i.finished (h), "a slice that has decayed frees its voice");
+    }
+
+    for (int slice : { 0, 1, 2, 3 })
+    {
+        set (slice, { 0.0f, 0.0f, true });
+        const Slice s = loop->slices[(size_t) slice];
+        const int length = s.end - s.start;
+        const Output same = play (slice, 120.0, length);
+        float worst = 0.0f;
+        for (int k = 200; k < length - 200; ++k)
+            worst = std::max (worst, std::abs (same.left[(size_t) k] - sample->audio.at (0, s.end - 1 - k)));
+
+        // In a slower or faster song: the swell is the recorded one, and it stops on time.
+        double off = 0.0;
+        bool ends = true;
+        for (double bpm : { 90.0, 60.0, 160.0 })
+        {
+            const int longer = (int) std::lround (length * 120.0 / bpm);
+            const Output o = play (slice, bpm, longer + 4410);
+            double now = 0.0, before = 0.0;
+            for (int k = 200; k < 2205; ++k)
+            {
+                const double x = o.left[(size_t) (longer - k)], y = sample->audio.at (0, s.start + k - 1);
+                now += x * x;
+                before += y * y;
+            }
+            off = std::max (off, std::abs (10.0 * std::log10 (now / before)));
+            ends = ends && o.level (longer + 100, longer + 4410) <= 0.0;
+        }
+        check (worst < 1.0e-6f && off < 1.0 && ends, "slice %d backwards: exact at its own tempo, and at 60 to 160 BPM its last 50 ms are as loud (%.2f dB off) and stop on time", slice + 1, off);
+    }
+
+    // The tempo changes on the way.
+    {
+        Instrument i;
+        i.setSampleRate (44100.0);
+        i.setTempo (120.0);
+        i.setLoop (loop);
+        i.noteOn (firstSliceKey, {}, true);
+        Output o (44100);
+        render (i, o, 0, 5120);
+        const float at = i.playing (0).position;
+        i.setTempo (80.0);
+        render (i, o, 5120, 44100);
+        const int length = loop->slices[0].end, end = 5120 + (int) ((length - 5120) * 1.5);
+        check (std::abs (at - (float) (length - 5120)) < 200.0f && o.level (end - 1000, end - 100) > 0.05 && o.level (end + 200, 44100) <= 0.0,
+               "it follows a tempo change, and its playhead runs backwards");
+    }
+}
+
+//==============================================================================
 void testVoices()
 {
     std::puts ("Voices");
@@ -381,7 +485,17 @@ void testThreads()
     {
         const auto s = drumLoop (1, bpm);
         for (double section : { standardSection, everyHit })
-            loops.push_back (makeLoop (s, s->audio.frames, bpm, section));
+        {
+            const auto l = makeLoop (s, s->audio.frames, bpm, section);
+            for (size_t k = 0; k < l->slices.size(); k += 3)
+            {
+                Slice& slice = l->slices[k];
+                slice.shape = { 0.01f, 0.1f, true };
+                l->reversed.push_back (reverse (*s, slice.start, slice.end));
+                slice.reversed = l->reversed.back().get();
+            }
+            loops.push_back (l);
+        }
     }
     std::weak_ptr<const Sample> watched = loops[0]->sample;
 
@@ -489,7 +603,7 @@ void testBudget()
 int main (int argc, char** argv)
 {
     struct Group { const char* name; void (*run)(); };
-    const Group groups[] = { { "tempo", testTempo }, { "slices", testSlices }, { "notes", testNotes }, { "voices", testVoices },
+    const Group groups[] = { { "tempo", testTempo }, { "slices", testSlices }, { "notes", testNotes }, { "shapes", testShapes }, { "voices", testVoices },
                              { "change", testTempoChange }, { "threads", testThreads }, { "budget", testBudget } };
     bool found = false;
     for (const Group& g : groups)

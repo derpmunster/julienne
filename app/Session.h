@@ -14,6 +14,7 @@
 
 #include <juce_events/juce_events.h>
 
+#include <map>
 #include <mutex>
 
 namespace julienne
@@ -47,6 +48,14 @@ public:
     double getSection() const noexcept { return section; }
     void setPunch (float);
 
+    /** What the producer does to one slice, or to all of them at once. Belongs to the place of the cut, so it is
+        still there after a look at other section lengths. */
+    static constexpr int allSlices = -1;
+    Shape shapeOf (int slice) const;
+    void setAttack (int slice, float seconds);
+    void setDecay (int slice, float seconds);       // 0 = none
+    void setReverse (int slice, bool);
+
     //==============================================================================
     void save (juce::MemoryBlock&) const;
     /** Waits until the sound is there: a host may start to render right after this. */
@@ -61,7 +70,10 @@ private:
     void handleAsyncUpdate() override;
     void timerCallback() override;
     void use (LoopFile&&, double bpm);
-    void rebuild (double bpm);
+    /** wait: for reversed slices that are not ready yet. Without it they follow as soon as they are. */
+    void rebuild (double bpm, bool wait = false);
+    void reverseInBackground (std::vector<std::pair<int, int>> parts);
+    template <typename Change> void shape (int slice, Change);
     void edited();
 
     LoopFile file;
@@ -69,8 +81,15 @@ private:
     double section = standardSection;
     bool loading = false;
 
+    Shape standard;                                 // of slices that were never touched themselves
+    std::map<int, Shape> shapes;                    // by the position of the cut
+    std::vector<std::shared_ptr<const Reversed>> turned;        // what the current loop needs
+    std::atomic<int> wantedTurn { 0 };
+
     std::mutex arrivalLock;                         // between the loader and the message thread only
     std::unique_ptr<LoopFile> arrived;
+    std::vector<std::shared_ptr<const Reversed>> arrivedTurned;
+    std::shared_ptr<const Sample> arrivedFor;
     std::atomic<int> wanted { 0 };
     juce::ThreadPool loader { juce::ThreadPoolOptions().withNumberOfThreads (1).withThreadName ("Julienne loader") };
 };

@@ -34,11 +34,40 @@ float WaveView::xOf (double frame) const noexcept
     return l != nullptr && l->length > 0 ? (float) (frame / l->length * getWidth()) : 0.0f;
 }
 
-void WaveView::refresh()
+void WaveView::resized()
 {
     wave = {};
-    if (const auto l = session.loop(); l != nullptr && ! waveArea().isEmpty())
+    refresh();
+}
+
+void WaveView::select (int slice)
+{
+    if (selected != slice)
+    {
+        selected = slice;
+        repaint();
+    }
+}
+
+void WaveView::refresh()
+{
+    const auto l = session.loop();
+    std::vector<std::pair<int, int>> backwards;
+    if (l != nullptr)
+        for (const Slice& s : l->slices)
+            if (s.shape.reverse)
+                backwards.push_back ({ s.start, s.end });
+
+    // Turning an envelope doesn't change the waveform, and drawing it is the slow part.
+    if (l == nullptr || waveArea().isEmpty())
+        wave = {};
+    else if (wave.isNull() || drawn != l->sample || drawnLength != l->length || drawnBackwards != backwards)
+    {
+        drawnBackwards = std::move (backwards);
         drawWave (*l);
+    }
+    drawn = l != nullptr ? l->sample : nullptr;
+    drawnLength = l != nullptr ? l->length : 0;
     repaint();
 }
 
@@ -54,9 +83,18 @@ void WaveView::drawWave (const Loop& loop)
     const AudioData& audio = loop.sample->audio;
     std::vector<float> low ((size_t) w), high ((size_t) w);
     float peak = 1.0e-4f;
+    auto backwards = drawnBackwards.begin();
     for (int x = 0; x < w; ++x)
     {
-        const int from = (int) ((juce::int64) x * loop.length / w), to = juce::jmax (from + 1, (int) ((juce::int64) (x + 1) * loop.length / w));
+        int from = (int) ((juce::int64) x * loop.length / w), to = juce::jmax (from + 1, (int) ((juce::int64) (x + 1) * loop.length / w));
+        while (backwards != drawnBackwards.end() && from >= backwards->second)
+            ++backwards;
+        if (backwards != drawnBackwards.end() && from >= backwards->first)
+        {
+            const int sum = backwards->first + backwards->second, end = to;
+            to = sum - from;
+            from = juce::jmax (backwards->first, sum - end);
+        }
         float lo = 0.0f, hi = 0.0f;
         for (int i = from; i < to; ++i)
             for (int c = 0; c < audio.channels; ++c)
@@ -135,6 +173,18 @@ void WaveView::paint (juce::Graphics& g)
             g.fillRect (juce::Rectangle<float> (from, (float) area.getY(), to - from, (float) area.getHeight()));
         }
         g.drawImage (wave, area.toFloat());
+        for (const Slice& s : slices)
+            drawEnvelope (g, *l, s);
+
+        if (selected >= 0 && selected < (int) slices.size())
+        {
+            const Slice& s = slices[(size_t) selected];
+            const juce::Rectangle<float> box (xOf (s.start), 0.0f, xOf (s.end) - xOf (s.start), (float) getHeight());
+            g.setColour (colours::carrot.withAlpha (0.13f));
+            g.fillRect (box);
+            g.setColour (colours::carrot);
+            g.fillRect (box.withHeight (2.0f));
+        }
 
         g.setFont (look.font (13.0f));
         float free = -1.0f;
@@ -148,6 +198,13 @@ void WaveView::paint (juce::Graphics& g)
                 g.setColour (colours::quiet);
                 g.drawText (keyName (firstSliceKey + (int) i), juce::Rectangle<float> (x + 3.0f, 0.0f, 34.0f, 22.0f), juce::Justification::centredLeft);
                 free = x + 31.0f;
+                if (slices[i].shape.reverse && xOf (slices[i].end) - x >= 42.0f)
+                {
+                    juce::Path arrow;
+                    arrow.addTriangle (x + 31.0f, 11.0f, x + 39.0f, 6.5f, x + 39.0f, 15.5f);
+                    g.setColour (colours::carrot);
+                    g.fillPath (arrow);
+                }
             }
         }
     }
@@ -164,6 +221,30 @@ void WaveView::paint (juce::Graphics& g)
     }
 }
 
+/** As it is at the loop's own tempo. */
+void WaveView::drawEnvelope (juce::Graphics& g, const Loop& loop, const Slice& s) const
+{
+    if (s.shape.attack <= 0.0f && s.shape.decay <= 0.0f)
+        return;
+    const auto area = waveArea().toFloat().reduced (0.0f, 4.0f);
+    const double rate = loop.sample->audio.sampleRate;
+    const float from = xOf (s.start), to = xOf (s.end);
+    juce::Path line;
+    for (float x = from; ; x = juce::jmin (to, x + 1.0f))
+    {
+        const double seconds = (x - from) / (to - from) * (s.end - s.start) / rate;
+        const float y = area.getBottom() - area.getHeight() * (float) s.shape.gainAt (seconds);
+        if (x <= from)
+            line.startNewSubPath (x, y);
+        else
+            line.lineTo (x, y);
+        if (x >= to)
+            break;
+    }
+    g.setColour (colours::text);
+    g.strokePath (line, juce::PathStrokeType (1.5f));
+}
+
 void WaveView::mouseDown (const juce::MouseEvent& e)
 {
     const auto l = session.loop();
@@ -174,6 +255,8 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
         if (xOf (l->slices[i].start) <= e.position.x)
             index = (int) i;
     hold (session, note, firstSliceKey + index);
+    if (onSelect)
+        onSelect (index);
 }
 
 void WaveView::mouseUp (const juce::MouseEvent&)
@@ -245,6 +328,15 @@ int KeyStrip::indexAt (juce::Point<int> p) const
     return white;
 }
 
+void KeyStrip::select (int slice)
+{
+    if (selected != slice)
+    {
+        selected = slice;
+        repaint();
+    }
+}
+
 void KeyStrip::showPlaying()
 {
     std::array<bool, mostSlices + 1> now {};
@@ -290,6 +382,12 @@ void KeyStrip::paint (juce::Graphics& g)
             g.setColour (on ? colours::carrot : black ? (plays ? colours::line : colours::panel) : (plays ? colours::ivory : colours::field));
             g.fillRoundedRectangle (area.toFloat(), 2.0f);
 
+            if (plays && i - 1 == selected && ! on)
+            {
+                g.setColour (colours::carrot);
+                g.fillRect (area.withTrimmedTop (area.getHeight() - 4));
+            }
+
             if (! black && (allNames || key % 12 == 0))
             {
                 g.setColour (plays ? colours::ground : colours::quiet);
@@ -304,6 +402,8 @@ void KeyStrip::press (int index)
         return;
     pressed = index;
     hold (session, note, index < 0 ? -1 : wholeLoopKey + index);
+    if (index >= 0 && onSelect)
+        onSelect (index - 1);                                       // the whole loop stands for all slices
 }
 
 void KeyStrip::mouseDown (const juce::MouseEvent& e)
@@ -388,6 +488,31 @@ Window::Window (Session& s, HostTools tools)
     if (host.dumpsByItself)
         byItself.setToggleState (host.dumpsByItself(), juce::dontSendNotification);
 
+    // One row for whatever is selected: a slice, or all of them.
+    auto time = [&] (juce::Slider& slider, const char* name, float from, float to, float middle, double standard)
+    {
+        field (slider, name, from, to, 1.0);
+        slider.setSkewFactorFromMidPoint (middle);
+        slider.getProperties().set ("amount", true);
+        slider.setDoubleClickReturnValue (true, standard);
+    };
+    attack.setTextValueSuffix (" ms");
+    time (attack, "Attack", 0.0f, Shape::longestAttack * 1000.0f, 100.0f, 0.0);
+    attack.onValueChange = [this] { session.setAttack (selected, (float) attack.getValue() / 1000.0f); };
+
+    constexpr double full = Shape::longestDecay * 1000.0;
+    decay.textFromValueFunction = [] (double ms) { return ms >= full ? juce::String ("Off") : juce::String (juce::roundToInt (ms)) + " ms"; };
+    decay.valueFromTextFunction = [] (const juce::String& text) { return text.trim().startsWithIgnoreCase ("off") ? full : text.getDoubleValue(); };
+    time (decay, "Decay", Shape::shortestDecay * 1000.0f, Shape::longestDecay * 1000.0f, 400.0f, full);
+    decay.onValueChange = [this] { session.setDecay (selected, decay.getValue() >= full ? 0.0f : (float) decay.getValue() / 1000.0f); };
+
+    reverse.setWantsKeyboardFocus (false);
+    reverse.setMouseClickGrabsKeyboardFocus (false);
+    reverse.setClickingTogglesState (true);
+    reverse.onClick = [this] { session.setReverse (selected, reverse.getToggleState()); };
+    addAndMakeVisible (reverse);
+    view.onSelect = keys.onSelect = [this] (int slice) { select (slice); };
+
     addAndMakeVisible (view);
     addAndMakeVisible (keys);
     sendLookAndFeelChange();                    // the sliders made their text boxes before they had our look
@@ -410,9 +535,34 @@ void Window::refresh()
     bpm.setValue (l != nullptr ? l->bpm : session.instrument.tempo(), juce::dontSendNotification);
     punch.setValue (session.instrument.getPunch() * 100.0, juce::dontSendNotification);
     slices.setValue (stepOf (session.getSection()), juce::dontSendNotification);
+    if (l == nullptr || selected >= (int) l->slices.size())
+        select (Session::allSlices);
+    showShape();
     view.refresh();
     keys.repaint();
     repaint();
+}
+
+void Window::select (int slice)
+{
+    if (selected == slice)
+        return;
+    selected = slice;
+    view.select (slice);
+    keys.select (slice);
+    showShape();
+    repaint (shapeName);
+}
+
+void Window::showShape()
+{
+    const Shape s = session.shapeOf (selected);
+    const bool there = session.loop() != nullptr;
+    attack.setValue (s.attack * 1000.0, juce::dontSendNotification);
+    decay.setValue (s.decay > 0.0f ? s.decay * 1000.0 : decay.getMaximum(), juce::dontSendNotification);
+    reverse.setToggleState (s.reverse, juce::dontSendNotification);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &attack, &decay, &reverse })
+        c->setEnabled (there);
 }
 
 void Window::showPlaying()
@@ -432,6 +582,14 @@ void Window::showPlaying()
 void Window::paint (juce::Graphics& g)
 {
     g.fillAll (colours::ground);
+
+    if (session.loop() != nullptr)
+    {
+        g.setColour (colours::text);
+        g.setFont (look.font (15.0f, true));
+        g.drawText (selected < 0 ? juce::String ("All slices") : "Slice " + juce::String (selected + 1) + ", " + keyName (firstSliceKey + selected),
+                    shapeName, juce::Justification::centredLeft);
+    }
 
     auto line = getLocalBounds().removeFromBottom (26).reduced (12, 0);
     g.setFont (look.font (14.0f));
@@ -476,6 +634,15 @@ void Window::resized()
         byItself.setBounds (top.removeFromRight (86));
 
     keys.setBounds (area.removeFromBottom (72).reduced (12, 0).withTrimmedTop (8));
+
+    auto row = area.removeFromBottom (40).reduced (12, 0).withTrimmedTop (10);
+    shapeName = row.removeFromLeft (92);
+    attack.setBounds (row.removeFromLeft (170));
+    row.removeFromLeft (6);
+    decay.setBounds (row.removeFromLeft (170));
+    row.removeFromLeft (6);
+    reverse.setBounds (row.removeFromLeft (86));
+
     view.setBounds (area.reduced (12, 0));
 }
 

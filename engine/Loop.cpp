@@ -64,7 +64,51 @@ std::vector<int> cutSections (const Loop& loop, const Sample& sample, double fra
 
 } // namespace
 
-std::shared_ptr<const Loop> makeLoop (std::shared_ptr<const Sample> sample, int recorded, double bpm, double section)
+std::shared_ptr<const Reversed> reverse (const Sample& sample, int from, int to)
+{
+    // With the sound on both sides, so that the slice neither starts nor ends out of nowhere.
+    const AudioData& in = sample.audio;
+    const int around = (int) (0.05 * in.sampleRate);
+
+    AudioData out;
+    out.sampleRate = in.sampleRate;
+    out.channels = in.channels;
+    out.frames = to - from + 2 * around;
+    auto turn = [&] (const auto& source, auto& dest)
+    {
+        dest.resize ((size_t) out.frames * (size_t) out.channels);
+        for (int i = 0; i < out.frames; ++i)
+            if (const int at = to + around - 1 - i; at >= 0 && at < in.frames)
+                for (int c = 0; c < in.channels; ++c)
+                    dest[(size_t) (i * in.channels + c)] = source[(size_t) at * (size_t) in.channels + (size_t) c];
+    };
+    if (in.is16Bit())
+        turn (in.pcm16, out.pcm16);
+    else
+        turn (in.pcmFloat, out.pcmFloat);
+
+    std::vector<Reversed::Swell> swells;
+    std::vector<Hit> exact;
+    int before = around;
+    auto add = [&] (int peak)
+    {
+        const int start = peak - std::min ((int) (0.1 * in.sampleRate), (peak - before) / 2);
+        swells.push_back ({ start, peak });
+        exact.push_back ({ start, 1.0f });
+        exact.push_back ({ peak, 1.0f });
+        before = peak;
+    };
+    const std::vector<int> hits = pickSlices (sample.hits, clearHits);
+    const int apart = (int) (0.03 * in.sampleRate);
+    for (auto h = hits.rbegin(); h != hits.rend(); ++h)
+        if (*h > from + apart && around + to - *h > before + apart)
+            add (around + to - *h);
+    add (around + to - from);
+
+    return std::make_shared<const Reversed> (Reversed { Sample (std::move (out), std::move (exact)), from, to, around, std::move (swells) });
+}
+
+std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample> sample, int recorded, double bpm, double section)
 {
     auto loop = std::make_shared<Loop>();
     const AudioData& audio = sample->audio;
@@ -107,7 +151,7 @@ std::shared_ptr<const Loop> makeLoop (std::shared_ptr<const Sample> sample, int 
 Slice onKey (const Loop& loop, int key) noexcept
 {
     if (key == wholeLoopKey)
-        return { 0, loop.length, 0.0 };
+        return { 0, loop.length };
 
     const int i = key - firstSliceKey;
     return i >= 0 && i < (int) loop.slices.size() ? loop.slices[(size_t) i] : Slice();

@@ -23,7 +23,7 @@ struct HostTools
     std::function<void (juce::Component&)> punchMenu;       // the host's own right-click entries
 };
 
-/** The loop: waveform, cuts, playheads. Click a slice to hear it. */
+/** The loop: waveform, cuts, envelopes, playheads. Click a slice to hear it and to work on it. */
 class WaveView final : public juce::Component
 {
 public:
@@ -32,9 +32,11 @@ public:
     void refresh();             // another loop or other cuts
     void showPlayheads();
     void setDropping (bool);
+    void select (int slice);    // or Session::allSlices
+    std::function<void (int slice)> onSelect;
 
     void paint (juce::Graphics&) override;
-    void resized() override { refresh(); }
+    void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
@@ -42,10 +44,14 @@ private:
     float xOf (double frame) const noexcept;
     juce::Rectangle<int> waveArea() const { return getLocalBounds().withTrimmedTop (22); }
     void drawWave (const Loop&);
+    void drawEnvelope (juce::Graphics&, const Loop&, const Slice&) const;
 
     Session& session;
     const Look& look;
     juce::Image wave;
+    std::shared_ptr<const Sample> drawn;                    // what the image shows
+    std::vector<std::pair<int, int>> drawnBackwards;
+    int drawnLength = 0, selected = Session::allSlices;
     std::array<int, Instrument::slots> heads {};            // where each playhead was drawn, -1 = nowhere
     int note = Instrument::none;
     bool dropping = false;
@@ -58,6 +64,9 @@ public:
     KeyStrip (Session&, const Look&);
 
     void showPlaying();
+    void select (int slice);    // or Session::allSlices
+    std::function<void (int slice)> onSelect;
+
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -73,7 +82,7 @@ private:
     Session& session;
     const Look& look;
     std::array<bool, mostSlices + 1> lit {};
-    int note = Instrument::none, pressed = -1;
+    int note = Instrument::none, pressed = -1, selected = Session::allSlices;
 };
 
 class Window final : public juce::Component,
@@ -86,6 +95,7 @@ public:
 
     void refresh();                                         // call when the session says that something changed
     void showPlaying();                                     // playheads and lit keys; a timer calls it
+    void select (int slice);                                // or Session::allSlices
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -95,20 +105,23 @@ public:
     void fileDragExit (const juce::StringArray&) override { view.setDropping (false); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
-    static constexpr int width = 900, height = 400;
+    static constexpr int width = 900, height = 440;
 
 private:
     void timerCallback() override { showPlaying(); }
     void mouseDown (const juce::MouseEvent&) override;
     void choose();
+    void showShape();
 
     Session& session;
     HostTools host;
     Look look;
 
     juce::TextButton load { "Load" }, half { juce::String::fromUTF8 ("\xc2\xbd") }, twice { juce::String::fromUTF8 ("\xc3\x97" "2") },
-                     dump { "Dump to Piano roll" }, byItself { "Auto-dump" };
-    juce::Slider bpm, punch, slices;
+                     dump { "Dump to Piano roll" }, byItself { "Auto-dump" }, reverse { "Reverse" };
+    juce::Slider bpm, punch, slices, attack, decay;
+    juce::Rectangle<int> shapeName;
+    int selected = Session::allSlices;                      // what attack, decay and reverse work on
     WaveView view;
     KeyStrip keys;
     std::unique_ptr<juce::FileChooser> chooser;

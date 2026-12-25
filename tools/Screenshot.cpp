@@ -2,7 +2,7 @@
   ==============================================================================
     Julienne - Screenshot.cpp
 
-    julienne_screenshot out.png [loop.wav] [scale]
+    julienne_screenshot out.png [loop.wav] [scale] [shapes]
   ==============================================================================
 */
 #include "Window.h"
@@ -33,12 +33,24 @@ int main (int argc, char** argv)
             session.instrument.render (left, right, 512);
     }
 
+    if (argc > 4)                                   // to see what working on slices looks like
+    {
+        session.setDecay (1, 0.25f);
+        session.setAttack (3, 0.15f);
+        session.setReverse (5, true);
+        session.setAttack (7, 0.05f);
+        session.setDecay (7, 0.3f);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+    }
+
     HostTools tools;
     tools.dump = [] {};
     tools.dumpsByItself = [] { return true; };
     tools.setDumpsByItself = [] (bool) {};
     Window window (session, tools);
     window.showPlaying();
+    if (argc > 4)
+        window.select (7);
 
     const juce::Image image = window.createComponentSnapshot (window.getLocalBounds(), true, argc > 3 ? (float) std::atof (argv[3]) : 1.0f);
     const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[1]));

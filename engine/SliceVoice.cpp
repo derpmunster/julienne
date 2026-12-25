@@ -32,6 +32,7 @@ void SliceVoice::start (const Sample& s, int from, int to, bool repeats) noexcep
     stopGain = 1.0f;
     tailAt = tailEnd = 0;
     fresh = true;
+    musical = first;
     anchor = firstAnchor();
 }
 

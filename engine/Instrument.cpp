@@ -126,11 +126,22 @@ void Instrument::begin (Slot& s, const Loop* l) noexcept
         return;
     }
     s.plays = l;
-    s.voice.setPunch (punch);
-    s.voice.start (*l->sample, slice.start, slice.end, s.key == wholeLoopKey);
+    s.voice.setPunch (slice.reversed != nullptr ? 0.0f : punch.load());
+    if (const Reversed* r = slice.reversed)
+    {
+        s.voice.start (r->sample, r->start, r->start + slice.end - slice.start, false);
+        s.due = r->start;
+    }
+    else
+    {
+        s.voice.start (*l->sample, slice.start, slice.end, s.key == wholeLoopKey);
+    }
+    s.reversed = slice.reversed;
+    s.shape = slice.shape;
+    s.played = 0;
     s.lastLeft = s.left;                         // no fade-in: the attack is the point
     s.lastRight = s.right;
-    s.position = (float) slice.start;
+    s.position = (float) (s.reversed != nullptr ? slice.end : slice.start);
     s.ending = false;
     s.phase = Phase::Sounding;
 }
@@ -163,6 +174,55 @@ void Instrument::stealVoices() noexcept
     }
 }
 
+/** The swells keep their recorded speed and peak on time; the quiet part on the way there takes up what a slower or
+    faster song adds or takes away. Works from what is left at every moment, so the tempo may change at any time. */
+void Instrument::renderReversed (Slot& s, float* left, float* right, int n, double tempo, double pitch) noexcept
+{
+    const Reversed& r = *s.reversed;
+    const double sourceRate = r.sample.audio.sampleRate, perSample = sourceRate / rate;
+    tempo = std::clamp (tempo, 0.05, 20.0);
+
+    while (n > 0 && s.voice.isActive())
+    {
+        const auto next = std::find_if (r.swells.begin(), r.swells.end() - 1, [&] (const Reversed::Swell& w) { return w.peak > s.due; });
+
+        // Both in source samples at the recorded speed: the sound that is left, and the time that is left for it.
+        const double sound = next->peak - s.voice.position(), time = (next->peak - s.due) / tempo, swell = next->peak - next->start;
+        double speed = 1.0;
+        if (std::abs (sound - time) >= 48.0)        // otherwise in step, and a millisecond is not worth a stretch
+            speed = sound > swell && time > swell ? (sound - swell) / (time - swell) : sound / std::max (time, 1.0);
+
+        const int m = std::clamp ((int) std::ceil (time / perSample), 1, std::min (n, 32));
+        s.voice.add (left, right, m, std::clamp (speed, 0.05, 20.0), pitch, workspace);
+        s.due += m * tempo * perSample;
+        left += m;
+        right += m;
+        n -= m;
+    }
+    s.position = (float) (r.start + r.to - s.voice.position());
+}
+
+void Instrument::shapeSound (Slot& s, float* left, float* right, int n) noexcept
+{
+    if (s.shape.attack <= 0.0f && s.shape.decay <= 0.0f)
+        return;
+
+    // Exact every 16 samples, and a straight line in between.
+    constexpr int step = 16;
+    for (int at = 0; at < n; at += step)
+    {
+        const int m = std::min (step, n - at);
+        const auto from = (float) s.shape.gainAt ((double) s.played / rate), to = (float) s.shape.gainAt ((double) (s.played + m) / rate);
+        for (int i = 0; i < m; ++i)
+        {
+            const float gain = from + (to - from) * (float) i / (float) m;
+            left[at + i] *= gain;
+            right[at + i] *= gain;
+        }
+        s.played += m;
+    }
+}
+
 void Instrument::renderSlot (Slot& s, const Loop* now, float* left, float* right, int n) noexcept
 {
     const Loop& own = *s.plays.load();
@@ -179,9 +239,15 @@ void Instrument::renderSlot (Slot& s, const Loop* now, float* left, float* right
     const float cents = std::clamp (s.cents.load(), -2400.0f, 2400.0f);
 
     float l[chunk] = {}, r[chunk] = {};
-    s.voice.setPunch (punch);
-    s.voice.add (l, r, n, tempo, std::exp2 (cents / 1200.0), workspace);
-    s.position = (float) s.voice.position();
+    if (s.reversed != nullptr)
+        renderReversed (s, l, r, n, tempo, std::exp2 (cents / 1200.0));
+    else
+    {
+        s.voice.setPunch (punch);
+        s.voice.add (l, r, n, tempo, std::exp2 (cents / 1200.0), workspace);
+        s.position = (float) s.voice.position();
+    }
+    shapeSound (s, l, r, n);
 
     const float toLeft = s.left, toRight = s.right;
     const float stepLeft = (toLeft - s.lastLeft) / (float) n, stepRight = (toRight - s.lastRight) / (float) n;
@@ -193,7 +259,8 @@ void Instrument::renderSlot (Slot& s, const Loop* now, float* left, float* right
     s.lastLeft = toLeft;
     s.lastRight = toRight;
 
-    if (! s.voice.isActive())
+    const bool faded = s.shape.decay > 0.0f && (double) s.played >= (s.shape.attack + s.shape.decay) * rate;
+    if (faded || ! s.voice.isActive())
         end (s);
 }
 

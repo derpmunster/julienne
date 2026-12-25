@@ -56,6 +56,9 @@ bool same (const Loop& a, const Loop& b)
     for (size_t i = 0; i < a.slices.size(); ++i)
         if (a.slices[i].start != b.slices[i].start || ! juce::exactlyEqual (a.slices[i].beat, b.slices[i].beat))
             return false;
+    for (size_t i = 0; i < a.slices.size(); ++i)
+        if (a.slices[i].shape != b.slices[i].shape || (a.slices[i].reversed == nullptr) != (b.slices[i].reversed == nullptr) || a.slices[i].shape.reverse != (a.slices[i].reversed != nullptr))
+            return false;
     return juce::exactlyEqual (a.bpm, b.bpm) && a.length == b.length;
 }
 
@@ -65,6 +68,19 @@ bool wait (Session& s)
     for (int i = 0; i < 500 && s.isLoading(); ++i)
         juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
     return ! s.isLoading();
+}
+
+/** ... until every reversed slice is ready. */
+bool settle (Session& s)
+{
+    auto ready = [&]
+    {
+        const auto l = s.loop();
+        return l != nullptr && std::all_of (l->slices.begin(), l->slices.end(), [] (const Slice& x) { return x.shape.reverse == (x.reversed != nullptr); });
+    };
+    for (int i = 0; i < 500 && ! ready(); ++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+    return ready();
 }
 
 //==============================================================================
@@ -123,7 +139,11 @@ void testProjects()
         }
         a.setSection (0.5);
         a.setPunch (0.25f);
+        a.setAttack (Session::allSlices, 0.02f);
+        a.setDecay (1, 0.3f);
+        a.setReverse (2, true);
         a.setBpm (a.loop()->bpm * 2.0);
+        settle (a);
         juce::MemoryBlock state;
         a.save (state);
         file.deleteFile();                          // the project must not need it
@@ -161,6 +181,44 @@ void testProjects()
         t.instrument.render (left, right, 256);
     }
     check (refused == 60, "%d of 60 damaged projects are noticed, and none does harm", refused);
+}
+
+//==============================================================================
+void testShapes()
+{
+    std::puts ("Working on slices");
+
+    Session s;
+    s.load (write ("shapes.wav", beat (4, 140.0, 44100.0, 2), 16));
+    wait (s);
+    int edits = 0;
+    s.onEdit = [&] { ++edits; };
+    s.setDecay (3, 0.25f);
+    s.setReverse (4, true);
+    s.setAttack (Session::allSlices, 0.01f);
+    const auto l = s.loop();
+    check (edits == 3 && l->slices[3].shape == Shape { 0.01f, 0.25f, false } && l->slices[4].shape == Shape { 0.01f, 0.0f, true } && l->slices[5].shape == Shape { 0.01f, 0.0f, false },
+           "one slice at a time, or all at once without losing what single ones have");
+
+    s.setSection (4.0);
+    const bool fewer = s.loop()->slices.size() == 4;
+    s.setSection (1.0);
+    check (fewer && s.shapeOf (3).decay > 0.0f && s.shapeOf (4).reverse, "still there after a look at longer sections");
+    s.setBpm (139.0);
+    check (s.shapeOf (3).decay > 0.0f && s.shapeOf (4).reverse && ! s.shapeOf (5).reverse, "and after a correction of the BPM");
+
+    const auto start = std::chrono::steady_clock::now();
+    s.setReverse (Session::allSlices, true);
+    const double held = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count();
+    const bool ready = settle (s);
+    const double took = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - start).count();
+    size_t bytes = s.loop()->sample->bytes();
+    for (const auto& r : s.loop()->reversed)
+        bytes += r->sample.bytes();
+    check (ready && held < 20.0 && took < 1000.0 && bytes < 50000000, "all of four bars reversed after %.0f ms, the window waits %.1f ms, %.1f MB of sound in memory", took, held, (double) bytes / 1.0e6);
+
+    s.setReverse (Session::allSlices, false);
+    check (s.loop()->reversed.empty(), "forwards again, that memory is given back");
 }
 
 //==============================================================================
@@ -208,6 +266,7 @@ int main()
     folder.createDirectory();
     testFormats();
     testProjects();
+    testShapes();
     testLoading();
     folder.deleteRecursively();
     std::printf ("%d failed\n", failures);

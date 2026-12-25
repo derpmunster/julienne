@@ -103,6 +103,10 @@ private:
         SliceVoice voice;
         float lastLeft = 0.0f, lastRight = 0.0f;
         bool ending = false;
+        Shape shape;
+        const Reversed* reversed = nullptr;
+        double due = 0.0;                       // reversed slices: where the song is, while the voice may be elsewhere
+        int64_t played = 0;                     // output samples
     };
 
     Slot* slotFor (int handle) noexcept;
@@ -111,6 +115,8 @@ private:
     void begin (Slot&, const Loop*) noexcept;
     void end (Slot&) noexcept;
     void stealVoices() noexcept;
+    void renderReversed (Slot&, float* left, float* right, int n, double tempo, double pitch) noexcept;
+    void shapeSound (Slot&, float* left, float* right, int n) noexcept;
     void renderSlot (Slot&, const Loop*, float* left, float* right, int n) noexcept;
 
     std::array<Slot, slots> all;

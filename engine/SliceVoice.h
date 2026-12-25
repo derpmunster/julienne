@@ -33,6 +33,12 @@ struct Sample
     {
     }
 
+    /** For who knows better where the sound has to be exact. */
+    Sample (AudioData&& loaded, std::vector<Hit> known)
+        : audio (std::move (loaded)), hits (std::move (known)), layers (splitLayers (audio, hits))
+    {
+    }
+
     size_t bytes() const noexcept { return audio.bytes() + layers.bytes() + hits.size() * sizeof (Hit); }
 };
 
