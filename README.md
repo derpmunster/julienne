@@ -8,9 +8,11 @@ A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and 
 
 ## Try it in FL Studio (Windows)
 
-1. Download `Julienne-Windows-x64.zip` from the [dev build](https://github.com/derpmunster/julienne/releases/tag/dev).
-2. Close FL Studio and copy the folder `Julienne` from the zip into `C:\Program Files\Image-Line\FL Studio 2026\Plugins\Fruity\Generators` (use the folder of your own FL version).
+1. Download `Julienne-Windows-x64-Setup.exe` from the [dev build](https://github.com/derpmunster/julienne/releases/tag/dev).
+2. Close FL Studio and run it. It finds every FL Studio on the PC and replaces an older Julienne. Windows may warn about an unknown publisher, because it is not signed: choose **More info**, then **Run anyway**.
 3. In FL, open the Plugin Manager, press **Find installed plugins**, and add Julienne from there.
+
+To copy the files by hand instead, take the zip and follow its `README.txt`.
 
 Drop a loop on the window or on the channel's button. It finds the tempo, cuts the loop into sections of one beat, and writes the groove to the Piano roll. Change the project tempo and it follows.
 

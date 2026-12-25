@@ -61,10 +61,30 @@ jobs:
           (cd dist && 7z a -tzip -r ../Julienne-Windows-x64.zip . > /dev/null)
           7z l Julienne-Windows-x64.zip
 
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content -Raw CMakeLists.txt), 'project \(Julienne VERSION ([\d.]+)').Groups[1].Value
+          "VERSION=$version" >> $env:GITHUB_ENV
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /Qp "/DAppVersion=$version" "/DFiles=$PWD\dist" "/O$PWD" installer\windows\Julienne.iss
+          if ($LASTEXITCODE) { exit 1 }
+          # The same with a lower number, for testing an update.
+          & $iscc /Qp /DAppVersion=0.0.1 /DOutputName=older "/DFiles=$PWD\dist" "/O$PWD" installer\windows\Julienne.iss
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Test the installer
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $fl = (Get-ChildItem build -Recurse -Filter julienne_fl_host.exe | Select-Object -First 1).FullName
+          installer\windows\test-installer.ps1 -Setup "$PWD\Julienne-Windows-x64-Setup.exe" -OldSetup "$PWD\older.exe" -Version $env:VERSION -FlHost $fl
+
       - uses: actions/upload-artifact@v4
         with:
           name: Julienne-Windows-x64
           path: |
+            Julienne-Windows-x64-Setup.exe
             Julienne-Windows-x64.zip
             window.png
           compression-level: 0
@@ -120,5 +140,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete dev --yes --cleanup-tag || true
-          gh release create dev Julienne-Windows-x64.zip window.png --target "$GITHUB_SHA" --prerelease --title "Julienne dev build" \
-            --notes "Test build (${GITHUB_SHA::7}) of the native FL Studio version for Windows. How to install it: README.txt in the zip. window.png is what its window looked like in the test. Julienne is freeware: free to use for personal and commercial work."
+          gh release create dev Julienne-Windows-x64-Setup.exe Julienne-Windows-x64.zip window.png --target "$GITHUB_SHA" --prerelease --title "Julienne dev build" \
+            --notes "Test build (${GITHUB_SHA::7}) of the native FL Studio version for Windows. Run the Setup file to install it, or copy the files from the zip by hand (see README.txt in it). Windows may warn about an unknown publisher, because Julienne is not signed. window.png is what its window looked like in the test. Julienne is freeware: free to use for personal and commercial work."

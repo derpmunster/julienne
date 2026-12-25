@@ -1,0 +1,251 @@
+; Julienne for Windows. Built on GitHub by .github/workflows/build.yml:
+;   ISCC /DAppVersion=0.1.0 /DFiles=<folder with the built files> Julienne.iss
+
+#ifndef AppVersion
+  #error Give the version: /DAppVersion=0.1.0
+#endif
+#ifndef Files
+  #error Give the folder with the built files: /DFiles=...
+#endif
+#ifndef OutputName
+  #define OutputName "Julienne-Windows-x64-Setup"
+#endif
+
+; The plugin goes into every FL Studio that is ticked, up to this many.
+#define FlSlots 8
+
+[Setup]
+; Never change AppId: it is how a new version finds and replaces the old one.
+AppId={{5B7A1F0E-94C3-4D27-8E1B-7C02A6D3F958}
+AppName=Julienne
+AppVersion={#AppVersion}
+AppVerName=Julienne {#AppVersion}
+AppPublisher=Julienne
+AppPublisherURL=https://github.com/derpmunster/julienne
+AppSupportURL=https://github.com/derpmunster/julienne/issues
+AppUpdatesURL=https://github.com/derpmunster/julienne/releases
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=Julienne
+VersionInfoDescription=Julienne Setup
+UninstallDisplayName=Julienne
+UninstallDisplayIcon={app}\Julienne.ico
+DefaultDirName={autopf64}\Julienne
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+DisableWelcomePage=no
+LicenseFile=..\..\LICENSE.txt
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+Compression=lzma2/max
+SolidCompression=yes
+CloseApplications=yes
+RestartApplications=no
+SetupIconFile=..\art\Julienne.ico
+WizardStyle=modern
+WizardImageFile=..\art\wizard.png
+WizardSmallImageFile=..\art\wizard-small.png
+OutputBaseFilename={#OutputName}
+OutputDir=.
+SetupLogging=yes
+
+[Messages]
+SetupWindowTitle=Julienne {#AppVersion}
+WelcomeLabel1=Julienne {#AppVersion}
+WelcomeLabel2=A sample slicer that follows your song's tempo, free to use.%n%nThis puts it where FL Studio looks for its plugins. An older Julienne is replaced, also one that you copied there by hand. Your projects stay as they are.%n%nClose FL Studio before you go on.
+FinishedHeadingLabel=Julienne is ready
+FinishedLabelNoIcons=In FL Studio, open Options, Manage plugins, and click Find installed plugins. Julienne is then among the generators.
+FinishedLabel=In FL Studio, open Options, Manage plugins, and click Find installed plugins. Julienne is then among the generators.
+ClickFinish=
+
+[Files]
+#sub FlFile
+Source: "{#Files}\Julienne\*"; DestDir: "{code:FlTarget|{#Slot}}"; Check: UseFl({#Slot}); Flags: ignoreversion recursesubdirs createallsubdirs
+#endsub
+#define Slot
+#for {Slot = 0; Slot < FlSlots; Slot++} FlFile
+Source: "..\art\Julienne.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; DestName: "THIRD_PARTY_NOTICES.txt"; Flags: ignoreversion
+
+[UninstallDelete]
+; Setup leaves a folder that was there before it, so one made by hand would stay behind empty.
+#sub FlFolder
+Type: dirifempty; Name: "{code:FlTarget|{#Slot}}"; Check: UseFl({#Slot})
+#endsub
+#for {Slot = 0; Slot < FlSlots; Slot++} FlFolder
+
+[Code]
+const
+  GeneratorsFolder = '\Plugins\Fruity\Generators';
+
+var
+  FlFolders: TStringList;       // every FL Studio found, without a backslash at the end
+  FlPage: TInputOptionWizardPage;
+
+procedure AddFl(Folder: String);
+begin
+  Folder := RemoveBackslashUnlessRoot(Trim(Folder));
+  if (Folder <> '') and (FlFolders.Count < {#FlSlots}) and DirExists(Folder + GeneratorsFolder)
+     and (FlFolders.IndexOf(Folder) < 0) then
+    FlFolders.Add(Folder);
+end;
+
+{ FL Studio notes the folder it was installed to for the user who runs it. That is one version
+  at most, and Setup may be running as another user, so Program Files is searched as well.
+  /FL="folder" adds one by hand. }
+procedure FindFl;
+var
+  Found: TFindRec;
+  Base, Folder: String;
+begin
+  FlFolders := TStringList.Create;
+  AddFl(ExpandConstant('{param:FL}'));
+  Base := ExpandConstant('{commonpf64}\Image-Line');
+  if FindFirst(Base + '\FL Studio*', Found) then
+  try
+    repeat
+      if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+        AddFl(Base + '\' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+  if RegQueryStringValue(HKCU, 'Software\Image-Line\Shared\Paths', 'Install path', Folder) then
+    AddFl(Folder);
+end;
+
+function InitializeSetup: Boolean;
+var
+  I: Integer;
+begin
+  FindFl;
+  for I := 0 to FlFolders.Count - 1 do
+    Log('FL Studio found: ' + FlFolders[I]);
+  if FlFolders.Count = 0 then
+    Log('No FL Studio found');
+  Result := True;
+end;
+
+procedure ShowFl(From: Integer);
+var
+  I: Integer;
+begin
+  for I := From to FlFolders.Count - 1 do
+  begin
+    FlPage.Add(FlFolders[I]);
+    FlPage.Values[I] := True;
+  end;
+end;
+
+procedure AddFlByHand(Sender: TObject);
+var
+  Folder: String;
+  Known: Integer;
+begin
+  Folder := ExpandConstant('{commonpf64}');
+  if not BrowseForFolder('Choose the folder FL Studio is installed in.', Folder, False) then
+    Exit;
+  Known := FlFolders.Count;
+  AddFl(Folder);
+  if FlFolders.Count > Known then
+    ShowFl(Known)
+  else
+    MsgBox('There is no FL Studio in that folder, or it is in the list already. The right folder has FL64.exe in it.', mbInformation, MB_OK);
+end;
+
+procedure InitializeWizard;
+var
+  Button: TNewButton;
+  Text: String;
+begin
+  if FlFolders.Count = 0 then
+    Text := 'No FL Studio was found. Click "Another folder" and choose the one it is installed in.'
+  else
+    Text := 'Each version of FL Studio has its own folder. After you install a new one, run this again.';
+  FlPage := CreateInputOptionPage(wpLicense, 'FL Studio', 'Which FL Studio gets the plugin?', Text, False, True);
+  Button := TNewButton.Create(FlPage);
+  Button.Parent := FlPage.Surface;
+  Button.Caption := '&Another folder...';
+  Button.Width := ScaleX(120);
+  Button.Height := WizardForm.NextButton.Height;
+  Button.Top := FlPage.SurfaceHeight - Button.Height;
+  Button.OnClick := @AddFlByHand;
+  FlPage.CheckListBox.Height := Button.Top - ScaleY(8) - FlPage.CheckListBox.Top;
+  ShowFl(0);
+end;
+
+function UseFl(Slot: Integer): Boolean;
+begin
+  Result := (Slot < FlFolders.Count) and FlPage.Values[Slot];
+end;
+
+function FlTarget(Slot: String): String;
+var
+  I: Integer;
+begin
+  I := StrToInt(Slot);
+  if I < FlFolders.Count then
+    Result := FlFolders[I] + GeneratorsFolder + '\Julienne'
+  else
+    Result := ExpandConstant('{tmp}');
+end;
+
+{ One FL Studio needs no question. }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = FlPage.ID) and (FlFolders.Count = 1);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  if CurPageID <> FlPage.ID then
+    Exit;
+  Result := False;
+  for I := 0 to FlFolders.Count - 1 do
+    Result := Result or FlPage.Values[I];
+  if not Result then
+    SuppressibleMsgBox('Tick at least one FL Studio, or click "Another folder" to add yours.', mbInformation, MB_OK, IDOK);
+end;
+
+{ A plugin that is open in FL Studio can't be replaced. }
+function InUse(FileName: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := False;
+  if not FileExists(FileName) then
+    Exit;
+  try
+    Stream := TFileStream.Create(FileName, fmOpenReadWrite or fmShareExclusive);
+    Stream.Free;
+  except
+    Result := True;
+    Log('In use: ' + FileName);
+  end;
+end;
+
+function AnythingInUse: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to FlFolders.Count - 1 do
+    Result := Result or (UseFl(I) and InUse(FlTarget(IntToStr(I)) + '\Julienne_x64.dll'));
+end;
+
+{ Before anything is changed: all files must be free, or nothing is installed at all. Setup has
+  by now offered to close the programs that Windows knows are using them. }
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep <> ssInstall then
+    Exit;
+  while AnythingInUse do
+    if SuppressibleMsgBox('Julienne is open in FL Studio. Save your project, close FL Studio, and choose Retry.',
+                          mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+      Abort;
+end;

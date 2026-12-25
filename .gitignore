@@ -6,3 +6,4 @@ cmake-build-*/
 *.user
 .DS_Store
 dist/
+installer/art/out/
