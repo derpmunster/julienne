@@ -65,6 +65,7 @@ public:
 
 private:
     int keyCount() const;                                   // with the whole-loop key
+    int lastDrawn() const;                                  // the piano goes on for a while after the last slice
     juce::Rectangle<int> areaOf (int index) const;
     int indexAt (juce::Point<int>) const;
     void press (int index);

@@ -364,6 +364,26 @@ void testWindow (Host& host, const char* picture)
     SendMessageW (window, WM_LBUTTONUP, 0, at (300, 180));
     pump (30);
 
+    // The piano below: C5, and C#5 where it lies on top of C5's right edge.
+    auto press = [&] (int x, int y)
+    {
+        Sound rest, k;
+        render (rest, 0.3);
+        p = { (int) (x * scale), (int) (y * scale) };
+        ClientToScreen (window, &p);
+        SetCursorPos (p.x, p.y);
+        pump (50);
+        SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (x, y));
+        pump (30);
+        render (k, 0.1);
+        SendMessageW (window, WM_LBUTTONUP, 0, at (x, y));
+        pump (30);
+        return k;
+    };
+    const Sound white = press (115, 360), black = press (150, 325), beyond = press (880, 360);
+    check (white.peak (0.0, 0.1) > 0.02f && black.peak (0.0, 0.1) > 0.02f && white.samples != black.samples && beyond.peak (0.0, 0.1) <= 0.0f,
+           "the piano plays: white %.2f, black %.2f, a key without a slice %.2f", white.peak (0.0, 0.1), black.peak (0.0, 0.1), beyond.peak (0.0, 0.1));
+
     const int dumps = host.dumps;
     p = { (int) (820 * scale), (int) (24 * scale) };
     ClientToScreen (window, &p);

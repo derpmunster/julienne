@@ -187,29 +187,62 @@ KeyStrip::KeyStrip (Session& s, const Look& l) : session (s), look (l)
     setOpaque (true);
 }
 
+static bool isBlack (int key) { return juce::MidiMessage::isMidiNoteBlack (key); }
+
+/** How many white keys there are from the first slice's key up to this one. */
+static int whitesBelow (int key)
+{
+    int n = 0;
+    for (int k = firstSliceKey; k < key; ++k)
+        n += ! isBlack (k);
+    return n;
+}
+
 int KeyStrip::keyCount() const
 {
     const auto l = session.loop();
     return l != nullptr ? (int) l->slices.size() + 1 : 0;
 }
 
-/** Index 0 is the whole loop, wider than the rest. */
+/** At least two octaves, and never ending on a black key. */
+int KeyStrip::lastDrawn() const
+{
+    const int last = juce::jmax (wholeLoopKey + keyCount() - 1, firstSliceKey + 23);
+    return (isBlack (last) ? last + 1 : last) - wholeLoopKey;
+}
+
+/** Index 0 is the whole loop, beside the piano. */
 juce::Rectangle<int> KeyStrip::areaOf (int index) const
 {
-    const int first = 92, count = juce::jmax (12, keyCount() - 1);
+    const int first = 92;
     if (index == 0)
         return { 0, 0, first - 4, getHeight() };
-    const int room = getWidth() - first;
-    const int from = first + room * (index - 1) / count, to = first + room * index / count;
-    return { from, 0, juce::jmin (to - from - 1, 60), getHeight() };
+
+    const int key = wholeLoopKey + index, room = getWidth() - first;
+    const int count = whitesBelow (wholeLoopKey + lastDrawn() + 1), n = whitesBelow (key);
+    const int from = first + room * n / count, to = first + room * (n + 1) / count;
+    if (! isBlack (key))
+        return { from, 0, to - from - 1, getHeight() };
+
+    const int width = juce::roundToInt (0.6 * room / count);        // over the gap between its neighbours
+    return { from - 1 - width / 2, 0, width, getHeight() * 6 / 10 };
 }
 
 int KeyStrip::indexAt (juce::Point<int> p) const
 {
+    int white = -1;
     for (int i = 0; i < keyCount(); ++i)
         if (areaOf (i).contains (p))
-            return i;
-    return -1;
+        {
+            if (i > 0 && isBlack (wholeLoopKey + i))
+                return i;                                           // lies on top
+            white = i;
+        }
+    if (white > 0)                                                  // a black key without a slice may lie on top
+        for (int i = keyCount(); i <= lastDrawn(); ++i)
+            if (isBlack (wholeLoopKey + i) && areaOf (i).contains (p))
+                return -1;
+    return white;
 }
 
 void KeyStrip::showPlaying()
@@ -227,22 +260,42 @@ void KeyStrip::showPlaying()
 void KeyStrip::paint (juce::Graphics& g)
 {
     g.fillAll (colours::ground);
-    for (int i = 0; i < keyCount(); ++i)
-    {
-        const auto area = areaOf (i);
-        const int key = wholeLoopKey + i;
-        const bool black = juce::MidiMessage::isMidiNoteBlack (key) && i > 0;
-        g.setColour (lit[(size_t) i] ? colours::carrot : i == 0 ? colours::field : black ? colours::line : colours::ivory);
-        g.fillRoundedRectangle (area.toFloat(), 2.0f);
+    const int count = keyCount();
+    if (count == 0)
+        return;
 
-        const bool darkText = lit[(size_t) i] || (i > 0 && ! black);
-        g.setColour (darkText ? colours::ground : colours::text);
-        g.setFont (look.font (13.0f));
-        if (i == 0)
-            g.drawFittedText ("Whole loop\n" + keyName (key), area.reduced (6), juce::Justification::centred, 2);
-        else if (area.getWidth() >= 24)
-            g.drawText (keyName (key), area.withTrimmedTop (area.getHeight() - 22), juce::Justification::centred);
-    }
+    const auto whole = areaOf (0);
+    g.setColour (lit[0] ? colours::carrot : colours::field);
+    g.fillRoundedRectangle (whole.toFloat(), 2.0f);
+    g.setColour (lit[0] ? colours::ground : colours::text);
+    g.setFont (look.font (13.0f));
+    g.drawFittedText ("Whole loop\n" + keyName (wholeLoopKey), whole.reduced (6), juce::Justification::centred, 2);
+
+    // The black keys lie on the white ones. Keys without a slice are there to find your way, but dark.
+    const bool allNames = areaOf (1).getWidth() >= 30;
+    g.setFont (look.font (allNames ? 13.0f : 11.0f));
+    for (const bool black : { false, true })
+        for (int i = 1; i <= lastDrawn(); ++i)
+        {
+            const int key = wholeLoopKey + i;
+            if (isBlack (key) != black)
+                continue;
+            const auto area = areaOf (i);
+            const bool plays = i < count, on = plays && lit[(size_t) i];
+            if (black)
+            {
+                g.setColour (colours::ground);
+                g.fillRect (area.expanded (1, 0).withTrimmedBottom (-1));
+            }
+            g.setColour (on ? colours::carrot : black ? (plays ? colours::line : colours::panel) : (plays ? colours::ivory : colours::field));
+            g.fillRoundedRectangle (area.toFloat(), 2.0f);
+
+            if (! black && (allNames || key % 12 == 0))
+            {
+                g.setColour (plays ? colours::ground : colours::quiet);
+                g.drawText (keyName (key), area.withTrimmedTop (area.getHeight() - 20), juce::Justification::centred, false);
+            }
+        }
 }
 
 void KeyStrip::press (int index)
