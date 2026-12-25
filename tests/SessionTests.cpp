@@ -224,6 +224,150 @@ void testShapes()
 }
 
 //==============================================================================
+void testCuts()
+{
+    std::puts ("Cuts and undo");
+
+    Session s;
+    s.load (write ("cuts.wav", beat (4, 140.0, 44100.0, 2), 16));
+    wait (s);
+    auto starts = [&]
+    {
+        std::vector<int> out;
+        for (const Slice& x : s.loop()->slices)
+            out.push_back (x.start);
+        return out;
+    };
+    const auto before = starts();
+    const int apart = (int) std::ceil (Session::closestCuts * 44100.0);
+    check (! s.canUndo() && before.size() == 16, "a fresh loop has nothing to undo");
+
+    // Moving, in one drag.
+    s.setDecay (5, 0.2f);
+    s.hold (true);
+    for (int i = 1; i <= 40; ++i)
+        s.moveCut (5, before[5] + 100 * i, 0);
+    s.hold (false);
+    check (starts()[5] == before[5] + 4000 && s.loop()->slices[4].end == before[5] + 4000 && s.shapeOf (5).decay > 0.0f, "a cut moves, both slices follow, and the envelope stays with its slice");
+    s.undo();
+    check (starts() == before && s.shapeOf (5).decay > 0.0f, "the whole drag is one step back");
+    s.undo();
+    check (s.shapeOf (5) == Shape() && ! s.canUndo(), "and the envelope is another");
+    s.redo();
+    s.redo();
+    check (starts()[5] == before[5] + 4000 && s.shapeOf (5).decay > 0.0f && ! s.canRedo(), "forwards again");
+
+    s.moveCut (5, 0, 0);
+    s.moveCut (6, 100000000, 0);
+    s.moveCut (0, 5000, 0);
+    s.moveCut (16, 5000, 0);
+    const auto pushed = starts();
+    check (pushed[0] == 0 && pushed[5] == pushed[4] + apart && pushed[6] == pushed[7] - apart, "a cut stops at its neighbours, and the first one stays");
+
+    // Snapping.
+    const auto& hits = s.loop()->sample->hits;
+    const auto hit = std::find_if (hits.begin(), hits.end(), [&] (const Hit& h) { return h.position > before[9] + 3000 && h.position < before[10] - 3000; });
+    if (hit != hits.end())
+    {
+        s.moveCut (9, hit->position - 300, 500);
+        check (starts()[9] == hit->position, "a cut snaps to a hit nearby");
+        s.moveCut (9, hit->position - 300, 100);
+        check (starts()[9] == hit->position - 300, "but not to one further away");
+    }
+    else
+        check (false, "the test loop has a hit to snap to");
+
+    // Adding and removing.
+    s.setSection (4.0);
+    const auto few = starts();
+    s.setReverse (1, true);
+    const int added = s.addCut ((few[1] + few[2]) / 2, 0);
+    check (added == 2 && s.loop()->slices.size() == 5 && s.shapeOf (1).reverse && s.shapeOf (2).reverse, "a new cut makes two slices that sound as the one did");
+    check (s.addCut (few[1] + 10, 0) == -1 && s.addCut (-5, 0) == -1 && s.loop()->slices.size() == 5, "none right beside another");
+    settle (s);
+
+    juce::MemoryBlock state;
+    s.save (state);
+    Session b;
+    check (b.restore (state.getData(), state.getSize()) && b.hasOwnCuts() && same (*s.loop(), *b.loop()) && ! b.canUndo(), "own cuts are saved with the project");
+
+    s.removeCut (added);
+    s.removeCut (0);
+    check (starts() == few, "a removed cut joins its slices again, and the first one can't be removed");
+    s.setSection (4.0);
+    check (! s.hasOwnCuts(), "choosing the section again brings its own cuts back");
+
+    s.setSection (everyHit);
+    while (s.loop()->slices.size() < (size_t) mostSlices)
+    {
+        int widest = 0;
+        for (int i = 0; i < (int) s.loop()->slices.size(); ++i)
+            if (const auto& l = s.loop()->slices; l[(size_t) i].end - l[(size_t) i].start > l[(size_t) widest].end - l[(size_t) widest].start)
+                widest = i;
+        const Slice w = s.loop()->slices[(size_t) widest];
+        if (s.addCut ((w.start + w.end) / 2, 0) < 0)
+            break;
+    }
+    check (s.loop()->slices.size() == (size_t) mostSlices && s.addCut (s.loop()->slices[3].end - 1000, 0) == -1, "up to 64 slices");
+
+    // Several at once.
+    s.setSection (1.0);
+    s.hold (true);
+    s.setAttack (std::vector<int> { 2, 5, 9 }, 0.03f);
+    s.setAttack (std::vector<int> { 2, 5, 9 }, 0.05f);
+    s.hold (false);
+    check (s.shapeOf (2).attack > 0.04f && s.shapeOf (5).attack > 0.04f && s.shapeOf (9).attack > 0.04f && ! (s.shapeOf (3).attack > 0.0f), "three slices take one move together");
+    s.undo();
+    check (! (s.shapeOf (2).attack > 0.0f) && ! (s.shapeOf (9).attack > 0.0f), "and one step back together");
+
+    // The rest of what undo covers.
+    s.setPunch (0.5f);
+    s.setBpm (70.0);
+    s.load (write ("other.wav", beat (2, 100.0, 44100.0, 1), 16));
+    wait (s);
+    const bool other = s.name() == "other.wav" && std::abs (s.loop()->bpm - 100.0) < 0.01;
+    s.undo();
+    const bool back = s.name() == "cuts.wav" && std::abs (s.loop()->bpm - 70.0) < 0.01;
+    s.undo();
+    const bool tempo = std::abs (s.loop()->bpm - 140.0) < 0.01 && s.instrument.getPunch() < 0.6f;
+    s.undo();
+    check (other && back && tempo && s.instrument.getPunch() > 0.9f, "loading, the BPM and Punch can be undone too");
+    for (int i = 0; i < 3; ++i)
+        s.redo();
+    check (s.name() == "other.wav", "and redone");
+
+    // Random changes, all the way back and forth.
+    std::mt19937 r (7);
+    Session t;
+    t.load (write ("many.wav", beat (4, 140.0, 44100.0, 1), 16));
+    wait (t);
+    juce::MemoryBlock first, last, other1, other2;
+    t.save (first);
+    for (int i = 0; i < 150; ++i)
+    {
+        const int n = (int) t.loop()->slices.size(), slice = (int) (r() % (unsigned) n);
+        switch (r() % 6)
+        {
+            case 0: t.moveCut (slice, (int) (r() % (unsigned) t.loop()->length), 400); break;
+            case 1: t.addCut ((int) (r() % (unsigned) t.loop()->length), 400); break;
+            case 2: t.removeCut (slice); break;
+            case 3: t.setDecay (slice, 0.1f + 0.001f * (float) (r() % 500)); break;
+            case 4: t.setSection (sections[r() % std::size (sections)]); break;
+            default: t.setBpm (100.0 + (double) (r() % 80)); break;
+        }
+    }
+    t.save (last);
+    int steps = 0;
+    for (; t.canUndo(); ++steps)
+        t.undo();
+    t.save (other1);
+    while (t.canRedo())
+        t.redo();
+    t.save (other2);
+    check (steps > 80 && other1 == first && other2 == last, "%d random changes undone and redone give exactly the same projects", steps);
+}
+
+//==============================================================================
 void testLoading()
 {
     std::puts ("Loading");
@@ -269,6 +413,7 @@ int main()
     testFormats();
     testProjects();
     testShapes();
+    testCuts();
     testLoading();
     folder.deleteRecursively();
     std::printf ("%d failed\n", failures);

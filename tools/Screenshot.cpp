@@ -54,6 +54,7 @@ int main (int argc, char** argv)
     window.showPlaying();
     if (argc > 4)
         window.select (7);
+    window.showPlaying();
 
     const juce::Image image = window.createComponentSnapshot (window.getLocalBounds(), true, argc > 3 ? (float) std::atof (argv[3]) : 1.0f);
     const juce::File out = juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[1]));

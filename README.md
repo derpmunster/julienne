@@ -2,7 +2,7 @@
 
 A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and macOS.
 
-![The window with a loop cut into sections of one beat](docs/window.png)
+![The window: the loop on top, cut into slices of one beat, and the selected slice large below it](docs/window.png)
 
 **Where it stands:** step 2 of 3. The engine is done, and there is a first native FL Studio version for Windows to try. VST3, Standalone, macOS and more editing of single slices come in step 3.
 
@@ -16,16 +16,18 @@ To copy the files by hand instead, take the zip and follow its `README.txt`.
 
 Drop a loop on the window or on the channel's button. It finds the tempo, cuts the loop into sections of one beat, and writes the groove to the Piano roll. Change the project tempo and it follows.
 
-| Control | What it does |
+| Where | What it does |
 | --- | --- |
-| BPM, ½, ×2 | The loop's own tempo. When the guess is half or double, one click fixes it |
-| Slices | How long a slice is: 2 bars to 1/4 beat, or one for every hit. A section starts on the hit that is played there, so nothing is cut off |
+| Loop tempo, ½, ×2 | The loop's own tempo. When the guess is half or double, one click fixes it |
+| Cut | How thick the slices are: 2 bars to 1/4 beat, or one for every hit. A section starts on the hit that is played there, so nothing is cut off |
+| The loop | Click a slice to hear and select it, Shift-click to select several. Drag a cut to move it: it jumps to hits, unless you hold Alt. Double-click to add a cut, or on a cut to remove it |
+| The large slice | Drag the white dots to fade the slice in and out, and the line between them to bend it |
+| Attack, Decay, Curve, Reverse | The same in numbers, for all selected slices. **All** works on every slice. The times stay the same at every tempo |
 | Punch | How much kicks and plucks keep their recorded length in a slower song |
-| Attack, Decay, Reverse | For the slice you clicked last. Click "Whole loop" to set all slices at once. The times stay the same at every tempo |
-| Curve | Bends the attack or the decay: 0 is a straight line, to the right it moves fast at first, to the left fast at the end |
-| Dump to Piano roll | Writes the groove again. It adds notes and deletes none |
-| Auto-dump | Whether the first loop on a new channel does that by itself |
+| Send to Piano roll | Writes the groove again. It adds notes and deletes none. **Auto** does that for the first loop on a new channel |
 | Keys | The slices go up from C5. B4 plays the whole loop |
+
+The arrows undo and redo everything. Click a number to type, double-click it for its standard value. The line at the bottom explains whatever the mouse is on.
 
 The loop is saved inside the project, so it never goes missing.
 
@@ -37,7 +39,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-Needs CMake 3.25 and a C++20 compiler; JUCE and the FL SDK headers are downloaded at pinned versions. `-DJULIENNE_PLUGIN=OFF` builds only the engine, which needs nothing else. The tests make their own sounds. On Windows one of them loads the DLL and drives it the way FL Studio does.
+Needs CMake 3.25 and a C++20 compiler; JUCE and the FL SDK headers are downloaded at pinned versions. `-DJULIENNE_PLUGIN=OFF` builds only the engine, which needs nothing else. The tests make their own sounds. On Windows one of them loads the DLL and drives it the way FL Studio does, and another one does everything a mouse can do in the window. On Linux run that one with `xvfb-run build/julienne_window_tests`.
 
 One more test plays real drummers. It needs a folder of the [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (CC BY 4.0), which has recordings together with what was played:
 

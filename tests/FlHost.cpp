@@ -335,7 +335,7 @@ void testWindow (Host& host, const char* picture)
     c.lpfnWndProc = DefWindowProcW;
     c.lpszClassName = L"FL";
     RegisterClassW (&c);
-    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 900, 452, nullptr, nullptr, nullptr, nullptr);
+    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 960, 560, nullptr, nullptr, nullptr, nullptr);
 
     for (int i = 0; i < 3; ++i)
     {
@@ -344,7 +344,7 @@ void testWindow (Host& host, const char* picture)
         RECT r {};
         GetClientRect (plug->EditorHandle, &r);
         if (i == 0)
-            check (IsWindow (plug->EditorHandle) && GetParent (plug->EditorHandle) == parent && r.right >= 900 && r.bottom >= 452, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
+            check (IsWindow (plug->EditorHandle) && GetParent (plug->EditorHandle) == parent && r.right >= 960 && r.bottom >= 560, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
         if (i < 2)
             plug->Dispatcher (FPD_ShowEditor, 0, 0);
     }
@@ -353,23 +353,21 @@ void testWindow (Host& host, const char* picture)
     HWND window = plug->EditorHandle;
     RECT r;
     GetClientRect (window, &r);
-    const double scale = r.right / 900.0;
+    const double scale = r.right / 960.0;
     auto at = [&] (int x, int y) { return MAKELPARAM ((int) (x * scale), (int) (y * scale)); };
     Sound s;
     render (s, 0.2);
     // JUCE follows the real mouse as well, so it has to be there.
-    POINT p { (int) (300 * scale), (int) (180 * scale) };
+    POINT p { (int) (300 * scale), (int) (130 * scale) };
     ClientToScreen (window, &p);
     SetCursorPos (p.x, p.y);
     pump (50);
-    SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (300, 180));
+    SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (300, 130));
     pump (30);
     render (s, 0.1);
     pump (100);
-    if (picture != nullptr)
-        savePicture (window, picture);
     check (s.peak (0.0, 0.2) <= 0.0f && s.peak (0.2, 0.3) > 0.05f, "a click on a slice plays it (peak %.2f)", s.peak (0.2, 0.3));
-    SendMessageW (window, WM_LBUTTONUP, 0, at (300, 180));
+    SendMessageW (window, WM_LBUTTONUP, 0, at (300, 130));
     pump (30);
 
     // The piano below: C5, and C#5 where it lies on top of C5's right edge.
@@ -388,23 +386,44 @@ void testWindow (Host& host, const char* picture)
         pump (30);
         return k;
     };
-    const Sound white = press (115, 414), black = press (150, 377), beyond = press (880, 414);
+    const Sound white = press (115, 515), black = press (164, 470), beyond = press (930, 515);
     check (white.peak (0.0, 0.1) > 0.02f && black.peak (0.0, 0.1) > 0.02f && white.samples != black.samples && beyond.peak (0.0, 0.1) <= 0.0f,
            "the piano plays: white %.2f, black %.2f, a key without a slice %.2f", white.peak (0.0, 0.1), black.peak (0.0, 0.1), beyond.peak (0.0, 0.1));
 
     // Clicking a slice also selects it, so this is for the one the piano played last.
     const int edits = host.dirty;
-    press (720, 335);
+    press (758, 419);
     check (host.dirty == edits + 1, "the Reverse button works on the selected slice");
 
-    const int dumps = host.dumps;
-    p = { (int) (820 * scale), (int) (24 * scale) };
+    // The attack is a handle on the slice, at its top left corner until it is dragged.
+    const int before = host.dirty;
+    p = { (int) (246 * scale), (int) (202 * scale) };
     ClientToScreen (window, &p);
     SetCursorPos (p.x, p.y);
     pump (50);
-    SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (820, 24));
+    SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (246, 202));
+    for (int x = 256; x <= 326; x += 10)
+    {
+        POINT q { (int) (x * scale), (int) (205 * scale) };
+        ClientToScreen (window, &q);
+        SetCursorPos (q.x, q.y);
+        SendMessageW (window, WM_MOUSEMOVE, MK_LBUTTON, at (x, 205));
+        pump (10);
+    }
+    SendMessageW (window, WM_LBUTTONUP, 0, at (326, 205));
     pump (30);
-    SendMessageW (window, WM_LBUTTONUP, 0, at (820, 24));
+    check (host.dirty > before, "the attack is dragged on the slice itself");
+    if (picture != nullptr)
+        savePicture (window, picture);
+
+    const int dumps = host.dumps;
+    p = { (int) (883 * scale), (int) (34 * scale) };
+    ClientToScreen (window, &p);
+    SetCursorPos (p.x, p.y);
+    pump (50);
+    SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (883, 34));
+    pump (30);
+    SendMessageW (window, WM_LBUTTONUP, 0, at (883, 34));
     pump (50);
     check (host.dumps == dumps + 1, "the Dump button writes to the Piano roll");
 

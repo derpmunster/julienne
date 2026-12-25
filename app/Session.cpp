@@ -58,7 +58,7 @@ void Session::handleAsyncUpdate()
         arrivedTurned.clear();
         source = std::move (arrivedFor);
     }
-    if (const auto l = loop(); l != nullptr && ! parts.empty() && source == file.sample)
+    if (const auto l = loop(); l != nullptr && ! parts.empty() && source == file->sample)
     {
         turned.insert (turned.end(), parts.begin(), parts.end());
         rebuild (l->bpm);
@@ -79,15 +79,20 @@ void Session::handleAsyncUpdate()
 
     const bool first = loop() == nullptr;
     const double bpm = result->tempo.bpm;
+    if (first)
+        past.clear();                                       // there is nothing worth going back to
+    else
+        remember ({});
+    cuts.clear();
     standard = {};                                          // another loop starts clean
     shapes.clear();
-    use (std::move (*result), bpm);
+    use (std::make_shared<const LoopFile> (std::move (*result)), bpm);
     edited();
     if (onLoaded)
         onLoaded (first);
 }
 
-void Session::use (LoopFile&& next, double bpm)
+void Session::use (std::shared_ptr<const LoopFile> next, double bpm)
 {
     file = std::move (next);
     error.clear();
@@ -95,12 +100,12 @@ void Session::use (LoopFile&& next, double bpm)
     rebuild (bpm, true);
 }
 
-void Session::rebuild (double bpm, bool wait)
+void Session::rebuild (double bpm, bool wait, bool carry)
 {
-    const auto next = makeLoop (file.sample, file.recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), section);
+    const auto next = makeLoop (file->sample, file->recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), section, cuts);
 
     // Another BPM moves the cuts that are not on a hit. The slices stay the same ones.
-    if (const auto now = loop(); now != nullptr && now->sample == next->sample && now->slices.size() == next->slices.size()
+    if (const auto now = loop(); carry && cuts.empty() && now != nullptr && now->sample == next->sample && now->slices.size() == next->slices.size()
                                  && juce::exactlyEqual (now->section, next->section))
     {
         std::vector<std::pair<int, Shape>> moved;
@@ -124,7 +129,7 @@ void Session::rebuild (double bpm, bool wait)
 
         auto ready = std::find_if (turned.begin(), turned.end(), [&] (const auto& t) { return t->from == slice.start && t->to == slice.end; });
         if (ready == turned.end() && wait)
-            ready = turned.insert (turned.end(), reverse (*file.sample, slice.start, slice.end));
+            ready = turned.insert (turned.end(), reverse (*file->sample, slice.start, slice.end));
         if (ready == turned.end())
         {
             missing.push_back ({ slice.start, slice.end });
@@ -145,7 +150,7 @@ void Session::reverseInBackground (std::vector<std::pair<int, int>> parts)
     const int ticket = ++wantedTurn;
     if (parts.empty())
         return;
-    loader.addJob ([this, ticket, parts = std::move (parts), sample = file.sample]
+    loader.addJob ([this, ticket, parts = std::move (parts), sample = file->sample]
     {
         std::vector<std::shared_ptr<const Reversed>> done;
         for (const auto& [from, to] : parts)
@@ -183,16 +188,19 @@ void Session::setBpm (double bpm)
 {
     if (const auto l = loop(); l != nullptr && bpm >= slowestBpm && bpm <= fastestBpm && ! juce::exactlyEqual (bpm, l->bpm))
     {
-        rebuild (bpm);
+        remember ("bpm");
+        rebuild (bpm, false, true);
         edited();
     }
 }
 
 void Session::setSection (double beats)
 {
-    if (juce::exactlyEqual (beats, section))
+    if (juce::exactlyEqual (beats, section) && cuts.empty())
         return;
+    remember ("section");
     section = beats;
+    cuts.clear();
     if (const auto l = loop())
         rebuild (l->bpm);
     edited();
@@ -202,7 +210,173 @@ void Session::setPunch (float amount)
 {
     if (juce::exactlyEqual (amount, instrument.getPunch()))
         return;
+    remember ("punch");
     instrument.setPunch (amount);
+    edited();
+}
+
+//==============================================================================
+std::vector<int> Session::cutsNow() const
+{
+    std::vector<int> out;
+    if (const auto l = loop())
+        for (const Slice& s : l->slices)
+            out.push_back (s.start);
+    return out;
+}
+
+int Session::snapped (int frame, int reach) const
+{
+    int best = frame, off = reach + 1;
+    for (const Hit& h : file->sample->hits)
+        if (std::abs (h.position - frame) < off)
+        {
+            best = h.position;
+            off = std::abs (h.position - frame);
+        }
+    return best;
+}
+
+void Session::moveCut (int slice, int frame, int reach)
+{
+    const auto l = loop();
+    if (l == nullptr || slice < 1 || slice >= (int) l->slices.size())
+        return;
+    const int apart = (int) std::ceil (closestCuts * l->sample->audio.sampleRate);
+    const int first = l->slices[(size_t) slice - 1].start + apart, last = l->slices[(size_t) slice].end - apart;
+    const int from = l->slices[(size_t) slice].start;
+    if (first > last)
+        return;
+    int to = snapped (frame, reach);
+    if (to < first || to > last)
+        to = juce::jlimit (first, last, frame);
+    if (to == from)
+        return;
+
+    remember ("move " + juce::String (slice));
+    cuts = cutsNow();
+    cuts[(size_t) slice] = to;
+    shapes.erase (to);                                      // left from another section length
+    if (const auto s = shapes.find (from); s != shapes.end())
+    {
+        shapes[to] = s->second;
+        shapes.erase (s);
+    }
+    rebuild (l->bpm);
+    edited();
+}
+
+int Session::addCut (int frame, int reach)
+{
+    const auto l = loop();
+    if (l == nullptr || (int) l->slices.size() >= mostSlices)
+        return -1;
+    const int apart = (int) std::ceil (closestCuts * l->sample->audio.sampleRate);
+    auto fits = [&] (int at)
+    {
+        return at >= 0 && at <= l->length - apart
+            && std::none_of (l->slices.begin(), l->slices.end(), [&] (const Slice& s) { return std::abs (s.start - at) < apart; });
+    };
+    int at = snapped (frame, reach);
+    if (! fits (at))
+        at = frame;
+    if (! fits (at))
+        return -1;
+
+    remember ({});
+    auto next = cutsNow();
+    const auto place = next.insert (std::upper_bound (next.begin(), next.end(), at), at);
+    const int slice = (int) std::distance (next.begin(), place);
+    shapes[at] = shapeOf (slice - 1);                       // both halves sound as the whole did
+    cuts = std::move (next);
+    rebuild (l->bpm);
+    edited();
+    return slice;
+}
+
+void Session::removeCut (int slice)
+{
+    const auto l = loop();
+    if (l == nullptr || slice < 1 || slice >= (int) l->slices.size())
+        return;
+    remember ({});
+    cuts = cutsNow();
+    shapes.erase (cuts[(size_t) slice]);
+    cuts.erase (cuts.begin() + slice);
+    rebuild (l->bpm);
+    edited();
+}
+
+//==============================================================================
+Session::Moment Session::now() const
+{
+    const auto l = loop();
+    return { file, l != nullptr ? l->bpm : 0.0, section, cuts, standard, shapes, instrument.getPunch() };
+}
+
+void Session::hold (bool on)
+{
+    held = on;
+    lastChange.clear();
+}
+
+void Session::remember (const juce::String& what)
+{
+    const juce::uint32 time = juce::Time::getMillisecondCounter();
+    const bool same = what.isNotEmpty() && what == lastChange && (held || time - lastChangeAt < 700);
+    lastChange = what;
+    lastChangeAt = time;
+    if (same)
+        return;
+
+    future.clear();
+    past.push_back (now());
+    if (past.size() > 200)
+        past.erase (past.begin());
+
+    // One loop back is a mistake put right. More of them would only fill the memory.
+    std::shared_ptr<const LoopFile> before;
+    for (size_t i = past.size(); i-- > 0;)
+        if (past[i].file != file)
+        {
+            if (before == nullptr)
+                before = past[i].file;
+            if (past[i].file != before)
+            {
+                past.erase (past.begin(), past.begin() + (std::ptrdiff_t) i + 1);
+                break;
+            }
+        }
+}
+
+void Session::travel (std::vector<Moment>& from, std::vector<Moment>& to)
+{
+    if (from.empty())
+        return;
+    to.push_back (now());
+    const Moment there = std::move (from.back());
+    from.pop_back();
+    lastChange.clear();
+
+    section = there.section;
+    cuts = there.cuts;
+    standard = there.standard;
+    shapes = there.shapes;
+    instrument.setPunch (there.punch);
+    if (there.file->sample == nullptr)
+    {
+        file = there.file;
+        instrument.setLoop (nullptr);
+        startTimer (250);
+    }
+    else
+    {
+        if (there.file != file)
+            turned.clear();
+        file = there.file;
+        error.clear();
+        rebuild (there.bpm);
+    }
     edited();
 }
 
@@ -214,52 +388,63 @@ Shape Session::shapeOf (int slice) const
 }
 
 template <typename Change>
-void Session::shape (int slice, Change change)
+void Session::shape (const char* what, const Slices& slices, Change change)
 {
     const auto l = loop();
-    if (l == nullptr || slice >= (int) l->slices.size())
+    if (l == nullptr)
         return;
-    if (slice < 0)
+
+    auto nextStandard = standard;
+    auto next = shapes;
+    juce::String name (what);
+    for (const int slice : slices.list)
     {
-        change (standard);
-        for (auto& [at, s] : shapes)
-            change (s);
+        name << ' ' << slice;
+        if (slice >= (int) l->slices.size())
+            continue;
+        if (slice < 0)
+        {
+            change (nextStandard);
+            for (auto& [at, s] : next)
+                change (s);
+        }
+        else if (Shape s = shapeOf (slice); change (s), s != shapeOf (slice))
+            next[l->slices[(size_t) slice].start] = s;
     }
-    else
-    {
-        Shape s = shapeOf (slice);
-        change (s);
-        if (s == shapeOf (slice))
-            return;
-        shapes[l->slices[(size_t) slice].start] = s;
-    }
+    if (nextStandard == standard && next == shapes)
+        return;
+
+    remember (name);
+    standard = nextStandard;
+    shapes = std::move (next);
     rebuild (l->bpm);
     edited();
 }
 
-void Session::setAttack (int slice, float seconds)
+void Session::setAttack (const Slices& slices, float seconds)
 {
-    shape (slice, [=] (Shape& s) { s.attack = juce::jlimit (0.0f, Shape::longestAttack, seconds); });
+    shape ("Attack", slices, [=] (Shape& s) { s.attack = juce::jlimit (0.0f, Shape::longestAttack, seconds); });
 }
 
-void Session::setDecay (int slice, float seconds)
+void Session::setDecay (const Slices& slices, float seconds)
 {
-    shape (slice, [=] (Shape& s) { s.decay = seconds > 0.0f ? juce::jlimit (Shape::shortestDecay, Shape::longestDecay, seconds) : 0.0f; });
+    shape ("Decay", slices, [=] (Shape& s) { s.decay = seconds > 0.0f ? juce::jlimit (Shape::shortestDecay, Shape::longestDecay, seconds) : 0.0f; });
 }
 
-void Session::setReverse (int slice, bool on)
+void Session::setReverse (const Slices& slices, bool on)
 {
-    shape (slice, [=] (Shape& s) { s.reverse = on; });
+    lastChange.clear();                                     // on and off again are two steps, however quick
+    shape ("Reverse", slices, [=] (Shape& s) { s.reverse = on; });
 }
 
-void Session::setAttackCurve (int slice, float curve)
+void Session::setAttackCurve (const Slices& slices, float curve)
 {
-    shape (slice, [=] (Shape& s) { s.attackCurve = juce::jlimit (-1.0f, 1.0f, curve); });
+    shape ("AttackCurve", slices, [=] (Shape& s) { s.attackCurve = juce::jlimit (-1.0f, 1.0f, curve); });
 }
 
-void Session::setDecayCurve (int slice, float curve)
+void Session::setDecayCurve (const Slices& slices, float curve)
 {
-    shape (slice, [=] (Shape& s) { s.decayCurve = juce::jlimit (-1.0f, 1.0f, curve); });
+    shape ("DecayCurve", slices, [=] (Shape& s) { s.decayCurve = juce::jlimit (-1.0f, 1.0f, curve); });
 }
 
 //==============================================================================
@@ -305,6 +490,13 @@ void Session::save (juce::MemoryBlock& out) const
     juce::ValueTree t ("Julienne");
     t.setProperty ("punch", instrument.getPunch(), nullptr);
     t.setProperty ("section", section, nullptr);
+    if (! cuts.empty())
+    {
+        juce::StringArray list;
+        for (int c : cuts)
+            list.add (juce::String (c));
+        t.setProperty ("cuts", list.joinIntoString (" "), nullptr);
+    }
     if (standard != Shape())
         t.appendChild (toProject (standard, -1), nullptr);
     for (const auto& [at, s] : shapes)
@@ -312,12 +504,12 @@ void Session::save (juce::MemoryBlock& out) const
     if (const auto l = loop())
     {
         t.setProperty ("bpm", l->bpm, nullptr);
-        t.appendChild (file.toProject(), nullptr);
+        t.appendChild (file->toProject(), nullptr);
     }
-    else if (file.path.isNotEmpty())                    // it was missing when the project was opened: keep looking for it next time
+    else if (file->path.isNotEmpty())                    // it was missing when the project was opened: keep looking for it next time
     {
-        t.setProperty ("bpm", file.tempo.bpm, nullptr);
-        t.appendChild (file.toProject(), nullptr);
+        t.setProperty ("bpm", file->tempo.bpm, nullptr);
+        t.appendChild (file->toProject(), nullptr);
     }
 
     juce::MemoryOutputStream content;
@@ -364,8 +556,12 @@ bool Session::restore (const void* data, size_t size)
     if (const double saved = t.getProperty ("section", everyHit); std::find (std::begin (sections), std::end (sections), saved) != std::end (sections))
         section = saved;
 
+    past.clear();                                       // another project, or the host's own undo
+    future.clear();
+    lastChange.clear();
     standard = {};
     shapes.clear();
+    cuts.clear();
     for (const juce::ValueTree& child : t)
         if (child.hasType ("Shape"))
         {
@@ -382,12 +578,22 @@ bool Session::restore (const void* data, size_t size)
     const juce::ValueTree sound = t.getChildWithName ("Sound");
     LoopFile next = sound.isValid() ? LoopFile::fromProject (sound) : LoopFile();
     if (next.sample != nullptr)
-        use (std::move (next), bpm);
+    {
+        const int apart = (int) (closestCuts * next.sample->audio.sampleRate);
+        for (const juce::String& c : juce::StringArray::fromTokens (t["cuts"].toString(), " ", {}))
+            cuts.push_back (c.getIntValue());
+        bool usable = cuts.size() <= (size_t) mostSlices && (cuts.empty() || (cuts.front() == 0 && cuts.back() < next.sample->audio.frames));
+        for (size_t i = 1; i < cuts.size(); ++i)
+            usable = usable && cuts[i] - cuts[i - 1] >= apart;
+        if (! usable)
+            cuts.clear();
+        use (std::make_shared<const LoopFile> (std::move (next)), bpm);
+    }
     else
     {
         error = next.error;
-        file = std::move (next);
-        file.tempo.bpm = bpm;
+        next.tempo.bpm = bpm;
+        file = std::make_shared<const LoopFile> (std::move (next));
         instrument.setLoop (nullptr);
         startTimer (250);
     }

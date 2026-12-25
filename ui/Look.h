@@ -26,6 +26,17 @@ namespace colours
     const juce::Colour ivory    { 0xffd9dde0 };
 }
 
+/** A number. Click and type, or drag. Double-click brings its standard value back. Whatever a drag does is one step to undo. */
+class Field final : public juce::Slider
+{
+public:
+    std::function<void (bool)> onHold;
+
+private:
+    void startedDragging() override { if (onHold) onHold (true); }
+    void stoppedDragging() override { if (onHold) onHold (false); }
+};
+
 class Look final : public juce::LookAndFeel_V4
 {
 public:

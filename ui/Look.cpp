@@ -39,6 +39,11 @@ juce::Typeface::Ptr Look::getTypefaceForFont (const juce::Font& f)
     return f.isBold() ? strong : regular;       // whatever JUCE draws by itself uses our type too
 }
 
+static bool hasLight (const juce::Button& b)
+{
+    return b.getClickingTogglesState() && b.findColour (juce::TextButton::buttonOnColourId) != colours::carrot;
+}
+
 void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& colour, bool over, bool down)
 {
     juce::Colour c = colour;
@@ -51,7 +56,7 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
     g.setColour (c);
     g.fillRoundedRectangle (b.getLocalBounds().toFloat(), 3.0f);
 
-    if (b.getClickingTogglesState())            // a switch has a light
+    if (hasLight (b))                           // a switch has a light
     {
         g.setColour (b.getToggleState() ? colours::carrot : colours::line);
         g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ 11.0f, (float) b.getHeight() * 0.5f }));
@@ -60,10 +65,10 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce:
 
 void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
 {
-    const bool onCarrot = b.findColour (juce::TextButton::buttonColourId) == colours::carrot;
+    const bool onCarrot = b.findColour (b.getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId) == colours::carrot;
     g.setColour ((onCarrot ? colours::ground : colours::text).withAlpha (b.isEnabled() ? 1.0f : 0.45f));
     g.setFont (getTextButtonFont (b, b.getHeight()));
-    g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (b.getClickingTogglesState() ? 16 : 0).reduced (4, 0), juce::Justification::centred);
+    g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (hasLight (b) ? 14 : 0).reduced (3, 0), juce::Justification::centred);
 }
 
 static constexpr int trackHeight = 13;
@@ -106,9 +111,54 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, floa
     g.drawText (s.getName(), text, juce::Justification::centredLeft);
 }
 
+namespace
+{
+
+/** The first click of a double-click has already opened the editor, so the second one lands in there. */
+class ValueLabel final : public juce::Label
+{
+public:
+    explicit ValueLabel (juce::Slider& s) : slider (s) {}
+
+private:
+    void editorShown (juce::TextEditor* opened) override
+    {
+        shownAt = juce::Time::getMillisecondCounter();
+        opened->addMouseListener (this, false);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.eventComponent == this)
+            Label::mouseDown (e);
+        else if (e.getNumberOfClicks() == 2 && slider.isDoubleClickReturnEnabled()
+                 && juce::Time::getMillisecondCounter() - shownAt < (juce::uint32) juce::MouseEvent::getDoubleClickTimeout())
+            juce::MessageManager::callAsync ([label = juce::Component::SafePointer<ValueLabel> (this)]
+            {
+                if (label == nullptr)
+                    return;
+                label->hideEditor (true);
+                label->slider.setValue (label->slider.getDoubleClickReturnValue(), juce::sendNotificationSync);
+            });
+    }
+
+    // The editor's clicks are not for the label.
+    void mouseUp (const juce::MouseEvent& e) override { if (e.eventComponent == this) Label::mouseUp (e); }
+    void mouseDoubleClick (const juce::MouseEvent& e) override { if (e.eventComponent == this) Label::mouseDoubleClick (e); }
+
+    juce::Slider& slider;
+    juce::uint32 shownAt = 0;
+};
+
+} // namespace
+
 juce::Label* Look::createSliderTextBox (juce::Slider& s)
 {
-    auto* label = LookAndFeel_V4::createSliderTextBox (s);
+    auto* label = new ValueLabel (s);
+    label->setColour (juce::Label::textColourId, s.findColour (juce::Slider::textBoxTextColourId));
+    label->setColour (juce::TextEditor::textColourId, colours::text);
+    label->setColour (juce::TextEditor::backgroundColourId, colours::ground);
+    label->setColour (juce::TextEditor::highlightColourId, colours::carrot.withAlpha (0.4f));
     label->setJustificationType (juce::Justification::centredRight);
     label->setFont (font (16.0f, true));
     label->setBorderSize ({ 0, 8, isAmount (s) ? trackHeight : 0, 8 });

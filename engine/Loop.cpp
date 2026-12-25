@@ -108,7 +108,7 @@ std::shared_ptr<const Reversed> reverse (const Sample& sample, int from, int to)
     return std::make_shared<const Reversed> (Reversed { Sample (std::move (out), std::move (exact)), from, to, around, std::move (swells) });
 }
 
-std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample> sample, int recorded, double bpm, double section)
+std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample> sample, int recorded, double bpm, double section, const std::vector<int>& own)
 {
     auto loop = std::make_shared<Loop>();
     const AudioData& audio = sample->audio;
@@ -123,9 +123,11 @@ std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample> sample, int record
 
     // A hit right at the start belongs to the first slice, and what rings on after the last beat is no slice.
     const int nearest = (int) (0.02 * audio.sampleRate);
-    std::vector<int> cuts = loop->section > 0.0 ? cutSections (*loop, *sample, framesPerBeat) : pickSlices (sample->hits, clearHits);
+    std::vector<int> cuts = ! own.empty() ? own
+                          : loop->section > 0.0 ? cutSections (*loop, *sample, framesPerBeat) : pickSlices (sample->hits, clearHits);
     std::erase_if (cuts, [&] (int c) { return c != 0 && (c < nearest || c > loop->length - nearest); });
-    keepStrongest (cuts, sample->hits);
+    if (own.empty())
+        keepStrongest (cuts, sample->hits);
 
     double previous = -1.0;
     for (size_t i = 0; i < cuts.size(); ++i)

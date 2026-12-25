@@ -36,8 +36,8 @@ public:
 
     /** nullptr until something is loaded. */
     std::shared_ptr<const Loop> loop() const { return instrument.loop(); }
-    juce::String name() const { return file.name; }
-    int recordedFrames() const noexcept { return file.recorded; }
+    juce::String name() const { return file->name; }
+    int recordedFrames() const noexcept { return file->recorded; }
 
     /** Why the last file didn't load; empty when it did. */
     juce::String problem() const { return error; }
@@ -45,18 +45,44 @@ public:
     //==============================================================================
     void setBpm (double);
     void setSection (double beats);                 // one of julienne::sections
+    double detectedBpm() const noexcept { return file->tempo.bpm; }
     double getSection() const noexcept { return section; }
+
+    /** The producer's own cuts take the place of the section's until another section is chosen. All three snap to a
+        hit within `reach` frames, and keep `closestCuts` seconds to their neighbours. */
+    static constexpr double closestCuts = 0.02;
+    bool hasOwnCuts() const noexcept { return ! cuts.empty(); }
+    void moveCut (int slice, int frame, int reach);     // the cut a slice starts with; the first one stays
+    int addCut (int frame, int reach);                  // returns the new slice, or -1 if there is no room
+    void removeCut (int slice);
     void setPunch (float);
 
-    /** What the producer does to one slice, or to all of them at once. Belongs to the place of the cut, so it is
+    /** Which slices a change is for. */
+    struct Slices
+    {
+        Slices (int one) : list { one } {}
+        Slices (std::vector<int> several) : list (std::move (several)) {}
+        std::vector<int> list;
+    };
+
+    /** What the producer does to one slice, to several, or to all of them at once. Belongs to the place of the cut, so it is
         still there after a look at other section lengths. */
     static constexpr int allSlices = -1;
     Shape shapeOf (int slice) const;
-    void setAttack (int slice, float seconds);
-    void setDecay (int slice, float seconds);       // 0 = none
-    void setReverse (int slice, bool);
-    void setAttackCurve (int slice, float);         // -1..1, see Shape
-    void setDecayCurve (int slice, float);
+    void setAttack (const Slices&, float seconds);
+    void setDecay (const Slices&, float seconds);   // 0 = none
+    void setReverse (const Slices&, bool);
+    void setAttackCurve (const Slices&, float);     // -1..1, see Shape
+    void setDecayCurve (const Slices&, float);
+
+    //==============================================================================
+    /** Everything above can be undone, loading too. What happens between hold (true) and hold (false) is one step:
+        a drag, however long it takes. */
+    void hold (bool);
+    bool canUndo() const noexcept { return ! past.empty(); }
+    bool canRedo() const noexcept { return ! future.empty(); }
+    void undo() { travel (past, future); }
+    void redo() { travel (future, past); }
 
     //==============================================================================
     void save (juce::MemoryBlock&) const;
@@ -71,17 +97,41 @@ public:
 private:
     void handleAsyncUpdate() override;
     void timerCallback() override;
-    void use (LoopFile&&, double bpm);
-    /** wait: for reversed slices that are not ready yet. Without it they follow as soon as they are. */
-    void rebuild (double bpm, bool wait = false);
+    void use (std::shared_ptr<const LoopFile>, double bpm);
+    /** wait: for reversed slices that are not ready yet. Without it they follow as soon as they are.
+        carry: shapes along with cuts that move because the BPM does. */
+    void rebuild (double bpm, bool wait = false, bool carry = false);
     void reverseInBackground (std::vector<std::pair<int, int>> parts);
-    template <typename Change> void shape (int slice, Change);
+    template <typename Change> void shape (const char* what, const Slices&, Change);
+    int snapped (int frame, int reach) const;
+    std::vector<int> cutsNow() const;
+
+    /** All that undo has to bring back. The sound is shared, not copied. */
+    struct Moment
+    {
+        std::shared_ptr<const LoopFile> file;
+        double bpm = 0.0, section = standardSection;
+        std::vector<int> cuts;
+        Shape standard;
+        std::map<int, Shape> shapes;
+        float punch = 1.0f;
+    };
+    Moment now() const;
+    /** Call before a change. The same change to the same slices again, in one drag or right after, is one step. */
+    void remember (const juce::String& what);
+    void travel (std::vector<Moment>& from, std::vector<Moment>& to);
     void edited();
 
-    LoopFile file;
+    std::shared_ptr<const LoopFile> file = std::make_shared<const LoopFile>();
     juce::String error;
     double section = standardSection;
+    std::vector<int> cuts;                          // empty = where the section puts them
     bool loading = false;
+
+    std::vector<Moment> past, future;
+    juce::String lastChange;
+    juce::uint32 lastChangeAt = 0;
+    bool held = false;
 
     Shape standard;                                 // of slices that were never touched themselves
     std::map<int, Shape> shapes;                    // by the position of the cut

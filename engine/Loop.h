@@ -99,8 +99,9 @@ struct Loop
 int beatsIn (int frames, double sampleRate, double bpm) noexcept;
 
 /** Cuts the sample into sections, or at every hit. A section starts on the hit that is played on its line, early or late.
-    recorded = frames in the file, without the silence the loader adds. */
-std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample>, int recorded, double bpm, double section = standardSection);
+    recorded = frames in the file, without the silence the loader adds.
+    cuts = where the producer wants them, from 0 up; empty for those of the section. */
+std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample>, int recorded, double bpm, double section = standardSection, const std::vector<int>& cuts = {});
 
 /** The slice, or the whole loop, on a key. start == end when there is none. */
 Slice onKey (const Loop&, int key) noexcept;

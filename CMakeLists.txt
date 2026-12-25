@@ -1,5 +1,5 @@
 cmake_minimum_required (VERSION 3.25)
-project (Julienne VERSION 0.0.3 LANGUAGES C CXX)
+project (Julienne VERSION 0.0.4 LANGUAGES C CXX)
 
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,6 +81,7 @@ if (JULIENNE_PLUGIN)
         app/LoopFile.cpp
         app/Session.cpp
         ui/Look.cpp
+        ui/Slices.cpp
         ui/Window.cpp)
     target_include_directories (julienne_ui PUBLIC app ui)
     target_link_libraries (julienne_ui
@@ -113,5 +114,12 @@ if (JULIENNE_PLUGIN)
         add_executable (julienne_session_tests tests/SessionTests.cpp)
         target_link_libraries (julienne_session_tests PRIVATE julienne_ui)
         add_test (NAME session COMMAND julienne_session_tests)
+
+        # Needs a screen, so Linux runs it by hand: xvfb-run build/julienne_window_tests
+        add_executable (julienne_window_tests tests/WindowTests.cpp)
+        target_link_libraries (julienne_window_tests PRIVATE julienne_ui)
+        if (WIN32)
+            add_test (NAME window COMMAND julienne_window_tests)
+        endif()
     endif()
 endif()
