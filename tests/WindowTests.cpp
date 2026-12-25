@@ -46,10 +46,15 @@ struct Mouse
         now += 10;
         juce::ModifierKeys::currentModifiers = mods;        // JUCE takes the keys from here, only the buttons from the event
         window.getPeer()->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p * scale, mods, 0.5f, 0.0f, now);
-        pump (3);
     }
 
-    void move (juce::Point<float> p, int keys = 0) { send (p, keys); }
+    /** Everything starts with this. The system's own messages, such as the real mouse without a button held,
+        get their turn here and not in the middle of a drag. */
+    void move (juce::Point<float> p, int keys = 0)
+    {
+        pump (5);
+        send (p, keys);
+    }
 
     void down (juce::Point<float> p, int keys = 0) { send (p, juce::ModifierKeys::leftButtonModifier | keys); }
     void up (juce::Point<float> p, int keys = 0) { send (p, keys); }
@@ -367,7 +372,7 @@ int main (int argc, char** argv)
     const juce::ScopedJuceInitialiser_GUI juceInit;
     const juce::File file = loopFile();
 
-    // Windows reports the real mouse late and with no button held, which would end a drag here. So it stays off the window.
+    // The real mouse stays off the window.
     juce::Desktop::setMousePosition ({ 2, 2 });
     pump (200);
     for (const float scale : { 1.0f, 1.25f, 1.5f, 2.0f })

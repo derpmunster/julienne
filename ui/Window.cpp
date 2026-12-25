@@ -411,6 +411,7 @@ Window::Window (Session& s, HostTools tools)
 
 Window::~Window()
 {
+    session.hold (false);                       // the host may close it in the middle of a drag
     removeMouseListener (this);
     setLookAndFeel (nullptr);
 }
