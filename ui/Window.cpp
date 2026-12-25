@@ -1,0 +1,444 @@
+#include "Window.h"
+
+namespace julienne
+{
+
+namespace
+{
+
+constexpr float clickLevel = 0.8f;          // how loud a slice is when it is clicked
+
+void hold (Session& session, int& note, int key)
+{
+    session.instrument.noteOff (note);
+    note = key < 0 ? Instrument::none : session.instrument.noteOn (key, { clickLevel, clickLevel, 0.0f }, false);
+}
+
+} // namespace
+
+juce::String keyName (int key)
+{
+    return juce::MidiMessage::getMidiNoteName (key, true, true, 5);
+}
+
+//==============================================================================
+WaveView::WaveView (Session& s, const Look& l) : session (s), look (l)
+{
+    heads.fill (-1);
+    setOpaque (true);
+}
+
+float WaveView::xOf (double frame) const noexcept
+{
+    const auto l = session.loop();
+    return l != nullptr && l->length > 0 ? (float) (frame / l->length * getWidth()) : 0.0f;
+}
+
+void WaveView::refresh()
+{
+    wave = {};
+    if (const auto l = session.loop(); l != nullptr && ! waveArea().isEmpty())
+        drawWave (*l);
+    repaint();
+}
+
+/** Once per loop, into an image: the playheads then cost next to nothing. */
+void WaveView::drawWave (const Loop& loop)
+{
+    const auto area = waveArea();
+    const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+    const float scale = juce::jlimit (1.0f, 3.0f, display != nullptr ? (float) display->scale : 1.0f);
+    const int w = juce::roundToInt ((float) area.getWidth() * scale), h = juce::roundToInt ((float) area.getHeight() * scale);
+    wave = juce::Image (juce::Image::ARGB, w, h, true);
+
+    const AudioData& audio = loop.sample->audio;
+    std::vector<float> low ((size_t) w), high ((size_t) w);
+    float peak = 1.0e-4f;
+    for (int x = 0; x < w; ++x)
+    {
+        const int from = (int) ((juce::int64) x * loop.length / w), to = juce::jmax (from + 1, (int) ((juce::int64) (x + 1) * loop.length / w));
+        float lo = 0.0f, hi = 0.0f;
+        for (int i = from; i < to; ++i)
+            for (int c = 0; c < audio.channels; ++c)
+            {
+                lo = juce::jmin (lo, audio.at (c, i));
+                hi = juce::jmax (hi, audio.at (c, i));
+            }
+        low[(size_t) x] = lo;
+        high[(size_t) x] = hi;
+        peak = juce::jmax (peak, hi, -lo);
+    }
+
+    juce::Graphics g (wave);
+    const float middle = (float) h * 0.5f, size = (float) h * 0.45f / peak;
+    juce::RectangleList<float> columns;
+    for (int x = 0; x < w; ++x)
+    {
+        const float top = middle - high[(size_t) x] * size, bottom = middle - low[(size_t) x] * size;
+        columns.addWithoutMerging ({ (float) x, top, 1.0f, juce::jmax (scale, bottom - top) });
+    }
+    g.setColour (colours::wave);
+    g.fillRectList (columns);
+}
+
+void WaveView::setDropping (bool now)
+{
+    if (dropping != now)
+    {
+        dropping = now;
+        repaint();
+    }
+}
+
+void WaveView::showPlayheads()
+{
+    for (int i = 0; i < Instrument::slots; ++i)
+    {
+        const Instrument::Playing p = session.instrument.playing (i);
+        const int x = p.key == Instrument::none ? -1 : (int) xOf (p.position);
+        int& was = heads[(size_t) i];
+        if (x == was)
+            continue;
+        for (int at : { was, x })
+            if (at >= 0)
+                repaint (at - 1, 0, 4, getHeight());
+        was = x;
+    }
+}
+
+void WaveView::paint (juce::Graphics& g)
+{
+    g.fillAll (colours::panel);
+    const auto l = session.loop();
+    const auto area = waveArea();
+
+    if (l == nullptr)
+    {
+        g.setColour (colours::text);
+        g.setFont (look.font (24.0f, true));
+        const bool busy = session.isLoading();
+        g.drawText (busy ? "Loading" : "Drop a loop here", getLocalBounds().withTrimmedBottom (30), juce::Justification::centred);
+        if (! busy)
+        {
+            g.setColour (colours::quiet);
+            g.setFont (look.font (15.0f));
+            g.drawText ("WAV, AIFF, MP3, FLAC or OGG, up to a minute", getLocalBounds().withTrimmedTop (34), juce::Justification::centred);
+        }
+    }
+    else
+    {
+        const auto& slices = l->slices;
+        for (size_t i = 1; i < slices.size(); i += 2)
+        {
+            const float from = xOf (slices[i].start), to = xOf (slices[i].end);
+            g.setColour (colours::field.withAlpha (0.55f));
+            g.fillRect (juce::Rectangle<float> (from, (float) area.getY(), to - from, (float) area.getHeight()));
+        }
+        g.drawImage (wave, area.toFloat());
+
+        g.setFont (look.font (13.0f));
+        float free = -1.0f;
+        for (size_t i = 0; i < slices.size(); ++i)
+        {
+            const float x = xOf (slices[i].start);
+            g.setColour (colours::carrot);
+            g.fillRect (x, (float) area.getY(), 1.5f, (float) area.getHeight());
+            if (x >= free)                          // names only where they fit
+            {
+                g.setColour (colours::quiet);
+                g.drawText (keyName (firstSliceKey + (int) i), juce::Rectangle<float> (x + 3.0f, 0.0f, 34.0f, 22.0f), juce::Justification::centredLeft);
+                free = x + 31.0f;
+            }
+        }
+    }
+
+    g.setColour (colours::text);
+    for (int x : heads)
+        if (x >= 0)
+            g.fillRect ((float) x, (float) area.getY(), 2.0f, (float) area.getHeight());
+
+    if (dropping)
+    {
+        g.setColour (colours::carrot);
+        g.drawRect (getLocalBounds(), 3);
+    }
+}
+
+void WaveView::mouseDown (const juce::MouseEvent& e)
+{
+    const auto l = session.loop();
+    if (l == nullptr || ! e.mods.isLeftButtonDown())
+        return;
+    int index = 0;
+    for (size_t i = 0; i < l->slices.size(); ++i)
+        if (xOf (l->slices[i].start) <= e.position.x)
+            index = (int) i;
+    hold (session, note, firstSliceKey + index);
+}
+
+void WaveView::mouseUp (const juce::MouseEvent&)
+{
+    hold (session, note, -1);
+}
+
+//==============================================================================
+KeyStrip::KeyStrip (Session& s, const Look& l) : session (s), look (l)
+{
+    setOpaque (true);
+}
+
+int KeyStrip::keyCount() const
+{
+    const auto l = session.loop();
+    return l != nullptr ? (int) l->slices.size() + 1 : 0;
+}
+
+/** Index 0 is the whole loop, wider than the rest. */
+juce::Rectangle<int> KeyStrip::areaOf (int index) const
+{
+    const int first = 92, count = juce::jmax (12, keyCount() - 1);
+    if (index == 0)
+        return { 0, 0, first - 4, getHeight() };
+    const int room = getWidth() - first;
+    const int from = first + room * (index - 1) / count, to = first + room * index / count;
+    return { from, 0, juce::jmin (to - from - 1, 60), getHeight() };
+}
+
+int KeyStrip::indexAt (juce::Point<int> p) const
+{
+    for (int i = 0; i < keyCount(); ++i)
+        if (areaOf (i).contains (p))
+            return i;
+    return -1;
+}
+
+void KeyStrip::showPlaying()
+{
+    std::array<bool, mostSlices + 1> now {};
+    for (int i = 0; i < Instrument::slots; ++i)
+        if (const int key = session.instrument.playing (i).key; key >= wholeLoopKey && key <= wholeLoopKey + mostSlices)
+            now[(size_t) (key - wholeLoopKey)] = true;
+    for (int i = 0; i < keyCount(); ++i)
+        if (now[(size_t) i] != lit[(size_t) i])
+            repaint (areaOf (i));
+    lit = now;
+}
+
+void KeyStrip::paint (juce::Graphics& g)
+{
+    g.fillAll (colours::ground);
+    for (int i = 0; i < keyCount(); ++i)
+    {
+        const auto area = areaOf (i);
+        const int key = wholeLoopKey + i;
+        const bool black = juce::MidiMessage::isMidiNoteBlack (key) && i > 0;
+        g.setColour (lit[(size_t) i] ? colours::carrot : i == 0 ? colours::field : black ? colours::line : colours::ivory);
+        g.fillRoundedRectangle (area.toFloat(), 2.0f);
+
+        const bool darkText = lit[(size_t) i] || (i > 0 && ! black);
+        g.setColour (darkText ? colours::ground : colours::text);
+        g.setFont (look.font (13.0f));
+        if (i == 0)
+            g.drawFittedText ("Whole loop\n" + keyName (key), area.reduced (6), juce::Justification::centred, 2);
+        else if (area.getWidth() >= 24)
+            g.drawText (keyName (key), area.withTrimmedTop (area.getHeight() - 22), juce::Justification::centred);
+    }
+}
+
+void KeyStrip::press (int index)
+{
+    if (index == pressed)
+        return;
+    pressed = index;
+    hold (session, note, index < 0 ? -1 : wholeLoopKey + index);
+}
+
+void KeyStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isLeftButtonDown())
+        press (indexAt (e.getPosition()));
+}
+
+void KeyStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.mods.isLeftButtonDown())
+        press (indexAt (e.getPosition()));
+}
+
+void KeyStrip::mouseUp (const juce::MouseEvent&)
+{
+    press (-1);
+}
+
+//==============================================================================
+Window::Window (Session& s, HostTools tools)
+    : session (s), host (std::move (tools)), view (s, look), keys (s, look)
+{
+    setLookAndFeel (&look);
+    setOpaque (true);
+
+    auto field = [this] (juce::Slider& slider, const char* name, double from, double to, double step)
+    {
+        slider.setName (name);
+        slider.setSliderStyle (juce::Slider::LinearBar);
+        slider.setRange (from, to, step);
+        slider.setWantsKeyboardFocus (false);
+        addAndMakeVisible (slider);
+    };
+    field (bpm, "BPM", slowestBpm, fastestBpm, 0.01);
+    bpm.setSkewFactorFromMidPoint (125.0);
+    bpm.onValueChange = [this] { session.setBpm (bpm.getValue()); };
+
+    auto amount = [&] (juce::Slider& slider, const char* name, double standard)
+    {
+        field (slider, name, 0.0, 100.0, 1.0);
+        slider.setTextValueSuffix (" %");
+        slider.getProperties().set ("amount", true);
+        slider.setDoubleClickReturnValue (true, standard);
+    };
+    amount (punch, "Punch", 100.0);
+    punch.onValueChange = [this] { session.setPunch ((float) (punch.getValue() / 100.0)); };
+    punch.addMouseListener (this, true);
+    amount (sensitivity, "Slices", 50.0);
+    sensitivity.onValueChange = [this] { session.setSensitivity ((float) (sensitivity.getValue() / 100.0)); };
+
+    for (juce::TextButton* b : { &load, &half, &twice, &dump, &byItself })
+    {
+        b->setWantsKeyboardFocus (false);       // the space bar belongs to the host
+        b->setMouseClickGrabsKeyboardFocus (false);
+        addAndMakeVisible (b);
+    }
+    load.onClick = [this] { choose(); };
+    half.onClick = [this] { if (const auto l = session.loop()) session.setBpm (l->bpm / 2.0); };
+    twice.onClick = [this] { if (const auto l = session.loop()) session.setBpm (l->bpm * 2.0); };
+
+    dump.setColour (juce::TextButton::buttonColourId, colours::carrot);
+    dump.onClick = [this] { host.dump(); };
+    dump.setVisible (host.dump != nullptr);
+    byItself.setVisible (host.setDumpsByItself != nullptr);
+    byItself.setClickingTogglesState (true);
+    byItself.onClick = [this] { host.setDumpsByItself (byItself.getToggleState()); };
+    if (host.dumpsByItself)
+        byItself.setToggleState (host.dumpsByItself(), juce::dontSendNotification);
+
+    addAndMakeVisible (view);
+    addAndMakeVisible (keys);
+    sendLookAndFeelChange();                    // the sliders made their text boxes before they had our look
+    setSize (width, height);
+    refresh();
+    startTimerHz (30);
+}
+
+Window::~Window()
+{
+    punch.removeMouseListener (this);
+    setLookAndFeel (nullptr);
+}
+
+void Window::refresh()
+{
+    const auto l = session.loop();
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &bpm, &half, &twice, &dump })
+        c->setEnabled (l != nullptr);
+    bpm.setValue (l != nullptr ? l->bpm : session.instrument.tempo(), juce::dontSendNotification);
+    punch.setValue (session.instrument.getPunch() * 100.0, juce::dontSendNotification);
+    sensitivity.setValue (session.getSensitivity() * 100.0, juce::dontSendNotification);
+    view.refresh();
+    keys.repaint();
+    repaint();
+}
+
+void Window::showPlaying()
+{
+    view.showPlayheads();
+    keys.showPlaying();
+    if (const double now = session.instrument.tempo(); ! juce::exactlyEqual (now, songBpm))
+    {
+        songBpm = now;
+        repaint (0, getHeight() - 26, getWidth(), 26);
+    }
+    // The host may have moved it.
+    if (const double p = session.instrument.getPunch() * 100.0; ! punch.isMouseButtonDown() && std::abs (p - punch.getValue()) > 0.5)
+        punch.setValue (p, juce::dontSendNotification);
+}
+
+void Window::paint (juce::Graphics& g)
+{
+    g.fillAll (colours::ground);
+
+    auto line = getLocalBounds().removeFromBottom (26).reduced (12, 0);
+    g.setFont (look.font (14.0f));
+    const auto l = session.loop();
+    if (const juce::String problem = session.problem(); problem.isNotEmpty())
+    {
+        g.setColour (colours::carrot);
+        g.drawText (problem, line, juce::Justification::centredLeft);
+        return;
+    }
+    g.setColour (colours::quiet);
+    const juce::String song = "Song " + juce::String (session.instrument.tempo(), 2) + " BPM";
+    g.drawText (song, line.removeFromRight (130), juce::Justification::centredRight);
+    if (session.isLoading())
+        g.drawText ("Loading", line, juce::Justification::centredLeft);
+    else if (l != nullptr)
+        g.drawText (session.name() + "   " + juce::String (l->beats) + (l->beats == 1 ? " beat, " : " beats, ")
+                        + juce::String ((int) l->slices.size()) + (l->slices.size() == 1 ? " slice" : " slices"),
+                    line, juce::Justification::centredLeft);
+}
+
+void Window::resized()
+{
+    auto area = getLocalBounds();
+    area.removeFromBottom (26);
+    auto top = area.removeFromTop (48).reduced (12, 9);
+    auto place = [&top] (juce::Component& c, int w, int gap)
+    {
+        c.setBounds (top.removeFromLeft (w));
+        top.removeFromLeft (gap);
+    };
+    place (load, 64, 14);
+    place (bpm, 118, 4);
+    place (half, 34, 4);
+    place (twice, 34, 14);
+    place (sensitivity, 140, 6);
+    place (punch, 140, 6);
+    if (dump.isVisible())
+        dump.setBounds (top.removeFromRight (150));
+    top.removeFromRight (4);
+    if (byItself.isVisible())
+        byItself.setBounds (top.removeFromRight (86));
+
+    keys.setBounds (area.removeFromBottom (72).reduced (12, 0).withTrimmedTop (8));
+    view.setBounds (area.reduced (12, 0));
+}
+
+void Window::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() && host.punchMenu && (e.eventComponent == &punch || punch.isParentOf (e.eventComponent)))
+        host.punchMenu (*this);
+}
+
+//==============================================================================
+void Window::choose()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Load a loop", juce::File(), LoopFile::extensions());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& c)
+                          {
+                              if (c.getResult() != juce::File())
+                                  session.load (c.getResult());
+                          });
+}
+
+bool Window::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return files.size() > 0 && juce::WildcardFileFilter (LoopFile::extensions(), {}, {}).isFileSuitable (juce::File (files[0]));
+}
+
+void Window::filesDropped (const juce::StringArray& files, int, int)
+{
+    view.setDropping (false);
+    session.load (juce::File (files[0]));
+}
+
+} // namespace julienne

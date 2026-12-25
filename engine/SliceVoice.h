@@ -1,0 +1,108 @@
+/*
+  ==============================================================================
+    Julienne - SliceVoice.h
+
+    Plays one slice, or the whole loop, in time with the song.
+
+    The voice keeps musical time and hands every hit over at its exact moment:
+    the crossfade out of the old tail is finished when the attack begins, on the
+    output sample where the beat says so, whatever the tempo did on the way.
+    Between the hits the three layers fill the time, each in its own way.
+
+    No latency: the loop is in memory, so looking ahead is just reading further.
+    No allocation, lock or file access after prepare().
+  ==============================================================================
+*/
+#pragma once
+
+#include "NoisePlayer.h"
+#include "TonalPlayer.h"
+
+namespace julienne
+{
+
+/** Everything the loader thread prepares for one file. Never changes afterwards. */
+struct Sample
+{
+    AudioData audio;
+    std::vector<Hit> hits;
+    Layers layers;
+
+    explicit Sample (AudioData&& loaded)
+        : audio (std::move (loaded)), hits (findHits (audio)), layers (splitLayers (audio, hits))
+    {
+    }
+
+    size_t bytes() const noexcept { return audio.bytes() + layers.bytes() + hits.size() * sizeof (Hit); }
+};
+
+class SliceVoice
+{
+public:
+    void prepare (double outputRate);
+
+    /** from / to in source samples. A repeating voice returns to `from` in time, forever. */
+    void start (const Sample&, int from, int to, bool repeats) noexcept;
+    void stop() noexcept { stopping = true; }
+
+    /** 0..1. At 1 a kick, a snare or a pluck keeps its recorded length in a slower song and only the
+        gap after it grows; at 0 it is stretched like everything else. Counts from the next hit. */
+    void setPunch (float amount) noexcept { punch = std::clamp (amount, 0.0f, 1.0f); }
+
+    bool isActive() const noexcept { return sample != nullptr; }
+
+    /** Adds n samples. tempo = song tempo / loop tempo, pitch = 1 at the recorded pitch;
+        both may change with every call. */
+    void add (float* left, float* right, int n, double tempo, double pitch, TonalWorkspace&) noexcept;
+
+    /** Where the song is in the loop, in source samples (for the playhead). */
+    double position() const noexcept { return musical; }
+
+private:
+    static constexpr int longestFade = 256;
+    static constexpr int block = 32;
+
+    /** A fade-in that knows how much of it is left. */
+    struct Ramp
+    {
+        int left = 0, length = 0;
+        float gain() const noexcept { return left > 0 ? 1.0f - (float) left / (float) length : 1.0f; }
+        float slope() const noexcept { return left > 0 ? 1.0f / (float) length : 0.0f; }
+        void advance (int n) noexcept { left = std::max (0, left - n); }
+    };
+
+    int nextPosition() const noexcept;
+    double nextTime (const Clock&) const noexcept;
+    int firstAnchor() const noexcept;
+    void cross (Clock, TonalWorkspace&) noexcept;
+    void restartLayers (double position, double attack, double stretch, int ramp, bool all) noexcept;
+    void renderBlock (float* left, float* right, int n, const Clock&, TonalWorkspace&) noexcept;
+    void playRecording (float* left, float* right, int n, double step, float gain, float slope) noexcept;
+
+    const Sample* sample = nullptr;
+    double outputRate = 48000.0, sourceStep = 1.0;
+    int fade = 128;                           // output samples from one hit to the next: 2.7 ms
+    int first = 0, last = 0;                  // the slice, in source samples
+    bool repeating = false, fresh = false;
+    float punch = 1.0f;
+
+    int anchor = 0;                           // the hit being played
+    double musical = 0.0;                     // where the song is in the loop
+    double recording = 0.0;                   // read position while everything is as recorded
+    bool whole = true;                        // the layers started together and none has left yet
+
+    TonalPlayer bass, body;
+    NoisePlayer noise;
+    Ramp bassIn, bodyIn, noiseIn;
+
+    float tailLeft[longestFade] = {}, tailRight[longestFade] = {};      // the old sound under the start of a hit
+    int tailAt = 0, tailEnd = 0;
+    float startLeft = 0.0f, startRight = 0.0f;          // the level a slice starts from
+    int startAt = longestFade;
+
+    bool ending = false, stopping = false;
+    int endLeft = 0, endLength = 1;
+    float stopGain = 1.0f;
+};
+
+} // namespace julienne

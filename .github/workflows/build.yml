@@ -1,0 +1,128 @@
+name: Build & Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'fl/CMakeLists.txt') }}
+
+      - name: Configure
+        run: cmake -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: The plugin in the stand-in for FL Studio, with a picture of its window
+        shell: bash
+        run: |
+          dll=$(find build/release -name Julienne_x64.dll)
+          "$(find build -name julienne_fl_host.exe)" "$(cygpath -w "$dll")" window.bmp
+
+      - name: No C++ runtime needed
+        shell: pwsh
+        run: |
+          $dumpbin = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find '**\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          $dll = (Get-ChildItem build\release -Recurse -Filter Julienne_x64.dll | Select-Object -First 1).FullName
+          $needs = & $dumpbin /nologo /dependents $dll | Select-String '^\s+(\S+\.dll)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          Write-Host "It needs: $needs"
+          if (-not $needs -or $needs -match '^(msvcp|vcruntime|concrt|vcomp|ucrtbase|api-ms-win-crt)') { Write-Host "::error::needs a C++ runtime"; exit 1 }
+
+      - name: Collect the files
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R "$(dirname "$(find build/release -name Julienne_x64.dll)")" dist/Julienne
+          rm -f dist/Julienne/*.lib dist/Julienne/*.exp
+          cp LICENSE.txt THIRD_PARTY_NOTICES.md installer/windows/README.txt dist/
+          (cd dist && 7z a -tzip -r ../Julienne-Windows-x64.zip . > /dev/null)
+          7z l Julienne-Windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Julienne-Windows-x64
+          path: Julienne-Windows-x64.zip
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: window.bmp
+          if-no-files-found: ignore
+
+  # The plugin's own formats for these come later; the code has to work there from the start.
+  others:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux (tests only)", os: ubuntu-24.04, args: "-DJULIENNE_LTO=OFF" }
+          - { name: "macOS (engine tests only)", os: macos-latest, args: "-DJULIENNE_PLUGIN=OFF" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libfreetype-dev libfontconfig1-dev
+
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.args }}
+          cmake --build build --parallel 4
+
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: CPU use here
+        run: |
+          ./build/julienne_tests budget
+          ./build/julienne_instrument_tests budget
+
+  # A "dev" pre-release that every push to main replaces, as in ÄfÄX.
+  release:
+    name: Dev build
+    needs: [windows, others]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Julienne-Windows-x64
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete dev --yes --cleanup-tag || true
+          gh release create dev Julienne-Windows-x64.zip --target "$GITHUB_SHA" --prerelease --title "Julienne dev build" \
+            --notes "Test build (${GITHUB_SHA::7}) of the native FL Studio version for Windows. How to install it: README.txt in the zip. Julienne is freeware: free to use for personal and commercial work."

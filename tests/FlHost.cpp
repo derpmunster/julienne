@@ -1,0 +1,590 @@
+/*
+  ==============================================================================
+    Julienne - FlHost.cpp
+
+    Stands in for FL Studio: creates the plugin, drops a loop on it, plays its
+    pattern, changes the tempo, saves and opens a project, and opens the window.
+
+    On Windows it loads the real DLL:  julienne_fl_host Julienne_x64.dll [picture.bmp]
+    Elsewhere the same code is linked in, without the window.
+  ==============================================================================
+*/
+#ifdef _WIN32
+ #define NOMINMAX
+ #include <windows.h>
+ #include <objidl.h>
+ #include <mmsystem.h>
+ #include <mmreg.h>
+#else
+ #include <juce_events/juce_events.h>
+#endif
+#include "fp_plugclass.h"
+
+#include "Check.h"
+#include "TestSounds.h"
+
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+
+using namespace julienne;
+using namespace julienne::tests;
+
+namespace
+{
+
+TFruityPlug* plug = nullptr;
+
+//==============================================================================
+/** FL's side: remembers what the plugin asks for, and frees a voice's levels when the plugin gives it back. */
+struct Host final : TFruityPlugHost
+{
+    struct Note { TVoiceParams params; TVoiceHandle handle = FVH_Null; bool alive = false; };
+    std::vector<std::unique_ptr<Note>> notes;
+    std::recursive_mutex lock;                      // only for this list
+    std::vector<TNoteParams> pianoRoll;
+    int dumps = 0, dirty = 0, names = 0, mixLocks = 0, returned = 0;
+    std::map<int, int> params;
+    std::string hint;
+
+    intptr_t _stdcall Dispatcher (TPluginTag, intptr_t id, intptr_t index, intptr_t value) override
+    {
+        static TParamMenuEntry entry { (char*) "Create automation clip", 0 };
+        switch (id)
+        {
+            case FHD_AddNotesToPR:
+            {
+                const auto* n = (const TNotesParams*) value;
+                pianoRoll.assign (n->NoteParams, n->NoteParams + n->Count);
+                ++dumps;
+                check (n->Target == 1 && n->PatNum == -1 && n->ChanNum == -1 && (n->Flags & NPF_EmptyFirst) == 0, "Dump adds to this channel's Piano roll and deletes nothing");
+                break;
+            }
+            case FHD_SetDirty: ++dirty; break;
+            case FHD_NamesChanged: ++names; break;
+            case FHD_GetParamMenuEntry: return value == 0 ? (intptr_t) &entry : 0;
+            default: juce_ignore (index);
+        }
+        return 0;
+    }
+    static void juce_ignore (intptr_t) {}
+
+    void _stdcall OnParamChanged (TPluginTag, int index, int value) override { params[index] = value; }
+    void _stdcall OnHint (TPluginTag, char* text) override { hint = text; }
+    void _stdcall Voice_Kill (intptr_t tag, BOOL killHandle) override
+    {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        ++returned;
+        if (killHandle)
+            end ((int) tag);
+    }
+    void _stdcall ComputeLRVol (float& l, float& r, float pan, float vol) override
+    {
+        l = vol * std::min (1.0f, 1.0f - pan);
+        r = vol * std::min (1.0f, 1.0f + pan);
+    }
+    void _stdcall LockMix_Shared_Old() override { ++mixLocks; }
+    void _stdcall UnlockMix_Shared_Old() override { --mixLocks; }
+
+    int start (int key, float volume = 1.0f)
+    {
+        auto n = std::make_unique<Note>();
+        n->params.InitLevels = n->params.FinalLevels = { 0.0f, volume, (float) (key - 60) * 100.0f, 0.0f, 0.0f };
+        int tag;
+        {
+            const std::lock_guard<std::recursive_mutex> guard (lock);
+            tag = (int) notes.size();
+            notes.push_back (std::move (n));
+            notes.back()->handle = plug->TriggerVoice (&notes.back()->params, tag);
+            notes.back()->alive = notes.back()->handle != FVH_Null;
+        }
+        return tag;
+    }
+    void end (int tag)
+    {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        Note& n = *notes[(size_t) tag];
+        if (! n.alive)
+            return;
+        n.alive = false;
+        plug->Voice_Kill (n.handle);
+        std::memset (&n.params, 0xff, sizeof (n.params));       // FL reuses the memory: anything read after this is NaN
+    }
+    int alive()
+    {
+        const std::lock_guard<std::recursive_mutex> guard (lock);
+        int count = 0;
+        for (const auto& n : notes)
+            count += n->alive;
+        return count;
+    }
+
+    // Not needed here.
+    void _stdcall ComputeLRVol_Old (float&, float&, int, float) override {}
+    void _stdcall Voice_Release (intptr_t) override {}
+    int _stdcall Voice_ProcessEvent (intptr_t, intptr_t, intptr_t, intptr_t) override { return 0; }
+    void _stdcall LockMix() override {}
+    void _stdcall UnlockMix() override {}
+    void _stdcall MIDIOut_Delayed (TPluginTag, intptr_t) override {}
+    void _stdcall MIDIOut (TPluginTag, intptr_t) override {}
+    void _stdcall AddWave_32FM_32FS_Ramp (void*, void*, int, float, float, float&, float&) override {}
+    void _stdcall AddWave_32FS_32FS_Ramp (void*, void*, int, float, float, float&, float&) override {}
+    bool _stdcall LoadSample (TSampleHandle&, char*, PWaveFormatExtensible, int) override { return false; }
+    void* _stdcall GetSampleData (TSampleHandle, int&) override { return nullptr; }
+    void _stdcall CloseSample (TSampleHandle) override {}
+    int _stdcall GetSongMixingTime() override { return 0; }
+    double _stdcall GetSongMixingTime_A() override { return 0; }
+    double _stdcall GetSongPlayingTime() override { return 0; }
+    void _stdcall OnControllerChanged (TPluginTag, intptr_t, intptr_t) override {}
+    void* _stdcall GetSendBuffer (intptr_t) override { return nullptr; }
+    void _stdcall PlugMsg_Delayed (TPluginTag, intptr_t) override {}
+    void _stdcall PlugMsg_Kill (TPluginTag, intptr_t) override {}
+    void _stdcall GetSampleInfo (TSampleHandle, PSampleInfo) override {}
+    void _stdcall DistWave_32FM (int, int, void*, int, float, float, float) override {}
+    void* _stdcall GetMixBuffer (int) override { return nullptr; }
+    void* _stdcall GetInsBuffer (TPluginTag, int) override { return nullptr; }
+    bool _stdcall PromptEdit (int, int, char*, char*, int&) override { return false; }
+    void _stdcall SuspendOutput() override {}
+    void _stdcall ResumeOutput() override {}
+    void _stdcall GetSampleRegion (TSampleHandle, int, PSampleRegion) override {}
+    void _stdcall LockPlugin (TPluginTag) override {}
+    void _stdcall UnlockPlugin (TPluginTag) override {}
+    void _stdcall GetInBuffer (TPluginTag, intptr_t, PIOBuffer) override {}
+    void _stdcall GetOutBuffer (TPluginTag, intptr_t, PIOBuffer) override {}
+    TOutVoiceHandle _stdcall TriggerOutputVoice (TVoiceParams*, intptr_t, intptr_t) override { return -1; }
+    void _stdcall OutputVoice_Release (TOutVoiceHandle) override {}
+    void _stdcall OutputVoice_Kill (TOutVoiceHandle) override {}
+    int _stdcall OutputVoice_ProcessEvent (TOutVoiceHandle, intptr_t, intptr_t, intptr_t) override { return 0; }
+};
+
+//==============================================================================
+/** Lets the plugin's message thread work, as FL's own window loop does. */
+void pump (int milliseconds)
+{
+   #ifdef _WIN32
+    const auto until = GetTickCount64() + (ULONGLONG) milliseconds;
+    do
+    {
+        MSG m;
+        while (PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage (&m);
+            DispatchMessageW (&m);
+        }
+        Sleep (2);
+    }
+    while (GetTickCount64() < until);
+   #else
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
+   #endif
+}
+
+bool waitFor (const std::function<bool()>& done)
+{
+    for (int i = 0; i < 1000 && ! done(); ++i)
+        pump (5);
+    return done();
+}
+
+#ifndef _WIN32
+/** The project file, in memory. Windows has its own. */
+struct MemoryStream final : IStream
+{
+    std::vector<char> data;
+    size_t at = 0;
+    void QueryInterface() override {}
+    ULONG AddRef() override { return 1; }
+    ULONG Release() override { return 1; }
+    HRESULT Read (void* to, ULONG n, ULONG* done) override
+    {
+        *done = std::min<ULONG> (std::min<ULONG> (n, 1000), (ULONG) (data.size() - at));       // in pieces, as a stream may
+        std::memcpy (to, data.data() + at, *done);
+        at += *done;
+        return 0;
+    }
+    HRESULT Write (const void* from, ULONG n, ULONG* done) override
+    {
+        data.insert (data.end(), (const char*) from, (const char*) from + n);
+        *done = n;
+        return 0;
+    }
+    HRESULT Seek (LARGE_INTEGER, DWORD, ULARGE_INTEGER*) override { at = 0; return 0; }
+    HRESULT SetSize (ULARGE_INTEGER) override { return 0; }
+    HRESULT CopyTo (IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) override { return 0; }
+    HRESULT Commit (DWORD) override { return 0; }
+    HRESULT Revert() override { return 0; }
+    HRESULT LockRegion (ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return 0; }
+    HRESULT UnlockRegion (ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return 0; }
+    HRESULT Stat (void*, DWORD) override { return 0; }
+    HRESULT Clone (IStream**) override { return 0; }
+};
+#endif
+
+/** 16-bit WAV of one bar of drums per 8 parts. */
+std::string writeLoop (const std::filesystem::path& file, double bpm)
+{
+    std::vector<Part> parts;
+    for (int i = 0; i < 16; ++i)
+        parts.push_back ({ i * 30.0 / bpm, "KhShKKSh"[i % 8] });
+    const AudioData a = mix (parts, 480.0 / bpm, 44100.0, 2, true);
+
+    std::ofstream out (file, std::ios::binary);
+    auto number = [&] (uint32_t x, int bytes) { for (int i = 0; i < bytes; ++i) out.put ((char) (x >> (8 * i))); };
+    const uint32_t size = (uint32_t) a.pcm16.size() * 2;
+    out << "RIFF"; number (36 + size, 4); out << "WAVEfmt "; number (16, 4); number (1, 2); number (2, 2);
+    number (44100, 4); number (44100 * 4, 4); number (4, 2); number (16, 2); out << "data"; number (size, 4);
+    out.write ((const char*) a.pcm16.data(), (std::streamsize) size);
+
+    const auto text = file.u8string();              // FL's text calls are 8-bit
+    return { text.begin(), text.end() };
+}
+
+struct Sound
+{
+    std::vector<float> samples;                     // interleaved
+    float peak (double from, double to) const       // seconds
+    {
+        float most = 0.0f;
+        for (size_t i = (size_t) (from * 48000.0) * 2; i < (size_t) (to * 48000.0) * 2 && i < samples.size(); ++i)
+            most = std::max (most, std::abs (samples[i]));
+        return most;
+    }
+    double level (double from, double to) const
+    {
+        double sum = 0.0;
+        size_t n = 0;
+        for (size_t i = (size_t) (from * 48000.0) * 2; i < (size_t) (to * 48000.0) * 2 && i < samples.size(); ++i, ++n)
+            sum += (double) samples[i] * samples[i];
+        return std::sqrt (sum / (double) std::max<size_t> (1, n));
+    }
+};
+
+void render (Sound& s, double seconds)
+{
+    const size_t start = s.samples.size(), frames = (size_t) std::lround (seconds * 48000.0);
+    s.samples.resize (start + frames * 2);
+    for (size_t at = 0; at < frames;)
+    {
+        int n = (int) std::min<size_t> (333, frames - at);      // FL cuts blocks at its ticks, to any length
+        plug->Gen_Render ((PWAV32FS) (s.samples.data() + start + at * 2), n);
+        at += (size_t) n;
+    }
+}
+
+void setTempo (float bpm)
+{
+    int value;
+    std::memcpy (&value, &bpm, 4);
+    plug->ProcessEvent (FPE_Tempo, value, 0);
+}
+
+std::string nameOf (int section, int index, int value = 0)
+{
+    char text[256] = "?";
+    plug->GetName (section, index, value, text);
+    return text;
+}
+
+#ifdef _WIN32
+void savePicture (HWND window, const char* path)
+{
+    RECT r;
+    GetClientRect (window, &r);
+    HDC screen = GetDC (window), memory = CreateCompatibleDC (screen);
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof (BITMAPINFOHEADER), r.right, -r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection (screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    SelectObject (memory, bitmap);
+    PrintWindow (window, memory, PW_CLIENTONLY | 2);            // 2: also what the graphics card has drawn
+    GdiFlush();
+    const DWORD size = (DWORD) (r.right * r.bottom * 4);
+    BITMAPFILEHEADER header { 0x4d42, 54 + size, 0, 0, 54 };
+    std::ofstream out (path, std::ios::binary);
+    out.write ((const char*) &header, 14);
+    out.write ((const char*) &info.bmiHeader, 40);
+    out.write ((const char*) bits, size);
+    DeleteDC (memory);
+    DeleteObject (bitmap);
+    ReleaseDC (window, screen);
+}
+
+void testWindow (Host& host, const char* picture)
+{
+    std::puts ("Window");
+    WNDCLASSW c {};
+    c.lpfnWndProc = DefWindowProcW;
+    c.lpszClassName = L"FL";
+    RegisterClassW (&c);
+    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 900, 400, nullptr, nullptr, nullptr, nullptr);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        plug->Dispatcher (FPD_ShowEditor, 0, (intptr_t) parent);
+        pump (300);
+        RECT r {};
+        GetClientRect (plug->EditorHandle, &r);
+        if (i == 0)
+            check (IsWindow (plug->EditorHandle) && GetParent (plug->EditorHandle) == parent && r.right >= 900 && r.bottom >= 400, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
+        if (i < 2)
+            plug->Dispatcher (FPD_ShowEditor, 0, 0);
+    }
+    check (plug->EditorHandle != nullptr, "closes and opens again");
+
+    HWND window = plug->EditorHandle;
+    RECT r;
+    GetClientRect (window, &r);
+    const double scale = r.right / 900.0;
+    auto at = [&] (int x, int y) { return MAKELPARAM ((int) (x * scale), (int) (y * scale)); };
+    Sound s;
+    render (s, 0.2);
+    // JUCE follows the real mouse as well, so it has to be there.
+    POINT p { (int) (300 * scale), (int) (180 * scale) };
+    ClientToScreen (window, &p);
+    SetCursorPos (p.x, p.y);
+    pump (50);
+    SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (300, 180));
+    pump (30);
+    render (s, 0.1);
+    pump (100);
+    if (picture != nullptr)
+        savePicture (window, picture);
+    check (s.peak (0.0, 0.2) <= 0.0f && s.peak (0.2, 0.3) > 0.05f, "a click on a slice plays it (peak %.2f)", s.peak (0.2, 0.3));
+    SendMessageW (window, WM_LBUTTONUP, 0, at (300, 180));
+    pump (30);
+
+    const int dumps = host.dumps;
+    p = { (int) (820 * scale), (int) (24 * scale) };
+    ClientToScreen (window, &p);
+    SetCursorPos (p.x, p.y);
+    pump (50);
+    SendMessageW (window, WM_LBUTTONDOWN, MK_LBUTTON, at (820, 24));
+    pump (30);
+    SendMessageW (window, WM_LBUTTONUP, 0, at (820, 24));
+    pump (50);
+    check (host.dumps == dumps + 1, "the Dump button writes to the Piano roll");
+
+    plug->Dispatcher (FPD_ShowEditor, 0, 0);
+    DestroyWindow (parent);
+}
+#endif
+
+} // namespace
+
+#ifndef _WIN32
+extern "C" TFruityPlug* CreatePlugInstance (TFruityPlugHost*, TPluginTag);
+#endif
+
+int main (int argc, char** argv)
+{
+    using Create = TFruityPlug* (_stdcall*) (TFruityPlugHost*, TPluginTag);
+   #ifdef _WIN32
+    if (argc < 2)
+        return 2;
+    CoInitializeEx (nullptr, COINIT_APARTMENTTHREADED);
+    HMODULE dll = LoadLibraryA (argv[1]);
+    if (dll == nullptr)
+    {
+        std::printf ("the DLL doesn't load: error %lu\n", GetLastError());
+        return 2;
+    }
+    const auto create = (Create) (void*) GetProcAddress (dll, "CreatePlugInstance");
+   #else
+    (void) argc;
+    (void) argv;
+    const juce::ScopedJuceInitialiser_GUI juceInit;
+    const Create create = CreatePlugInstance;
+   #endif
+
+    // A name that only survives if the path is read as UTF-8.
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("julienne-fl-" + std::to_string (std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories (folder);
+    std::string first = writeLoop (folder / std::filesystem::path (u8"p\u00e4\u00e4ty\u00f6 120bpm.wav"), 120.0);
+    std::string second = writeLoop (folder / "second 90bpm.wav", 90.0);
+
+    Host host {};
+    host.HostVersion = 26001007;
+    plug = create (&host, 42);
+    std::puts ("Creating");
+    check (plug != nullptr && plug->HostTag == 42 && std::strcmp (plug->Info->LongName, "Julienne") == 0
+               && (plug->Info->Flags & FPF_Generator) && (plug->Info->Flags & FPF_NewVoiceParams), "a generator called Julienne");
+
+    TTimeSigInfo signature { 16, 4, 96 };
+    plug->Dispatcher (FPD_SetTimeSig, 0, (intptr_t) &signature);
+    plug->Dispatcher (FPD_SetSampleRate, 0, 48000);
+    setTempo (120.0f);
+    Sound s;
+    const int early = host.start (60);
+    render (s, 0.1);
+    check (host.returned == 1 && ! host.notes[(size_t) early]->alive && s.peak (0, 0.1) <= 0.0f, "a note before anything is loaded is handed back at once");
+
+    //==============================================================================
+    std::puts ("Dropping a loop on the channel");
+    plug->Dispatcher (FPD_LoadFile, 0, (intptr_t) first.data());
+    check (waitFor ([&] { return host.dumps > 0; }), "it loads and writes its pattern to the Piano roll by itself");
+    bool right = host.pianoRoll.size() == 16;
+    for (size_t i = 0; i < host.pianoRoll.size(); ++i)
+        right = right && host.pianoRoll[i].Position == (int) i * 48 && host.pianoRoll[i].Length == 48 && host.pianoRoll[i].Note == 60 + (int) i && host.pianoRoll[i].Vol == 100;
+    check (right, "%d notes, each on its 1/8 and on its own key", (int) host.pianoRoll.size());
+    check (nameOf (FPN_Semitone, 60) == "Slice 1" && nameOf (FPN_Semitone, 75) == "Slice 16" && nameOf (FPN_Semitone, 76).empty() && nameOf (FPN_Semitone, 59) == "Whole loop" && host.names > 0,
+           "the keys have names: %s, %s", nameOf (FPN_Semitone, 59).c_str(), nameOf (FPN_Semitone, 60).c_str());
+    check (host.dirty > 0, "FL knows that the project has changed");
+
+    //==============================================================================
+    std::puts ("Playing");
+    auto playPattern = [&] (Sound& out, float bpm)
+    {
+        setTempo (bpm);
+        int playing = -1;
+        double at = 0.0;
+        for (const TNoteParams& n : host.pianoRoll)
+        {
+            const double start = n.Position / 96.0 * 60.0 / bpm;
+            render (out, start - at);
+            at = start;
+            if (playing >= 0 && host.notes[(size_t) playing]->alive)
+                plug->Voice_Release (host.notes[(size_t) playing]->handle);
+            playing = host.start (n.Note);
+        }
+        render (out, 480.0 / bpm - at + 0.2);
+        plug->Voice_Release (host.notes[(size_t) playing]->handle);
+        render (out, 0.05);
+    };
+    for (float bpm : { 120.0f, 90.0f, 150.0f })
+    {
+        Sound p;
+        playPattern (p, bpm);
+        int onTime = 0;
+        const double eighth = 30.0 / bpm;
+        for (int i = 1; i < 16; ++i)
+            onTime += p.level (i * eighth, i * eighth + 0.01) > 1.5 * p.level (i * eighth - 0.012, i * eighth - 0.003);
+        check (onTime == 15 && host.alive() == 0, "the pattern at %.0f BPM: %d of 15 hits on time, every voice given back", bpm, onTime);
+    }
+
+    // A held loop, and the tempo changes under it.
+    setTempo (120.0f);
+    Sound held;
+    const int whole = host.start (59);
+    render (held, 2.0);                             // one bar; then half a beat takes 1/3 s
+    setTempo (90.0f);
+    render (held, 4.0);
+    const double snare = 2.0 + 2.0 / 3.0;
+    check (held.level (snare, snare + 0.01) > 3.0 * held.level (snare - 0.012, snare - 0.003) && host.notes[(size_t) whole]->alive, "a held loop follows from 120 to 90 BPM without a new note");
+    host.end (whole);
+    render (held, 0.1);
+    check (held.peak (6.05, 6.1) <= 0.0f && host.mixLocks == 0, "and is silent after FL has killed it");
+
+    Sound left;
+    const int panned = host.start (60);
+    host.notes[(size_t) panned]->params.FinalLevels.Pan = -1.0f;
+    render (left, 0.02);
+    left.samples.clear();
+    render (left, 0.1);
+    float leaks = 0.0f;
+    for (size_t i = 1; i < left.samples.size(); i += 2)
+        leaks = std::max (leaks, std::abs (left.samples[i]));
+    check (leaks <= 0.0f && left.peak (0, 0.1) > 0.01f, "FL's panning is followed while the note sounds");
+    host.end (panned);
+
+    //==============================================================================
+    std::puts ("Punch");
+    plug->ProcessParam (0, 16384, REC_UpdateValue | REC_ShowHint);
+    check (plug->ProcessParam (0, 0, REC_GetValue) == 16384 && nameOf (FPN_Param, 0) == "Punch" && nameOf (FPN_ParamValue, 0, 16384) == "25 %" && host.hint == "Punch: 25 %", "can be automated: %s", host.hint.c_str());
+
+    //==============================================================================
+    std::puts ("Projects");
+   #ifdef _WIN32
+    IStream* stream = nullptr;
+    CreateStreamOnHGlobal (nullptr, TRUE, &stream);
+    auto rewind = [&] { stream->Seek ({}, STREAM_SEEK_SET, nullptr); };
+   #else
+    MemoryStream memory;
+    IStream* stream = &memory;
+    auto rewind = [&] { memory.at = 0; };
+   #endif
+    plug->SaveRestoreState (stream, 1);
+    const int dumpsBefore = host.dumps;
+
+    plug->Dispatcher (FPD_LoadFile, 0, (intptr_t) second.data());
+    waitFor ([&] { return host.dirty > 2; });
+    pump (300);
+    check (host.dumps == dumpsBefore, "a second drop leaves the Piano roll alone");
+
+    std::filesystem::remove_all (folder);
+    TFruityPlug* const old = plug;
+    plug = create (&host, 43);
+    plug->Dispatcher (FPD_SetSampleRate, 0, 48000);
+    setTempo (120.0f);
+    rewind();
+    plug->SaveRestoreState (stream, 0);
+    Sound reopened;
+    host.start (60);
+    render (reopened, 0.2);                         // at once, as when FL renders from the command line
+    check (reopened.peak (0, 0.2) > 0.1f && plug->ProcessParam (0, 0, REC_GetValue) == 16384 && nameOf (FPN_Semitone, 75) == "Slice 16",
+           "a project opens with its loop and Punch, although the file is gone, and plays at once");
+    check (host.dumps == dumpsBefore, "and writes nothing to the Piano roll");
+   #ifdef _WIN32
+    stream->Release();
+   #endif
+    old->DestroyObject();
+    for (size_t i = 0; i < host.notes.size(); ++i)
+        host.end ((int) i);
+
+    //==============================================================================
+    std::puts ("Everything at once");
+    std::atomic<bool> stop { false };
+    std::atomic<int> played { 0 };
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 2; ++t)
+        threads.emplace_back ([&, t]
+        {
+            std::mt19937 r ((unsigned) t);
+            std::vector<int> mine;
+            while (! stop)
+            {
+                mine.push_back (host.start (57 + (int) (r() % 22), 0.05f));
+                if (mine.size() > 24)
+                {
+                    host.end (mine[r() % 4]);
+                    host.end (mine.front());
+                    mine.erase (mine.begin());
+                }
+                setTempo (60.0f + (float) (r() % 120));
+                ++played;
+                std::this_thread::sleep_for (std::chrono::microseconds (200));
+            }
+            for (int tag : mine)
+                host.end (tag);
+        });
+    bool sane = true;
+    const auto begin = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - begin < std::chrono::seconds (2))
+    {
+        Sound x;
+        render (x, 0.02);
+        for (float f : x.samples)
+            sane = sane && std::abs (f) < 20.0f;    // false for NaN too: levels read after FL has freed them
+    }
+    stop = true;
+    for (std::thread& t : threads)
+        t.join();
+    Sound x;
+    render (x, 0.1);
+    check (sane && host.alive() == 0 && x.peak (0.05, 0.1) <= 0.0f && host.mixLocks == 0, "%d notes from two threads: sane sound, nothing left hanging", played.load());
+
+   #ifdef _WIN32
+    testWindow (host, argc > 2 ? argv[2] : nullptr);
+   #endif
+
+    plug->DestroyObject();
+    pump (50);
+    check (true, "goes away quietly");
+    std::printf ("%d failed\n", failures);
+    return failures;
+}

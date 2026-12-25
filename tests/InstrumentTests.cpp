@@ -1,0 +1,489 @@
+/*
+  ==============================================================================
+    Julienne - InstrumentTests.cpp
+
+    What lies between a host and the stretcher: tempo guesses, slices on keys,
+    the pattern for the Piano roll, voices, and swapping loops while they play.
+  ==============================================================================
+*/
+#include "Check.h"
+#include "TestSounds.h"
+#include "../engine/Instrument.h"
+#include "../engine/TempoGuess.h"
+
+#include <chrono>
+#include <cstring>
+#include <thread>
+
+using namespace julienne;
+using namespace julienne::tests;
+
+namespace
+{
+
+/** Two beats of drums on 1/8 notes per bar half, repeated: kick, hat, snare, hat. */
+std::vector<Part> drums (int bars, double bpm)
+{
+    std::vector<Part> parts;
+    for (int i = 0; i < bars * 8; ++i)
+        parts.push_back ({ i * 30.0 / bpm, "KhShKKSh"[i % 8] });
+    return parts;
+}
+
+std::shared_ptr<const Sample> drumLoop (int bars, double bpm, double tail = 0.0, double rate = 44100.0)
+{
+    return std::make_shared<const Sample> (mix (drums (bars, bpm), bars * 240.0 / bpm + tail, rate, 2, true));
+}
+
+struct Output
+{
+    std::vector<float> left, right;
+    explicit Output (int n) : left ((size_t) n), right ((size_t) n) {}
+
+    double level (int from, int to) const
+    {
+        double sum = 0.0;
+        for (int i = from; i < to; ++i)
+            sum += (double) left[(size_t) i] * left[(size_t) i] + (double) right[(size_t) i] * right[(size_t) i];
+        return std::sqrt (sum / std::max (1, to - from));
+    }
+};
+
+void render (Instrument& i, Output& o, int from, int to, int block = 256)
+{
+    for (int at = from; at < to; at += block)
+        i.render (o.left.data() + at, o.right.data() + at, std::min (block, to - at));
+}
+
+int soundingVoices (const Instrument& i)
+{
+    int n = 0;
+    for (int s = 0; s < Instrument::slots; ++s)
+        n += i.playing (s).key != Instrument::none;
+    return n;
+}
+
+//==============================================================================
+void testTempo()
+{
+    std::puts ("Finding the tempo");
+
+    struct Name { const char* text; double bpm; };
+    for (const Name& n : { Name { "break_140bpm.wav", 140 }, { "140 BPM Amen.wav", 140 }, { "Loop bpm-92.5 dusty.wav", 92.5 }, { "174 amen.wav", 174 },
+                           { "drums_140_03.wav", 140 }, { "kit 90 120.wav", 0 }, { "SP1200 kick.wav", 0 }, { "loop_0007.wav", 0 }, { "chords.wav", 0 },
+                           { "", 0 }, { "9999999999999999999999bpm.wav", 0 }, { "Vol 2 - 87bpm - Rhodes [Am].aiff", 87 } })
+        check (std::abs (tempoInName (n.text) - n.bpm) < 1.0e-9, "\"%s\" says %g", n.text, tempoInName (n.text));
+
+    int right = 0, total = 0;
+    for (double bpm : { 78.0, 85.0, 93.0, 104.0, 120.0, 128.0, 140.0, 174.0 })
+        for (int bars : { 1, 2, 4 })
+        {
+            const auto s = drumLoop (bars, bpm);
+            const TempoGuess g = guessTempo (s->audio.frames, 44100.0, s->hits, { 0.0, 0, "loop.wav", bpm * 1.1 });
+            right += std::abs (g.bpm - bpm) < 0.01 && g.from == TempoGuess::From::Length;
+            ++total;
+        }
+    check (right == total, "the length alone gives %d of %d drum loops their tempo, in a song 10%% faster", right, total);
+
+    const auto s = drumLoop (2, 400.0 / 3.0);
+    auto guess = [&] (const TempoHints& h) { return guessTempo (s->audio.frames, 44100.0, s->hits, h).bpm; };
+    check (std::abs (guess ({ 0.0, 0, "133bpm.wav", 120.0 }) - 400.0 / 3.0) < 0.01, "a rounded 133 in the name becomes %.2f, which the length gives exactly", guess ({ 0.0, 0, "133bpm.wav", 120.0 }));
+    check (std::abs (guess ({ 0.0, 8, "loop 90bpm.wav", 120.0 }) - 400.0 / 3.0) < 0.01, "what the file says comes before its name");
+
+    const auto tail = drumLoop (2, 140.0, 0.9);
+    const double withTail = guessTempo (tail->audio.frames, 44100.0, tail->hits, { 0.0, 0, "x 140bpm.wav", 120.0 }).bpm;
+    check (withTail == 140.0, "a tail after the last beat leaves the name's tempo alone: %g", withTail);
+
+    const TempoGuess shot = guessTempo (20000, 44100.0, {}, { 0.0, 0, "kick.wav", 97.0 });
+    check (shot.from == TempoGuess::From::Song && shot.bpm == 97.0, "a single hit takes the song's tempo, so it plays at its own speed");
+}
+
+//==============================================================================
+void testSlices()
+{
+    std::puts ("Slices and pattern");
+
+    const auto sample = drumLoop (2, 140.0, 0.6);
+    const int recorded = (int) std::lround (2 * 240.0 / 140.0 * 44100.0);
+    const auto loop = makeLoop (sample, recorded, 140.0, 0.5f);
+
+    check (loop->beats == 8 && loop->slices.size() == 16, "two bars of 1/8 notes: %d beats, %d slices", loop->beats, (int) loop->slices.size());
+    bool onGrid = true, joined = loop->slices.back().end == loop->length;
+    for (size_t i = 0; i < loop->slices.size(); ++i)
+    {
+        onGrid = onGrid && loop->slices[i].beat == 0.5 * (double) i;
+        joined = joined && (i == 0 || loop->slices[i].start == loop->slices[i - 1].end);
+    }
+    check (onGrid && joined, "the notes sit on the grid, and the slices follow each other without a gap");
+
+    const auto pattern = patternOf (*loop);
+    double sum = 0.0;
+    for (const PatternNote& n : pattern)
+        sum += n.length;
+    check (pattern.size() == 16 && pattern[0].key == 60 && pattern[15].key == 75 && std::abs (sum - 8.0) < 1.0e-9, "the pattern fills the loop, from C5 up");
+
+    // A swung hat, 40 ms late, is no mistake: it keeps its place.
+    std::vector<Part> swung = drums (1, 120.0);
+    swung[3].seconds += 0.04;
+    swung[5].seconds += 0.008;
+    const auto s = makeLoop (std::make_shared<const Sample> (mix (swung, 2.0, 44100.0, 1, true)), 88200, 120.0, 0.5f);
+    check (s->slices.size() == 8 && std::abs (s->slices[3].beat - 1.58) < 0.01 && s->slices[5].beat == 2.5,
+           "a hit 40 ms off the grid stays there (%.2f), one that is 8 ms off goes on the line (%.2f)", s->slices[3].beat, s->slices[5].beat);
+
+    // Too many hits.
+    std::vector<Part> roll;
+    for (int i = 0; i < 128; ++i)
+        roll.push_back ({ i * 0.0625, 't', i % 2 == 0 ? 1.0f : 0.3f });
+    const auto many = makeLoop (std::make_shared<const Sample> (mix (roll, 8.0, 44100.0, 1, true)), 352800, 120.0, 1.0f);
+    int loud = 0;
+    for (const Slice& c : many->slices)
+        loud += (int) std::lround (c.start / 44100.0 / 0.0625) % 2 == 0;
+    check (many->slices.size() == 64 && loud >= 60, "of 128 hits the 64 strongest stay (%d slices, %d of them loud)", (int) many->slices.size(), loud);
+
+    int previous = 0;
+    bool grows = true;
+    for (float sensitivity : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+    {
+        const int n = (int) makeLoop (sample, recorded, 140.0, sensitivity)->slices.size();
+        grows = grows && n >= previous;
+        previous = n;
+    }
+    check (grows, "more sensitivity never gives fewer slices");
+    check (onKey (*loop, 59).end == loop->length && onKey (*loop, 60).start == 0 && onKey (*loop, 58).end == 0 && onKey (*loop, 76).end == 0, "B4 plays the loop, C5 the first slice, keys without a slice nothing");
+}
+
+//==============================================================================
+void testNotes()
+{
+    std::puts ("Notes");
+
+    const auto sample = drumLoop (2, 140.0);
+    const auto loop = makeLoop (sample, sample->audio.frames, 140.0, 0.5f);
+
+    {   // Slices played one after the other at the loop's tempo are the loop.
+        Instrument i;
+        i.setSampleRate (44100.0);
+        i.setTempo (140.0);
+        i.setLoop (loop);
+        Output o (loop->length + 2000);
+        int handle = Instrument::none, at = 0;
+        for (const PatternNote& n : patternOf (*loop))
+        {
+            const int start = onKey (*loop, n.key).start;
+            render (i, o, at, start);
+            i.noteOff (handle);
+            handle = i.noteOn (n.key, {}, false);
+            at = start;
+        }
+        render (i, o, at, loop->length);
+        double difference = 0.0, power = 0.0;
+        for (int k = 0; k < loop->length - 200; ++k)
+        {
+            const double x = sample->audio.at (0, k);
+            difference += (o.left[(size_t) k] - x) * (o.left[(size_t) k] - x);
+            power += x * x;
+        }
+        check (10.0 * std::log10 (difference / power) < -30.0, "the slices in a row at the loop's own tempo give the loop back (what differs is at %.0f dB)", 10.0 * std::log10 (difference / power));
+        render (i, o, loop->length, loop->length + 2000);
+        check (soundingVoices (i) == 0, "and every voice is free afterwards");
+    }
+
+    {   // The whole loop keeps time for a hundred rounds, whatever the block size.
+        Instrument i;
+        i.setSampleRate (48000.0);
+        i.setTempo (105.0);
+        i.setLoop (loop);
+        i.noteOn (wholeLoopKey, {}, false);
+        const double round = 8 * 60.0 / 105.0 * 48000.0;
+        const int n = (int) (round * 100.0) + 3000;
+        Output o (n);
+        render (i, o, 0, n, 441);
+        // The first kick again, a hundred rounds later.
+        const int from = (int) std::lround (round * 100.0);
+        int best = 0;
+        double most = -1.0;
+        for (int lag = -200; lag <= 200; ++lag)
+        {
+            double sum = 0.0;
+            for (int k = 0; k < 2000; ++k)
+                sum += (double) o.left[(size_t) k] * o.left[(size_t) (from + lag + k)];
+            if (sum > most)
+            {
+                most = sum;
+                best = lag;
+            }
+        }
+        check (std::abs (best) <= 1, "after 100 rounds at 105 BPM the loop is %d samples off", best);
+    }
+
+    {   // Gain, pan, pitch.
+        Instrument i;
+        i.setSampleRate (44100.0);
+        i.setTempo (140.0);
+        i.setLoop (loop);
+        Output full (8000), half (8000);
+        i.noteOn (60, { 1.0f, 1.0f, 0.0f }, false);
+        render (i, full, 0, 8000);
+        i.silence();
+        i.noteOn (60, { 0.5f, 0.0f, 0.0f }, false);
+        render (i, half, 0, 8000);
+        double worst = 0.0;
+        bool right = false;
+        for (size_t k = 0; k < 8000; ++k)
+        {
+            worst = std::max (worst, (double) std::abs (half.left[k] - 0.5f * full.left[k]));
+            right = right || half.right[k] != 0.0f;
+        }
+        check (worst < 1.0e-6 && ! right, "volume and pan are exact from the first sample");
+
+        // A slide of an octave while the note sounds.
+        AudioData tone;
+        tone.frames = 44100 * 4;
+        for (int k = 0; k < tone.frames; ++k)
+            tone.pcm16.push_back ((int16_t) std::lround (12000.0 * std::sin (2.0 * pi * 220.0 * k / 44100.0)));
+        const auto sine = std::make_shared<const Sample> (std::move (tone));
+        i.setLoop (makeLoop (sine, sine->audio.frames, 120.0, 0.5f));
+        i.setTempo (100.0);
+        const int note = i.noteOn (60, {}, false);
+        auto pitch = [&]
+        {
+            Output o (44100);
+            render (i, o, 0, 44100);
+            int crossings = 0;
+            for (size_t k = 4411; k < 44100; ++k)
+                crossings += (o.left[k] > 0.0f) != (o.left[k - 1] > 0.0f);
+            return crossings / 2.0 / 0.9;
+        };
+        const double before = pitch();
+        i.setLevels (note, { 1.0f, 1.0f, 1200.0f });
+        const double after = pitch();
+        check (std::abs (before - 220.0) < 3.0 && std::abs (after - 440.0) < 5.0, "a slide of 1200 cents takes %.0f Hz to %.0f Hz", before, after);
+    }
+}
+
+//==============================================================================
+void testVoices()
+{
+    std::puts ("Voices");
+
+    std::vector<Part> chord { { 0.0, 'C' } };
+    const auto sample = std::make_shared<const Sample> (mix (chord, 8.0, 44100.0, 2, true));
+    const auto loop = makeLoop (sample, sample->audio.frames, 120.0, 0.5f);
+    Instrument i;
+    i.setSampleRate (44100.0);
+    i.setTempo (100.0);
+    i.setLoop (loop);
+    Output o (44100);
+
+    std::vector<int> handles;
+    for (int k = 0; k < 50; ++k)
+    {
+        handles.push_back (i.noteOn (60, { 0.02f, 0.02f, 0.0f }, true));
+        render (i, o, k * 100, k * 100 + 100);
+    }
+    render (i, o, 5000, 6000);
+    int over = 0;
+    for (int h : handles)
+        over += i.finished (h);
+    check (soundingVoices (i) == 32 && over == 18, "50 held notes: %d sound, %d were given back", soundingVoices (i), over);
+    check (i.finished (handles[0]) && ! i.finished (handles.back()), "the oldest went first");
+
+    for (int h : handles)
+        i.kill (h);
+    render (i, o, 6000, 7000);
+    check (soundingVoices (i) == 0 && o.level (6500, 7000) == 0.0, "killed notes fade out and are gone");
+
+    // An old handle must not touch the note that now has its slot.
+    const int fresh = i.noteOn (60, {}, true);
+    for (int h : handles)
+        i.kill (h);
+    render (i, o, 7000, 9000);
+    check (! i.finished (fresh) && soundingVoices (i) == 1, "a late call for an old note leaves the new one alone");
+    i.kill (fresh);
+
+    int taken = 0;
+    for (int k = 0; k < 200; ++k)
+        taken += i.noteOn (60, { 0.01f, 0.01f, 0.0f }, false) != Instrument::none;
+    render (i, o, 9000, 12000);
+    check (taken >= 60 && soundingVoices (i) == 32, "200 notes at the same moment: %d taken, %d sound", taken, soundingVoices (i));
+    i.silence();
+    render (i, o, 12000, 13000);
+    check (soundingVoices (i) == 0, "a flush empties everything");
+
+    // No click when a loud chord is stolen, released or replaced.
+    Output quiet (30000);
+    i.setTempo (90.0);
+    const int held = i.noteOn (60, {}, true);
+    render (i, quiet, 0, 15000);
+    i.setLoop (makeLoop (drumLoop (1, 120.0), 88200, 120.0, 0.5f));
+    render (i, quiet, 15000, 30000);
+    double step = 0.0;
+    for (size_t k = 14000; k < 16000; ++k)
+        step = std::max (step, (double) std::abs (quiet.left[k] - quiet.left[k - 1]));
+    double usual = 0.0;
+    for (size_t k = 5000; k < 14000; ++k)
+        usual = std::max (usual, (double) std::abs (quiet.left[k] - quiet.left[k - 1]));
+    check (i.finished (held) && step < usual * 1.2, "a new loop fades the old one out (largest step %.3f, usually %.3f)", step, usual);
+    i.kill (held);
+    render (i, quiet, 0, 512);
+    check (i.tidy() == 0, "and the old one is freed once it is silent");
+}
+
+//==============================================================================
+void testTempoChange()
+{
+    std::puts ("Tempo changes");
+
+    const auto sample = drumLoop (2, 120.0);
+    Instrument i;
+    i.setSampleRate (44100.0);
+    i.setTempo (120.0);
+    i.setLoop (makeLoop (sample, sample->audio.frames, 120.0, 0.5f));
+    i.noteOn (wholeLoopKey, {}, false);
+
+    // One bar at 120, then 90 without a new note: the kick on beat 5 comes after 2 s, the snare one beat later.
+    Output o (44100 * 5);
+    render (i, o, 0, 88200, 147);
+    i.setTempo (90.0);
+    render (i, o, 88200, (int) o.left.size(), 147);
+    const int snare = 88200 + (int) std::lround (60.0 / 90.0 * 44100.0);
+    check (o.level (snare, snare + 600) > 4.0 * o.level (snare - 700, snare - 100), "a held loop follows from 120 to 90 BPM, the next snare is on time");
+
+    // Fixing the loop's own tempo with x2 is heard at once and keeps the notes playing.
+    i.setLoop (makeLoop (sample, sample->audio.frames, 240.0, 0.5f));
+    Output after (2000);
+    render (i, after, 0, 2000);
+    check (soundingVoices (i) == 1, "correcting the BPM doesn't cut the note off");
+}
+
+//==============================================================================
+void testThreads()
+{
+    std::puts ("Threads");
+
+    // A producer who does everything at once, for two seconds: notes, edits and tempo from two threads against the audio.
+    std::vector<std::shared_ptr<const Loop>> loops;
+    for (double bpm : { 100.0, 140.0 })
+    {
+        const auto s = drumLoop (1, bpm);
+        for (float sensitivity : { 0.2f, 0.6f })
+            loops.push_back (makeLoop (s, s->audio.frames, bpm, sensitivity));
+    }
+    std::weak_ptr<const Sample> watched = loops[0]->sample;
+
+    auto i = std::make_unique<Instrument>();
+    i->setLoop (loops[0]);
+    std::atomic<bool> stop { false };
+    std::atomic<int> played { 0 };
+
+    std::thread notes ([&]
+    {
+        std::mt19937 r (5);
+        std::vector<int> mine;
+        while (! stop)
+        {
+            const int h = i->noteOn (58 + (int) (r() % 12), { 0.1f, 0.1f, (float) (r() % 200) }, true);
+            if (h != Instrument::none)
+                mine.push_back (h);
+            if (mine.size() > 20 || h == Instrument::none)
+            {
+                i->noteOff (mine.front());
+                i->kill (mine.front());
+                mine.erase (mine.begin());
+            }
+            ++played;
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
+        }
+        for (int h : mine)
+            i->kill (h);
+    });
+    std::thread edits ([&]
+    {
+        std::mt19937 r (6);
+        while (! stop)
+        {
+            i->setLoop (loops[r() % loops.size()]);
+            i->setTempo (80.0 + r() % 100);
+            std::this_thread::sleep_for (std::chrono::microseconds (300));
+        }
+    });
+
+    std::vector<float> l (256), r (256);
+    bool fine = true;
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds (2))
+    {
+        std::fill (l.begin(), l.end(), 0.0f);
+        std::fill (r.begin(), r.end(), 0.0f);
+        i->render (l.data(), r.data(), 256);
+        for (float x : l)
+            fine = fine && std::abs (x) < 20.0f;
+    }
+    stop = true;
+    notes.join();
+    edits.join();
+    for (int b = 0; b < 4; ++b)
+        i->render (l.data(), r.data(), 256);
+
+    check (fine && played > 100, "%d notes and constant edits from other threads: the sound stays sane", played.load());
+    i->setLoop (nullptr);
+    i->render (l.data(), r.data(), 256);
+    check (i->tidy() == 0 && soundingVoices (*i) == 0, "nothing is left behind");
+    loops.clear();
+    check (watched.expired(), "and the memory is given back");
+}
+
+//==============================================================================
+void testBudget()
+{
+    std::puts ("Within the budget");
+
+    const auto sample = drumLoop (4, 140.0);
+    Instrument i;
+    i.setSampleRate (48000.0);
+    i.setTempo (105.0);
+    std::vector<float> l (512), r (512);
+    i.setLoop (makeLoop (sample, sample->audio.frames, 140.0, 0.5f));
+    auto time = [&] (int blocks)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        for (int b = 0; b < blocks; ++b)
+            i.render (l.data(), r.data(), 512);
+        return std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count() / (blocks * 512 / 48000.0) * 100.0;
+    };
+
+    const double idle = time (20000);
+    check (idle < 0.05, "idle takes %.4f%% of one core", idle);
+
+    std::vector<int> handles (8);
+    const long before = allocations;
+    for (int& h : handles)
+        h = i.noteOn (wholeLoopKey, { 0.1f, 0.1f, 0.0f }, true);
+    const double busy = time (1000);
+    for (int h : handles)
+        i.kill (h);
+    i.setSampleRate (96000.0);
+    time (10);
+    check (allocations == before, "no memory is allocated by notes, playing or a new sample rate (%ld allocations)", allocations - before);
+    check (busy < 5.0, "eight stretched loops take %.1f%% of one core here (limit 5)", busy);
+    check (sizeof (Instrument) < 400000, "the instrument itself takes %d KB", (int) (sizeof (Instrument) / 1024));
+}
+
+} // namespace
+
+/** Runs everything, or only the group named on the command line. */
+int main (int argc, char** argv)
+{
+    struct Group { const char* name; void (*run)(); };
+    const Group groups[] = { { "tempo", testTempo }, { "slices", testSlices }, { "notes", testNotes }, { "voices", testVoices },
+                             { "change", testTempoChange }, { "threads", testThreads }, { "budget", testBudget } };
+    bool found = false;
+    for (const Group& g : groups)
+        if (argc < 2 || std::strcmp (argv[1], g.name) == 0)
+        {
+            g.run();
+            found = true;
+        }
+    std::printf ("%d failed\n", failures);
+    return found ? failures : 1;
+}
