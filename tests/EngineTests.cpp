@@ -1223,6 +1223,13 @@ void testBudget()
 {
     std::puts ("Within the budget");
 
+    // From the brief: eight slices take less than 5% on a Mac with an M1 and less than 8% on a Windows PC with an i5.
+#ifdef _WIN32
+    const double most = 8.0;
+#else
+    const double most = 5.0;
+#endif
+
     // Four bars at 140 BPM, the size in the brief.
     std::vector<Part> parts;
     for (int bar = 0; bar < 2; ++bar)
@@ -1254,7 +1261,7 @@ void testBudget()
     const double cpu = std::chrono::duration<double> (std::chrono::steady_clock::now() - start).count() / (blocks * 128 / 48000.0) * 100.0;
 
     check (allocations == before, "no memory is allocated while playing (%ld allocations)", allocations - before);
-    check (cpu < 5.0, "eight stretched stereo voices take %.1f%% of one core here (limit 5)", cpu);
+    check (cpu < most, "eight stretched stereo voices take %.1f%% of one core here (limit %.0f)", cpu, most);
 
     // The same for a loop that is one long wash, with its slices taking turns.
     const Sample wash (bigRoom (true, 48000.0, 2));
@@ -1272,7 +1279,7 @@ void testBudget()
                 v.add (l.data(), r.data(), 128, 0.65 + 0.1 * std::sin (b * 0.01), 1.0, space);
         voices[1].follow (voices[0], space);
         const double load = std::chrono::duration<double> (std::chrono::steady_clock::now() - from).count() / (blocks * 128 / 48000.0) * 100.0;
-        check (wash.layers.wash && load < 5.0 && allocations == now, "eight voices of a wash, %s: %.1f%% (limit 5), and no memory is allocated", tails == Tails::soft ? "soft" : "strong", load);
+        check (wash.layers.wash && load < most && allocations == now, "eight voices of a wash, %s: %.1f%% (limit %.0f), and no memory is allocated", tails == Tails::soft ? "soft" : "strong", load, most);
     }
 
     size_t bytes = sizeof (SliceVoice);
