@@ -8,8 +8,6 @@ namespace
 constexpr float clickLevel = 0.8f;          // how loud a slice is when it is clicked
 constexpr float snapPixels = 6.0f;          // how near a hit has to be for a cut to jump to it
 constexpr float gripReach = 12.0f, lineReach = 8.0f;
-
-const juce::Colour lifted { 0xff4a3426 };   // the selected slice, with room for white on it
 }
 
 juce::String keyName (int key)
@@ -216,7 +214,7 @@ void Board::paint (juce::Graphics& g)
 {
     g.fillAll (colours::ground);
     g.setColour (colours::panel);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
     const auto l = session.loop();
     if (l == nullptr)
         return;
@@ -231,10 +229,10 @@ void Board::paint (juce::Graphics& g)
     for (int i = 0; i < count; ++i)
         if (! isLifted (i))
         {
-            g.setColour (selection.all ? lifted : colours::field);
+            g.setColour (selection.all ? colours::plate.brighter (0.06f) : colours::field);
             g.fillRect (strip (i));
         }
-    wave.paint (g, area, colours::wave.withAlpha (0.9f));
+    wave.paint (g, area, selection.all ? colours::carrot : colours::wave);
     g.setColour (colours::panel);
     for (int i = 1; i < count; ++i)
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (stripOf (i - 1).getEnd(), area.getY(), stripOf (i).getStart(), area.getBottom()));
@@ -247,17 +245,29 @@ void Board::paint (juce::Graphics& g)
             g.setColour (colours::panel);
             g.fillRect (strip (i));
             const auto up = strip (i).translated (0.0f, -lift);
-            g.setColour (colours::carrot);
-            g.fillRoundedRectangle (up, 1.5f);
+            g.setColour (flavor ? colours::carrot : colours::line.interpolatedWith (colours::field, 0.35f));
+            g.fillRect (up);
+            g.setColour (colours::face);
+            g.fillRect (up.withHeight (3.0f));
             const juce::Graphics::ScopedSaveState state (g);
             g.reduceClipRegion (up.toNearestInt());
-            wave.paint (g, area.translated (0.0f, -lift), colours::ground);
+            wave.paint (g, area.translated (0.0f, -lift), flavor ? colours::ground : colours::carrot);
         }
 
     if (const int cut = dragged >= 0 ? dragged : pointed; cut > 0 && cut < count)
     {
+        // Ground on one side only, like a good slicing knife: the hit to the right of the cut stays in full view.
+        const float x = xOf (l->slices[(size_t) cut].start), bottom = area.getBottom() + 3.0f;
+        juce::Path blade;
+        blade.startNewSubPath (x + 1.0f, flavor ? 0.0f : area.getY() - 6.0f);
+        blade.lineTo (x + 1.0f, bottom);
+        blade.lineTo (x - (flavor ? 0.5f : 1.0f), bottom);
+        blade.lineTo (x - 1.0f, area.getY() - (flavor ? -3.0f : 6.0f));
+        if (flavor)
+            blade.lineTo (x - 7.0f, 0.0f);
+        blade.closeSubPath();
         g.setColour (colours::carrot);
-        g.fillRect (xOf (l->slices[(size_t) cut].start) - 1.0f, area.getY() - 6.0f, 2.0f, area.getHeight() + 9.0f);
+        g.fillPath (blade);
     }
 
     g.setFont (look.font (13.0f));
@@ -424,6 +434,9 @@ std::optional<juce::Point<float>> CloseUp::placeOf (Grip grip) const
     return {};
 }
 
+/** Under the sound, where the envelope never goes. */
+static juce::Rectangle<float> nameLine (juce::Rectangle<float> area) { return area.withTrimmedTop (area.getHeight() - 15.0f).reduced (10.0f, 0.0f); }
+
 void CloseUp::paint (juce::Graphics& g)
 {
     g.fillAll (colours::ground);
@@ -437,26 +450,26 @@ void CloseUp::paint (juce::Graphics& g)
     {
         const auto area = side (which);
         g.setColour (colours::panel);
-        g.fillRoundedRectangle (area, 6.0f);
+        g.fillRoundedRectangle (area, 3.0f);
         if (const Slice* n = slice (l.get(), which))
         {
             const auto inside = area.reduced (6.0f, 16.0f);
             WaveImage& wave = waves[which < 0 ? 0 : 2];
             wave.prepare (*l, n->start, n->end, inside, pixels);
-            wave.paint (g, inside, colours::wave.withAlpha (0.35f));
+            wave.paint (g, inside, colours::wave.withAlpha (0.4f));
             g.setColour (colours::quiet);
-            g.setFont (look.font (14.0f));
-            g.drawText (keyName (firstSliceKey + selection.focus + which), area.reduced (10.0f, 6.0f).withHeight (18.0f), juce::Justification::centredLeft);
+            g.setFont (look.font (13.0f));
+            g.drawText (keyName (firstSliceKey + selection.focus + which), nameLine (area), juce::Justification::centredLeft);
         }
     }
 
     const auto area = middle(), envelope = envelopeArea();
-    g.setColour (lifted);
-    g.fillRoundedRectangle (area, 6.0f);
-    g.setColour (colours::carrot);
-    g.fillRoundedRectangle (area.withHeight (4.0f), 2.0f);
+    g.setColour (colours::plate);
+    g.fillRect (area);
+    g.setColour (colours::face);
+    g.fillRect (area.withHeight (3.0f));
     waves[1].prepare (*l, s->start, s->end, envelope, pixels);
-    waves[1].paint (g, envelope, colours::wave.withAlpha (0.85f));
+    waves[1].paint (g, envelope, colours::carrot);
 
     juce::Path line;
     const Shape now = shape();
@@ -472,7 +485,7 @@ void CloseUp::paint (juce::Graphics& g)
     g.setColour (colours::text);
     g.strokePath (line, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
 
-    drawPlayheads (g, area.withTrimmedTop (4.0f));
+    drawPlayheads (g, area.withTrimmedTop (3.0f));
 
     const Grip held = dragged != Grip::none ? dragged : pointed;
     for (const Grip grip : { Grip::attackCurve, Grip::decayCurve, Grip::decay, Grip::attack })
@@ -489,9 +502,9 @@ void CloseUp::paint (juce::Graphics& g)
 
     const int more = (int) selection.slices.size();
     g.setColour (colours::text);
-    g.setFont (look.font (16.0f, true));
+    g.setFont (look.font (13.0f, true));
     g.drawText (selection.all ? juce::String ("All slices") : more > 1 ? juce::String (more) + " slices" : keyName (firstSliceKey + selection.focus),
-                area.reduced (12.0f, 0.0f).withTrimmedTop (26.0f).withHeight (20.0f), juce::Justification::centredRight);
+                nameLine (area), juce::Justification::centredLeft);
 }
 
 CloseUp::Grip CloseUp::gripAt (juce::Point<float> p) const

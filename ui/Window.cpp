@@ -89,7 +89,7 @@ void KeyStrip::paint (juce::Graphics& g)
         return;
 
     const auto whole = areaOf (0);
-    g.setColour (lit[0] ? colours::carrot : colours::field);
+    g.setColour (lit[0] ? colours::quiet : colours::field);
     g.fillRoundedRectangle (whole.toFloat(), 2.0f);
     g.setColour (lit[0] ? colours::ground : colours::text);
     g.setFont (look.font (13.0f));
@@ -98,6 +98,7 @@ void KeyStrip::paint (juce::Graphics& g)
     // The black keys lie on the white ones. Keys without a slice are there to find your way, but dark.
     const bool allNames = areaOf (1).getWidth() >= 30;
     g.setFont (look.font (allNames ? 13.0f : 11.0f));
+    const auto playing = colours::quiet.interpolatedWith (colours::line, 0.45f);
     for (const bool black : { false, true })
         for (int i = 1; i <= lastDrawn(); ++i)
         {
@@ -111,7 +112,7 @@ void KeyStrip::paint (juce::Graphics& g)
                 g.setColour (colours::ground);
                 g.fillRect (area.expanded (1, 0).withTrimmedBottom (-1));
             }
-            g.setColour (on ? colours::carrot : black ? (plays ? colours::line : colours::panel) : (plays ? colours::ivory : colours::field));
+            g.setColour (on ? playing : black ? (plays ? colours::line.darker (0.35f) : colours::panel) : (plays ? colours::ivory : colours::field));
             g.fillRoundedRectangle (area.toFloat(), 2.0f);
 
             if (plays && selection.has (i - 1) && ! on)
@@ -183,7 +184,7 @@ int Thickness::indexAt (juce::Point<int> p) const
 void Thickness::paint (juce::Graphics& g)
 {
     const bool there = session.loop() != nullptr;
-    const float alpha = there ? 1.0f : 0.35f;
+    const float alpha = there ? 1.0f : 0.4f;
     const auto now = (int) std::distance (std::begin (sections), std::find (std::begin (sections), std::end (sections), session.getSection()));
 
     g.setColour (colours::quiet.withAlpha (alpha));
@@ -203,7 +204,7 @@ void Thickness::paint (juce::Graphics& g)
         const bool on = there && i == now;
         const auto area = areaOf (i).toFloat();
         g.setColour ((on ? colours::carrot : i == pointed ? colours::field.brighter (0.12f) : colours::field).withAlpha (alpha));
-        g.fillRoundedRectangle (area, 3.0f);
+        g.fillRoundedRectangle (area, 2.0f);
         g.setColour ((on ? colours::ground : colours::quiet).withAlpha (alpha));
         const auto inside = area.reduced (5.0f, 6.0f);
         const int count = i < (int) std::size (strips) ? strips[i] : (int) std::size (hits) - 1;
@@ -272,7 +273,7 @@ void TailChoice::paint (juce::Graphics& g)
     {
         const bool on = isEnabled() && i == (int) session.instrument.getTails();
         g.setColour ((on ? colours::quiet : i == pointed ? colours::field.brighter (0.12f) : colours::field).withAlpha (alpha));
-        g.fillRoundedRectangle (areaOf (i).toFloat(), 3.0f);
+        g.fillRoundedRectangle (areaOf (i).toFloat(), 2.0f);
         g.setColour ((on ? colours::ground : colours::text).withAlpha (alpha));
         g.setFont (look.font (13.0f, on));
         g.drawText (tailNames[i], areaOf (i), juce::Justification::centred);
@@ -316,23 +317,45 @@ DropZone::DropZone (Session& s, const Look& l) : session (s), look (l)
 void DropZone::paint (juce::Graphics& g)
 {
     g.setColour (colours::panel);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
     const auto middle = getLocalBounds().getCentre().toFloat();
-    static constexpr float tops[] = { 22.0f, 8.0f, 0.0f, 14.0f, 30.0f }, heights[] = { 46.0f, 74.0f, 90.0f, 62.0f, 30.0f };
-    for (int i = 0; i < 5; ++i)
+    if (flavor)
     {
-        g.setColour (i == 2 ? colours::carrot : colours::line);
-        g.fillRoundedRectangle (middle.x - 62.0f + (float) i * 26.0f, middle.y - 80.0f + tops[i], 20.0f, heights[i], 4.0f);
+        // A loop on its way through the knife.
+        constexpr float strip = 9.0f, gap = 5.0f, high = 58.0f;
+        const juce::Rectangle<float> whole (middle.x - 104.0f, middle.y - 92.0f, 118.0f, high);
+        g.setColour (colours::line);
+        g.fillRect (whole);
+        g.setColour (colours::carrot);
+        for (int i = 0; i < 6; ++i)
+            g.fillRect (whole.getRight() + 8.0f + (float) i * (strip + gap), whole.getY(), strip, high);
+        juce::Path blade;
+        const float x = whole.getRight() + 3.5f;
+        blade.addTriangle (x - 4.0f, whole.getY() - 20.0f, x + 4.0f, whole.getY() - 20.0f, x, whole.getBottom() + 4.0f);
+        g.setColour (colours::text);
+        g.fillPath (blade);
     }
-    auto text = getLocalBounds().withTop ((int) middle.y + 32);
+    else
+    {
+        g.setColour (colours::line);
+        g.fillPath (nameMark (juce::Rectangle<float> (112.0f, 74.0f).withCentre ({ middle.x, middle.y - 58.0f })));
+    }
+    auto text = getLocalBounds().withTop ((int) middle.y + 4);
     g.setColour (colours::text);
     g.setFont (look.font (26.0f, true));
     g.drawText (session.isLoading() ? "Loading" : "Drop a loop here", text.removeFromTop (32), juce::Justification::centred);
     if (! session.isLoading())
     {
-        g.setColour (colours::quiet);
-        g.setFont (look.font (15.0f));
+        g.setColour (colours::text);
+        g.setFont (look.font (16.0f));
         g.drawText ("or click to choose a file", text.removeFromTop (22), juce::Justification::centred);
+        if (flavor)
+        {
+            text.removeFromTop (16);
+            g.setColour (colours::quiet);
+            g.setFont (look.font (15.0f));
+            g.drawText ("It won't stay in one piece for long.", text.removeFromTop (20), juce::Justification::centred);
+        }
     }
 }
 
@@ -601,7 +624,7 @@ void Window::paint (juce::Graphics& g)
     if (l != nullptr)
     {
         g.setColour (colours::panel);
-        g.fillRoundedRectangle (fileArea.toFloat(), 3.0f);
+        g.fillRoundedRectangle (fileArea.toFloat(), 2.0f);
         auto text = fileArea.reduced (10, 4).withRight (load.getX() - 6);
         g.setColour (colours::text);
         g.setFont (look.font (14.0f, true));
@@ -621,7 +644,7 @@ void Window::paint (juce::Graphics& g)
         cone.lineTo (open.getRight(), (float) closeUp.getY() + 3.0f);
         cone.lineTo (open.getX(), (float) closeUp.getY() + 3.0f);
         cone.closeSubPath();
-        g.setColour (colours::carrot.withAlpha (0.16f));
+        g.setColour (colours::plate);
         g.fillPath (cone);
 
         const int count = (int) selection.slices.size();
@@ -638,13 +661,27 @@ void Window::paint (juce::Graphics& g)
     {
         g.setColour (colours::text);
         g.setFont (look.font (24.0f, true));
-        g.drawText ("Julienne", fileArea, juce::Justification::centredLeft);
+        g.fillPath (nameMark (fileArea.toFloat().withWidth (26.0f).reduced (0.0f, 9.0f)));
+        g.drawText ("Julienne", fileArea.withTrimmedLeft (36), juce::Justification::centredLeft);
     }
     g.setColour (colours::quiet.withAlpha (l != nullptr ? 1.0f : 0.35f));
     g.setFont (look.font (13.0f));
     g.drawText ("Loop tempo", tempoName, juce::Justification::centredLeft);
 
+    // What works on the slice, and what works on the whole loop.
+    g.setColour (colours::line.withAlpha (l != nullptr ? 0.8f : 0.35f));
+    g.fillRect (674, 400, 1, 36);
+
     auto line = hintLine().reduced (14, 0);
+    if (l != nullptr)                               // signed, as small as that
+    {
+        auto sign = line.removeFromRight (62).toFloat();
+        g.setColour (colours::quiet);
+        g.setFont (look.font (14.0f, true));
+        g.drawText ("Julienne", sign, juce::Justification::centredRight);
+        g.fillPath (nameMark (sign.withWidth (14.0f).withSizeKeepingCentre (14.0f, 11.0f).translated (1.0f, 0.0f)));
+        line.removeFromRight (16);
+    }
     g.setFont (look.font (14.0f));
     g.setColour (colours::quiet);
     g.drawText ("Song " + juce::String (session.instrument.tempo(), 2) + " BPM", line.removeFromRight (120), juce::Justification::centredRight);
@@ -661,7 +698,7 @@ void Window::paintOverChildren (juce::Graphics& g)
     if (dropping)
     {
         g.setColour (colours::carrot);
-        g.drawRoundedRectangle (dropZone.getBounds().toFloat().reduced (1.5f), 6.0f, 3.0f);
+        g.drawRoundedRectangle (dropZone.getBounds().toFloat().reduced (1.5f), 3.0f, 3.0f);
     }
 }
 
@@ -674,27 +711,27 @@ void Window::resized()
 
     // The loop: its tempo and how it is cut.
     const auto low = top.withTrimmedTop (18);
-    tempoName = top.withX (240).withWidth (140).withHeight (16);
-    bpm.setBounds (low.withX (240).withWidth (72));
-    half.setBounds (low.withX (316).withWidth (28));
-    twice.setBounds (low.withX (348).withWidth (32));
-    thickness.setBounds (top.withX (398).withWidth (292));
+    tempoName = top.withX (236).withWidth (140).withHeight (16);
+    bpm.setBounds (low.withX (236).withWidth (66));
+    half.setBounds (low.withX (306).withWidth (34));
+    twice.setBounds (low.withX (344).withWidth (34));
+    thickness.setBounds (top.withX (394).withWidth (292));
 
-    undo.setBounds (low.withX (706).withWidth (26));
-    redo.setBounds (low.withX (736).withWidth (26));
+    undo.setBounds (low.withX (702).withWidth (32));
+    redo.setBounds (low.withX (738).withWidth (32));
 
     // To the Piano roll.
-    byItself.setBounds (low.withX (768).withWidth (46));
-    dump.setBounds (top.withLeft (818));
+    byItself.setBounds (low.withX (784).withWidth (54));
+    dump.setBounds (top.withLeft (844));
 
     dropZone.setBounds (across.withY (68).withHeight (322));
     board.setBounds (across.withY (68).withHeight (104));
     closeUp.setBounds (across.withY (186).withHeight (204));
 
-    const auto row = across.withY (400).withHeight (38);
-    shapeName = row.withWidth (50);
+    const auto row = across.withY (398).withHeight (40);
+    shapeName = row.withWidth (48);
     for (const auto& [c, x, w] : std::initializer_list<std::tuple<juce::Component*, int, int>> {
-             { &all, 62, 32 }, { &attack, 100, 134 }, { &attackCurve, 238, 98 }, { &decay, 346, 134 }, { &decayCurve, 484, 98 }, { &reverse, 592, 84 }, { &punch, 686, 96 }, { &tails, 792, 156 } })
+             { &all, 60, 38 }, { &attack, 104, 128 }, { &attackCurve, 236, 94 }, { &decay, 340, 128 }, { &decayCurve, 472, 94 }, { &reverse, 576, 84 }, { &punch, 688, 94 }, { &tails, 792, 156 } })
         c->setBounds (row.withX (x).withWidth (w));
 
     keys.setBounds (across.withY (450).withHeight (78));

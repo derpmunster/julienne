@@ -13,18 +13,33 @@
 namespace julienne
 {
 
+inline bool flavor = false;      // PROTOTYPE: which of the two directions
+
 namespace colours
 {
-    const juce::Colour ground   { 0xff16181b };
-    const juce::Colour panel    { 0xff1f2226 };
-    const juce::Colour field    { 0xff2a2e33 };
-    const juce::Colour line     { 0xff3a4047 };
-    const juce::Colour text     { 0xffeceff1 };
-    const juce::Colour quiet    { 0xffa3acb5 };
-    const juce::Colour carrot   { 0xffff8f3f };
-    const juce::Colour wave     { 0xffc9d0d6 };
-    const juce::Colour ivory    { 0xffd9dde0 };
+    inline juce::Colour ground, panel, field, line, text, quiet, carrot, wave, ivory, plate, face;
 }
+
+inline void setFlavor (bool more)
+{
+    using namespace colours;
+    using C = juce::Colour;
+    flavor = more;
+    ground = C (more ? 0xff15171a : 0xff14171a);
+    panel  = C (more ? 0xff1f2225 : 0xff1d2125);
+    field  = C (more ? 0xff2c3034 : 0xff2b3137);
+    line   = C (more ? 0xff565b62 : 0xff515b65);
+    text   = C (more ? 0xfff8f2e6 : 0xfff2f1ec);
+    quiet  = C (more ? 0xffbfb9ae : 0xffb0b8be);
+    carrot = C (more ? 0xffff8a35 : 0xffff8f3f);
+    wave   = C (more ? 0xffe9e0cf : 0xffd3d8db);
+    ivory  = C (more ? 0xffece3d2 : 0xffdcdfdf);
+    plate  = C (more ? 0xff33261d : 0xff242a30);        // under the large slice
+    face   = C (more ? 0xffffc08a : 0xffff8f3f);        // a fresh cut
+}
+
+/** Five even strips, and one cut at a knife's angle across them. */
+juce::Path nameMark (juce::Rectangle<float> area);
 
 /** A number. Click and type, or drag. Double-click brings its standard value back. Whatever a drag does is one step to undo. */
 class Field final : public juce::Slider
