@@ -13,29 +13,20 @@
 namespace julienne
 {
 
-inline bool flavor = false;      // PROTOTYPE: which of the two directions
-
+// Slate, warm off-white, and carrot: only for cuts, the selected slice and Send to Piano roll.
 namespace colours
 {
-    inline juce::Colour ground, panel, field, line, text, quiet, carrot, wave, ivory, plate, face;
-}
-
-inline void setFlavor (bool more)
-{
-    using namespace colours;
-    using C = juce::Colour;
-    flavor = more;
-    ground = C (more ? 0xff15171a : 0xff14171a);
-    panel  = C (more ? 0xff1f2225 : 0xff1d2125);
-    field  = C (more ? 0xff2c3034 : 0xff2b3137);
-    line   = C (more ? 0xff565b62 : 0xff515b65);
-    text   = C (more ? 0xfff8f2e6 : 0xfff2f1ec);
-    quiet  = C (more ? 0xffbfb9ae : 0xffb0b8be);
-    carrot = C (more ? 0xffff8a35 : 0xffff8f3f);
-    wave   = C (more ? 0xffe9e0cf : 0xffd3d8db);
-    ivory  = C (more ? 0xffece3d2 : 0xffdcdfdf);
-    plate  = C (more ? 0xff33261d : 0xff242a30);        // under the large slice
-    face   = C (more ? 0xffffc08a : 0xffff8f3f);        // a fresh cut
+    const juce::Colour ground   { 0xff15171a };
+    const juce::Colour panel    { 0xff1f2225 };
+    const juce::Colour field    { 0xff2c3034 };
+    const juce::Colour line     { 0xff565b62 };
+    const juce::Colour text     { 0xfff8f2e6 };
+    const juce::Colour quiet    { 0xffbfb9ae };
+    const juce::Colour carrot   { 0xffff8a35 };
+    const juce::Colour face     { 0xffffc08a };         // where it was just cut
+    const juce::Colour plate    { 0xff33261d };         // under the large slice
+    const juce::Colour wave     { 0xffe9e0cf };
+    const juce::Colour ivory    { 0xffece3d2 };
 }
 
 /** Five even strips, and one cut at a knife's angle across them. */

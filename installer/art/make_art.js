@@ -11,15 +11,22 @@ fs.mkdirSync(out, { recursive: true });
 const fonts = path.join(root, 'assets/fonts');
 const font = fs.readFileSync(path.join(fonts, fs.readdirSync(fonts).find(f => /SemiBold/.test(f)))).toString('base64');
 
-const ground = '#16181b', board = '#2a2e33', ink = '#eceff1', carrot = '#ff8f3f', wave = '#c9d0d6';
+const ground = '#15171a', board = '#2c3034', ink = '#f8f2e6', carrot = '#ff8a35', wave = '#e9e0cf';
 const style = `<style>@font-face{font-family:Plex;src:url(data:font/ttf;base64,${font})}*{margin:0}body{background:transparent}text{font-family:Plex}</style>`;
 
 // A sound cut into thin, even strips; one of them is lifted out.
-const strip = (x, y, w, h, colour) => `<rect x="${x}" y="${y - h / 2}" width="${w}" height="${h}" rx="${w * 0.22}" fill="${colour}"/>`;
-const heights = [34, 62, 74, 50, 26];
+const strip = (x, y, w, h, colour) => `<rect x="${x}" y="${y - h / 2}" width="${w}" height="${h}" fill="${colour}"/>`;
+
+// The name mark: five even strips, and one cut at a knife's angle across them, as in ui/Look.cpp.
+const mark = (x, y, w, h) => {
+  const each = w / 6.6, cut = at => y + 0.55 * h * (at - x) / w;
+  return [0, 1, 2, 3, 4].map(i => {
+    const from = x + i * each * 1.4, to = from + each;
+    return `<path d="M${from} ${cut(from)}L${to} ${cut(to)}V${y + h}H${from}Z" fill="${i === 2 ? carrot : wave}"/>`;
+  }).join('');
+};
 const icon = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
-  <rect width="100" height="100" rx="12" fill="${board}"/>
-  ${heights.map((h, i) => strip(11 + i * 16.4, i === 2 ? 45 : 52, 12.4, h, i === 2 ? carrot : wave)).join('')}</svg>`;
+  <rect width="100" height="100" rx="8" fill="${board}"/>${mark(14, 16, 72, 68)}</svg>`;
 
 const tall = i => 120 + 700 * Math.abs(Math.sin(i * 1.93 + 0.7)) * Math.exp(-0.045 * i);
 const wizard = `<svg xmlns="http://www.w3.org/2000/svg" width="656" height="1256">

@@ -329,6 +329,14 @@ void testEverything (const juce::File& file, float scale)
     check (sizes, "each thickness cuts anew");
     m.click (m.in ("thickness", 0.0f, 0.7f).translated (each * 3.0f + 19.0f, 0.0f));
 
+    m.click (m.in ("thickness", 0.0f, 0.7f).translated (each * 4.0f + 19.0f, 0.0f));
+    const bool parting = board.isParting();
+    m.click (strip (20));                       // doesn't wait for them
+    const bool found = w.selected().slices == List { 20 };
+    pump (400);
+    check (parting && found && ! board.isParting(), "the strips part when a loop is cut, never in the way of a click, and come to rest");
+    m.click (m.in ("thickness", 0.0f, 0.7f).translated (each * 3.0f + 19.0f, 0.0f));
+
     // Keys.
     silence();
     const auto c5 = m.in ("keys", 0.12f, 0.9f), d5 = m.in ("keys", 0.18f, 0.9f);

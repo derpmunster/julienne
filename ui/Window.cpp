@@ -319,27 +319,19 @@ void DropZone::paint (juce::Graphics& g)
     g.setColour (colours::panel);
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
     const auto middle = getLocalBounds().getCentre().toFloat();
-    if (flavor)
-    {
-        // A loop on its way through the knife.
-        constexpr float strip = 9.0f, gap = 5.0f, high = 58.0f;
-        const juce::Rectangle<float> whole (middle.x - 104.0f, middle.y - 92.0f, 118.0f, high);
-        g.setColour (colours::line);
-        g.fillRect (whole);
-        g.setColour (colours::carrot);
-        for (int i = 0; i < 6; ++i)
-            g.fillRect (whole.getRight() + 8.0f + (float) i * (strip + gap), whole.getY(), strip, high);
-        juce::Path blade;
-        const float x = whole.getRight() + 3.5f;
-        blade.addTriangle (x - 4.0f, whole.getY() - 20.0f, x + 4.0f, whole.getY() - 20.0f, x, whole.getBottom() + 4.0f);
-        g.setColour (colours::text);
-        g.fillPath (blade);
-    }
-    else
-    {
-        g.setColour (colours::line);
-        g.fillPath (nameMark (juce::Rectangle<float> (112.0f, 74.0f).withCentre ({ middle.x, middle.y - 58.0f })));
-    }
+    // A loop on its way through the knife.
+    constexpr float strip = 9.0f, gap = 5.0f, high = 58.0f;
+    const juce::Rectangle<float> whole (middle.x - 104.0f, middle.y - 92.0f, 118.0f, high);
+    g.setColour (colours::line);
+    g.fillRect (whole);
+    g.setColour (colours::carrot);
+    for (int i = 0; i < 6; ++i)
+        g.fillRect (whole.getRight() + 8.0f + (float) i * (strip + gap), whole.getY(), strip, high);
+    juce::Path blade;
+    const float x = whole.getRight() + 3.5f;
+    blade.addTriangle (x - 4.0f, whole.getY() - 20.0f, x + 4.0f, whole.getY() - 20.0f, x, whole.getBottom() + 4.0f);
+    g.setColour (colours::text);
+    g.fillPath (blade);
     auto text = getLocalBounds().withTop ((int) middle.y + 4);
     g.setColour (colours::text);
     g.setFont (look.font (26.0f, true));
@@ -349,13 +341,10 @@ void DropZone::paint (juce::Graphics& g)
         g.setColour (colours::text);
         g.setFont (look.font (16.0f));
         g.drawText ("or click to choose a file", text.removeFromTop (22), juce::Justification::centred);
-        if (flavor)
-        {
-            text.removeFromTop (16);
-            g.setColour (colours::quiet);
-            g.setFont (look.font (15.0f));
-            g.drawText ("It won't stay in one piece for long.", text.removeFromTop (20), juce::Justification::centred);
-        }
+        text.removeFromTop (16);
+        g.setColour (colours::quiet);
+        g.setFont (look.font (15.0f));
+        g.drawText ("It won't stay in one piece for long.", text.removeFromTop (20), juce::Justification::centred);
     }
 }
 
@@ -524,6 +513,9 @@ void Window::follow (const Loop& loop)
         selection.slices.erase (std::unique (selection.slices.begin(), selection.slices.end()), selection.slices.end());
         selection.focus = same (selection.focus);
     }
+    if (isShowing() && (shown != loop.sample || ! juce::exactlyEqual (section, session.getSection())))
+        board.part();                           // cut anew; a cut by hand stays quiet
+    section = session.getSection();
     shown = loop.sample;
     cuts = std::move (now);
 }

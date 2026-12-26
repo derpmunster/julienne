@@ -82,13 +82,18 @@ private:
 };
 
 /** The whole loop. Here its cuts are moved, added and removed. */
-class Board final : public SliceView
+class Board final : public SliceView,
+                    private juce::Timer
 {
 public:
     Board (Session&, const Look&, const Selection&);
 
     /** Where a slice lies, in this component. */
     juce::Range<float> stripOf (int slice) const;
+
+    /** Lets the strips come apart, right after the knife. Only a picture: the mouse finds them where they will be. */
+    void part();
+    bool isParting() const { return isTimerRunning(); }
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -106,7 +111,10 @@ private:
     int sliceAt (float x) const;
     juce::Rectangle<float> strips() const { return getLocalBounds().toFloat().reduced (6.0f, 0.0f).withTrimmedTop (22.0f).withTrimmedBottom (6.0f); }
     void point (int cut);
+    void timerCallback() override;
+    float openness() const;
 
+    double parted = 0.0;                                    // when
     WaveImage wave;
     int pointed = -1, dragged = -1;                         // cuts
 };

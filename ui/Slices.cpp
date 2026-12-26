@@ -7,6 +7,7 @@ namespace
 {
 constexpr float clickLevel = 0.8f;          // how loud a slice is when it is clicked
 constexpr float snapPixels = 6.0f;          // how near a hit has to be for a cut to jump to it
+constexpr double partingMs = 160.0;
 constexpr float gripReach = 12.0f, lineReach = 8.0f;
 }
 
@@ -210,6 +211,26 @@ juce::Range<float> Board::stripOf (int slice) const
     return { from, juce::jmax (from + 1.0f, xOf (l->slices[(size_t) slice].end) - gap) };
 }
 
+void Board::part()
+{
+    parted = juce::Time::getMillisecondCounterHiRes();
+    startTimerHz (60);
+}
+
+void Board::timerCallback()
+{
+    if (openness() >= 1.0f)
+        stopTimer();
+    repaint();
+}
+
+/** 0: still in one piece, 1: every strip where it belongs. */
+float Board::openness() const
+{
+    const double left = 1.0 - juce::jlimit (0.0, 1.0, (juce::Time::getMillisecondCounterHiRes() - parted) / partingMs);
+    return (float) (1.0 - left * left * left);
+}
+
 void Board::paint (juce::Graphics& g)
 {
     g.fillAll (colours::ground);
@@ -224,7 +245,10 @@ void Board::paint (juce::Graphics& g)
     const int count = (int) l->slices.size();
 
     // The strips first, then the sound on all of them, then the knife's gaps through both.
-    auto strip = [&] (int i) { const auto x = stripOf (i); return juce::Rectangle<float> (x.getStart(), area.getY(), x.getLength(), area.getHeight()); };
+    const float open = isTimerRunning() ? openness() : 1.0f;
+    auto from = [&] (int i) { const float cut = xOf (l->slices[(size_t) i].start); return cut + open * (stripOf (i).getStart() - cut); };
+    auto to = [&] (int i) { const float cut = xOf (l->slices[(size_t) i].end); return cut + open * (stripOf (i).getEnd() - cut); };
+    auto strip = [&] (int i) { return juce::Rectangle<float>::leftTopRightBottom (from (i), area.getY(), juce::jmax (from (i) + 1.0f, to (i)), area.getBottom()); };
     auto isLifted = [&] (int i) { return ! selection.all && selection.has (i); };
     for (int i = 0; i < count; ++i)
         if (! isLifted (i))
@@ -235,7 +259,7 @@ void Board::paint (juce::Graphics& g)
     wave.paint (g, area, selection.all ? colours::carrot : colours::wave);
     g.setColour (colours::panel);
     for (int i = 1; i < count; ++i)
-        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (stripOf (i - 1).getEnd(), area.getY(), stripOf (i).getStart(), area.getBottom()));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (strip (i - 1).getRight(), area.getY(), strip (i).getX(), area.getBottom()));
 
     // Selected strips lift off the board.
     for (int i = 0; i < count; ++i)
@@ -245,13 +269,13 @@ void Board::paint (juce::Graphics& g)
             g.setColour (colours::panel);
             g.fillRect (strip (i));
             const auto up = strip (i).translated (0.0f, -lift);
-            g.setColour (flavor ? colours::carrot : colours::line.interpolatedWith (colours::field, 0.35f));
+            g.setColour (colours::carrot);
             g.fillRect (up);
             g.setColour (colours::face);
             g.fillRect (up.withHeight (3.0f));
             const juce::Graphics::ScopedSaveState state (g);
             g.reduceClipRegion (up.toNearestInt());
-            wave.paint (g, area.translated (0.0f, -lift), flavor ? colours::ground : colours::carrot);
+            wave.paint (g, area.translated (0.0f, -lift), colours::ground);
         }
 
     if (const int cut = dragged >= 0 ? dragged : pointed; cut > 0 && cut < count)
@@ -259,12 +283,11 @@ void Board::paint (juce::Graphics& g)
         // Ground on one side only, like a good slicing knife: the hit to the right of the cut stays in full view.
         const float x = xOf (l->slices[(size_t) cut].start), bottom = area.getBottom() + 3.0f;
         juce::Path blade;
-        blade.startNewSubPath (x + 1.0f, flavor ? 0.0f : area.getY() - 6.0f);
+        blade.startNewSubPath (x + 1.0f, 0.0f);
         blade.lineTo (x + 1.0f, bottom);
-        blade.lineTo (x - (flavor ? 0.5f : 1.0f), bottom);
-        blade.lineTo (x - 1.0f, area.getY() - (flavor ? -3.0f : 6.0f));
-        if (flavor)
-            blade.lineTo (x - 7.0f, 0.0f);
+        blade.lineTo (x - 0.5f, bottom);
+        blade.lineTo (x - 1.0f, area.getY() + 3.0f);
+        blade.lineTo (x - 7.0f, 0.0f);
         blade.closeSubPath();
         g.setColour (colours::carrot);
         g.fillPath (blade);
