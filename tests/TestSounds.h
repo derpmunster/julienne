@@ -39,16 +39,26 @@ inline std::vector<double> chordTones()
 
 inline int positionOf (const Part& p, double sampleRate) { return (int) std::lround (p.seconds * sampleRate); }
 
-/** Mixes the parts. In stereo the hats sit to the right and the snares to the left. */
-inline AudioData mix (const std::vector<Part>& parts, double seconds, double sampleRate, int channels, bool sixteenBit)
+/** Mixes the parts. In stereo the hats sit to the right and the snares to the left.
+    sameNoise: std::normal_distribution is a different one in every standard library; this gives the same sound everywhere. */
+inline AudioData mix (const std::vector<Part>& parts, double seconds, double sampleRate, int channels, bool sixteenBit, bool sameNoise = false)
 {
     AudioData out;
     out.sampleRate = sampleRate;
     out.channels = channels;
     out.frames = (int) std::lround (seconds * sampleRate);
     std::vector<float> sum ((size_t) (out.frames * channels));
-    std::mt19937 generator (1);
+    std::mt19937 generator (sameNoise ? 3 : 1);
     std::normal_distribution<double> gauss;
+    auto next = [&]
+    {
+        if (! sameNoise)
+            return gauss (generator);
+        double sum12 = -6.0;
+        for (int i = 0; i < 12; ++i)
+            sum12 += (double) generator() / 4294967296.0;
+        return sum12;
+    };
 
     for (const Part& p : parts)
     {
@@ -58,7 +68,7 @@ inline AudioData mix (const std::vector<Part>& parts, double seconds, double sam
 
         for (int i = start; i < out.frames; ++i)
         {
-            const double t = (i - start) / sampleRate, noise = gauss (generator), bright = (noise - lastNoise) * 0.7;
+            const double t = (i - start) / sampleRate, noise = next(), bright = (noise - lastNoise) * 0.7;
             lastNoise = noise;
             double y = 0.0;
 
@@ -209,7 +219,7 @@ inline AudioData bigRoom (bool wet, double rate = 22050.0, int channels = 1)
     std::vector<Part> parts;
     for (int i = 0; drums[i] != 0; ++i)
         parts.push_back ({ i * 0.125, drums[i] });
-    AudioData dry = mix (parts, 4.0, rate, channels, false);
+    AudioData dry = mix (parts, 4.0, rate, channels, false, true);
     return wet ? inRoom (std::move (dry), 1.0f) : dry;
 }
 

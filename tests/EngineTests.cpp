@@ -945,6 +945,8 @@ void testBed()
     const Sample sample (bigRoom (true));
     const double rate = sample.audio.sampleRate;
     check (sample.layers.wash, "it is recognized");
+    if (! sample.layers.wash)
+        return;
 
     double off = 0.0;
     for (int i = 0; i < sample.audio.frames; ++i)

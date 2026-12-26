@@ -538,7 +538,7 @@ void testWindow (Host& host, const char* picture)
 
     // Clicking a slice also selects it, so this is for the one the piano played last.
     const int edits = host.dirty;
-    press (758, 419);
+    press (634, 419);
     check (host.dirty == edits + 1, "the Reverse button works on the selected slice");
 
     // The attack is a handle on the slice, at its top left corner until it is dragged.
