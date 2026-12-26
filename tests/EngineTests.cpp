@@ -906,7 +906,7 @@ void testTails()
     }
 }
 
-/** Big drums on every sixteenth in a big room: every chop plays once and dies away, see WashPlayer. */
+/** Big drums on every sixteenth in a big room: every chop plays once and the room rings on, see WashPlayer. */
 void testWash()
 {
     std::puts ("A loop that is one long wash is neither stretched nor repeated");
@@ -926,20 +926,45 @@ void testWash()
         different = std::max (different, std::abs (same.left[i] - sample.audio.at (0, (int) i)));
     check (different < 1.0e-6f, "at its own tempo it is the recording (off by %.1e at most)", different);
 
-    // Between two hits: as recorded first, then only softer, and silent before the next one.
-    const Take slow = play (sample, 5.0, rate, constant (0.766));
-    double before = 0.0, all = 0.0;
-    for (float x : slow.left)
-        all += x * x / (double) slow.left.size();
-    int gaps = 0;
-    for (const Anchor& hit : sample.layers.anchors)
-        if (const double when = slow.when (hit.position); hit.stroke && hit.beat == hit.position && when > 0.02 * rate)
+    // No pause before a hit: the softest 10 ms there against the softest in the last part of the recording.
+    for (double tempo : { 0.766, 0.5 })
+    {
+        const Take slow = play (sample, 3.9 / tempo, rate, constant (tempo));
+        const int cell = (int) (0.010 * rate);
+        std::vector<double> softer;
+        const Anchor* last = nullptr;
+        for (const Anchor& hit : sample.layers.anchors)
         {
-            for (int i = (int) (0.010 * rate); i > (int) (0.004 * rate); --i)
-                before = std::max (before, (double) std::abs (slow.left[(size_t) (when - i)]));
-            ++gaps;
+            if (! hit.stroke)
+                continue;
+            if (last != nullptr && slow.when (hit.position) > 0.0)
+            {
+                const int room = hit.position - last->position, from = (int) slow.when (last->position) + (int) (0.6 * room), to = (int) slow.when (hit.position) - (int) (0.003 * rate);
+                double played = 1.0e9, recorded = 1.0e9;
+                for (int at = from; at + cell <= to; at += cell / 2)
+                {
+                    double sum = 0.0;
+                    for (int i = 0; i < cell; ++i)
+                        sum += slow.left[(size_t) (at + i)] * slow.left[(size_t) (at + i)];
+                    played = std::min (played, sum);
+                }
+                for (int at = last->position + (int) (0.6 * room); at + cell <= hit.position - (int) (0.003 * rate); at += cell / 2)
+                {
+                    double sum = 0.0;
+                    for (int i = 0; i < cell; ++i)
+                        sum += sample.audio.at (0, at + i) * sample.audio.at (0, at + i);
+                    recorded = std::min (recorded, sum);
+                }
+                if (played < 1.0e8 && recorded < 1.0e8)
+                    softer.push_back (decibels (played / recorded));
+            }
+            last = &hit;
         }
-    check (gaps > 8 && decibels (before * before / all) < -40.0, "at 0.77x it is quiet before each of %d hits (%.0f dB)", gaps, decibels (before * before / all));
+        std::sort (softer.begin(), softer.end());
+        const double middle = softer.empty() ? -99.0 : softer[softer.size() / 2];
+        check (softer.size() > 8 && middle > -7.0 && middle < 2.0 && softer.front() > -16.0,
+               "at %.2fx there is no pause before %d hits (%.1f dB, at worst %.1f dB against the recording)", tempo, (int) softer.size(), middle, softer.empty() ? 0.0 : softer.front());
+    }
 
     struct Case { const char* name; Tempo tempo; double pitch; };
     const Case cases[] = {          // where the tempo moves while a hit begins, a fraction of a sample already shows in a snare

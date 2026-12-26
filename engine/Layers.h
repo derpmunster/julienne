@@ -24,6 +24,7 @@
 
 #include "HitDetector.h"
 #include "Kernel.h"
+#include "RoomTail.h"
 
 namespace julienne
 {
@@ -136,11 +137,12 @@ struct Layers
     std::vector<Anchor> anchors;       // the first is always the loop start
     TonalLayer bass, body;
     NoiseLayer noise;
-    bool wash = false;                 // played by WashPlayer instead
+    bool wash = false;                 // played by WashPlayer instead,
+    RoomTails tails;                   // which needs these
 
     size_t bytes() const noexcept
     {
-        return (bass.data.size() + body.data.size() + noise.level.size() + noise.ground.size()) * sizeof (float)
+        return (bass.data.size() + body.data.size() + noise.level.size() + noise.ground.size() + tails.data.size()) * sizeof (float)
              + noise.flat.size() * sizeof (int16_t) + anchors.size() * sizeof (Anchor)
              + (bass.pieces.size() + body.pieces.size() + noise.pieces.size()) * sizeof (Piece);
     }

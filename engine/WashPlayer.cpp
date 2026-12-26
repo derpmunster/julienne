@@ -4,90 +4,123 @@
 namespace julienne
 {
 
-void WashPlayer::restart (const AudioData& a, double position, double attackToUse, int nextToUse, int from, int to, bool repeats) noexcept
+void WashPlayer::restart (const AudioData& a, const RoomTails& t, double position, double attack, int nextToUse, int from, int to, bool repeats) noexcept
 {
     audio = &a;
-    at = position;
-    attack = attackToUse;
+    tails = &t;
+    gap = t.find (attack, nextToUse, (int) (0.005 * a.sampleRate));
     next = nextToUse;
     first = from;
     last = to;
     repeating = repeats;
-    level = open = 1.0f;
+    at = position;
+    crossed = 0.0;
+    rings = false;
 }
 
-double WashPlayer::faded (double position, const Clock& clock) const noexcept
+void WashPlayer::read (Part part, double position, const Kernel& kernel, float& l, float& r) const noexcept
 {
-    // The part of the way to the next hit that a slower song leaves empty, half as much again: nearly half of the way at a
-    // quarter slower, and never more than 70%. A hit keeps its first 40 ms in any case.
-    const double slower = clock.step / clock.rate - 1.0, room = next - attack;
-    if (slower < 1.0e-6)
-        return 0.0;
-    const double length = std::min (std::min (0.7, 1.5 * slower) * room, std::max (0.25 * room, room - 0.040 * audio->sampleRate));
-    return std::clamp (1.0 - (next - position) / length, 0.0, 1.0);
-}
+    // Before the first hit of a repeating loop comes the end of the loop.
+    if (part != Part::late && repeating && position < first)
+        position += last - first;
+    const int frame = (int) std::floor (position), channels = audio->channels;
+    const float* taps = kernel.at (position - frame);
+    const int from = frame - Kernel::before, to = from + Kernel::points;
+    l = r = 0.0f;
 
-/** 30 dB in a straight line, as a room dies away, and to nothing at the very end. */
-float WashPlayer::levelAt (double faded) noexcept
-{
-    const float x = (float) faded, x2 = x * x, x4 = x2 * x2;
-    return std::exp (-3.45f * x) * (1.0f - x4 * x4);
+    const bool plain = part == Part::recording || (part == Part::early ? to < gap->split : from >= gap->split);
+    if (plain && from >= 0 && to + 1 < audio->frames)
+    {
+        const size_t k = (size_t) frame * (size_t) channels;
+        if (audio->is16Bit())
+        {
+            channels == 2 ? Kernel::read<2> (audio->pcm16.data() + k, taps, l, r) : Kernel::read<1> (audio->pcm16.data() + k, taps, l, r);
+            l *= 1.0f / 32768.0f;
+            r *= 1.0f / 32768.0f;
+        }
+        else
+            channels == 2 ? Kernel::read<2> (audio->pcmFloat.data() + k, taps, l, r) : Kernel::read<1> (audio->pcmFloat.data() + k, taps, l, r);
+        return;
+    }
+
+    for (int k = 0; k < Kernel::points; ++k)
+    {
+        const int i = from + k, beyond = part == Part::early ? i - gap->split : gap->split - 1 - i;
+        if (plain || beyond < 0)
+        {
+            l += taps[k] * audio->at (0, i);
+            r += taps[k] * audio->at (channels - 1, i);
+        }
+        else if (beyond < gap->count)
+        {
+            const float* x = part == Part::early ? tails->forward (*gap, beyond) : tails->backward (*gap, beyond);
+            l += taps[k] * x[0];
+            r += taps[k] * x[channels - 1];
+        }
+    }
 }
 
 void WashPlayer::render (float* left, float* right, int n, const Clock& clock, float gain, float gainStep) noexcept
 {
     const Kernel& kernel = Kernel::forSpeed (clock.step);
-    const double end = faded (at + n * clock.step, clock);
-    const float each = 1.0f / (float) n;
+    const double ms = audio->sampleRate * 0.001;
+    const double remaining = std::max (0.0, (clock.due - clock.now) * clock.step / clock.rate);    // until the next hit
+    const double missing = remaining - (next - at);
 
-    // A tempo change may move the fade. The level then gets there within a few milliseconds.
-    // And always before the next hit, or that would be heard too early.
-    const double rest = next - at - Kernel::points, on = n * clock.step;
-    const float most = (float) (on / (0.004 * audio->sampleRate) + (rest > on ? on / rest : 1.0) * (rest < 0.004 * audio->sampleRate ? 1.0 : 0.0));
-    const float levelStep = std::clamp (levelAt (end) - level, -most, most) * each;
-
-    // From 16 kHz down to 250 Hz. It is ahead of the level, or there would be nothing left to hear it on.
-    const double cutoff = 16000.0 * std::exp2 (-6.0 * std::min (1.0, 2.0 * end)) / audio->sampleRate;
-    const float openStep = ((end > 0.0 ? (float) (1.0 - std::exp (-6.2832 * cutoff)) : 1.0f) - open) * each;
-
-    for (int i = 0; i < n; ++i, at += clock.step, gain += gainStep, level += levelStep, open += openStep)
+    if (gap != nullptr && crossed <= 0.0 && missing > 0.01)
     {
-        // Before the first hit of a repeating loop comes the end of the loop.
-        const double position = repeating && at < first ? at + (last - first) : at;
-        const int frame = (int) std::floor (position);
-        const float* taps = kernel.at (position - frame);
+        // Some 4 ms of the recording on either side of the split take part in the fade.
+        const double beside = std::min (4.0 * ms, 0.4 * (gap->next - gap->split));
+        if (at + n * clock.step >= gap->split - beside)
+        {
+            // If the song has only slowed down after the split, it takes what is left.
+            rings = at <= gap->split;
+            crossing = rings ? missing + 2.0 * beside : std::clamp (next - at - ms, ms, 8.0 * ms);
+            likeness = rings ? (float) std::exp (-missing / (4.0 * ms)) : 0.0f;
+            crossed = 1.0e-9;
+        }
+    }
+    // The second part has to arrive with the hit. While it is hardly heard it can still be moved.
+    if (crossed > 0.0 && crossed < 0.02)
+        late = next - remaining;
+
+    for (int i = 0; i < n; ++i, at += clock.step, late += clock.step, gain += gainStep)
+    {
         float l = 0.0f, r = 0.0f;
-
-        if (frame >= Kernel::before && frame + Kernel::points / 2 + 1 < audio->frames)
+        if (crossed < 1.0)
         {
-            const size_t k = (size_t) frame * (size_t) audio->channels;
-            if (audio->is16Bit())
+            read (rings ? Part::early : Part::recording, at, kernel, l, r);
+            // Never into the next hit.
+            if (! rings || gap == nullptr)
             {
-                audio->channels == 2 ? Kernel::read<2> (audio->pcm16.data() + k, taps, l, r) : Kernel::read<1> (audio->pcm16.data() + k, taps, l, r);
-                l *= 1.0f / 32768.0f;
-                r *= 1.0f / 32768.0f;
+                const float ends = (float) std::clamp ((next - at - Kernel::points) / (3.0 * ms), 0.0, 1.0);
+                if (missing > ms && ends < 1.0f)
+                {
+                    l *= ends;
+                    r *= ends;
+                }
             }
-            else
-                audio->channels == 2 ? Kernel::read<2> (audio->pcmFloat.data() + k, taps, l, r) : Kernel::read<1> (audio->pcmFloat.data() + k, taps, l, r);
         }
-        else
-            for (int k = 0; k < Kernel::points; ++k)
+        if (crossed > 0.0)
+        {
+            float a, b;
+            read (Part::late, late, kernel, a, b);
+            if (remaining - i * clock.step > next - late + ms)
             {
-                l += taps[k] * audio->at (0, frame - Kernel::before + k);
-                r += taps[k] * audio->at (1, frame - Kernel::before + k);
+                const float ends = (float) std::clamp ((next - late - Kernel::points) / (3.0 * ms), 0.0, 1.0);
+                a *= ends;
+                b *= ends;
             }
 
-        if (open == 1.0f)
-        {
-            lowLeft[0] = lowLeft[1] = l;
-            lowRight[0] = lowRight[1] = r;
+            // Equal power for strangers, equal amplitude for lookalikes, and everything in between.
+            const float x = (float) std::min (1.0, crossed) * 1.5707963f, in = std::sin (x), out = std::cos (x);
+            const float even = 1.0f / std::sqrt (1.0f + 2.0f * likeness * in * out);
+            l = (l * out + a * in) * even;
+            r = (r * out + b * in) * even;
+            crossed = std::min (1.0, crossed + clock.step / crossing);
         }
-        lowLeft[0]  += open * (l - lowLeft[0]);
-        lowLeft[1]  += open * (lowLeft[0] - lowLeft[1]);
-        lowRight[0] += open * (r - lowRight[0]);
-        lowRight[1] += open * (lowRight[0] - lowRight[1]);
-        left[i]  += lowLeft[1] * level * gain;
-        right[i] += lowRight[1] * level * gain;
+        left[i] += l * gain;
+        right[i] += r * gain;
     }
 }
 

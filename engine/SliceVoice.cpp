@@ -106,7 +106,7 @@ void SliceVoice::begin (double position, double attack, double stretch, int ramp
     washes = punch > 0.0f && sample->layers.wash;
     if (washes)
     {
-        wash.restart (sample->audio, position, attack, nextPosition(), first, last, repeating);
+        wash.restart (sample->audio, sample->layers.tails, position, attack, nextPosition(), first, last, repeating);
         bassIn = bodyIn = noiseIn = { ramp, ramp };
     }
     else
