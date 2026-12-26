@@ -906,6 +906,61 @@ void testTails()
     }
 }
 
+/** Big drums on every sixteenth in a big room: played from the recording alone, see WashPlayer. */
+void testWash()
+{
+    std::puts ("A loop that is one long wash is never stretched");
+
+    const char* drums = "KmSmKmSKmmKmSmKmKmSmKKSmKmSmmKSm";
+    std::vector<Part> parts;
+    for (int i = 0; drums[i] != 0; ++i)
+        parts.push_back ({ i * 0.125, drums[i] });
+    const Sample sample (inRoom (mix (parts, 4.0, 22050.0, 1, false), 1.0f));
+    const Sample dry (mix (parts, 4.0, 22050.0, 1, false));
+    check (! sample.layers.wash.coarse.empty() && dry.layers.wash.coarse.empty(), "it is recognized, and the same drums without the room are not taken for one");
+
+    const double rate = sample.audio.sampleRate;
+    struct Case { const char* name; Tempo tempo; double pitch; };
+    const Case cases[] = {          // where the tempo moves while a hit begins, a fraction of a sample already shows in a snare
+        { "0.77x", constant (0.766), 1.0 }, { "0.5x", constant (0.5), 1.0 }, { "1.4x", constant (1.4), 1.0 }, { "0.77x, two notes up", constant (0.766), 1.1225 },
+        { "a tempo that keeps changing", [] (double t) { return 0.8 + 0.3 * std::sin (3.0 * t); }, 1.0 },
+        { "a tempo that jumps", [] (double t) { return std::fmod (t, 0.4) < 0.2 ? 0.5 : 1.1; }, 1.0 },
+    };
+    for (const Case& c : cases)
+    {
+        const Take take = play (sample, 3.5, rate, c.tempo, c.pitch);
+        int late = 0, tested = 0;
+        std::vector<double> alike;
+        for (const Anchor& hit : sample.layers.anchors)
+        {
+            const double when = take.when (hit.position);
+            if (hit.beat != hit.position || when < 0.02 * rate)
+                continue;
+            const Match m = compareAttack (take, when, sample.audio, hit.position, c.pitch);
+            late = std::max (late, std::abs (m.late));
+            alike.push_back (m.likeness);
+            ++tested;
+        }
+        std::sort (alike.begin(), alike.end());
+
+        // No sample may jump further than the recording itself does at its sharpest.
+        float steepest = 0.0f, recorded = 0.0f, loudest = 0.0f, peak = 0.0f;
+        for (int i = 1; i < sample.audio.frames; ++i)
+        {
+            recorded = std::max (recorded, std::abs (sample.audio.at (0, i) - sample.audio.at (0, i - 1)));
+            peak = std::max (peak, std::abs (sample.audio.at (0, i)));
+        }
+        for (size_t i = 1; i < take.left.size(); ++i)
+        {
+            steepest = std::max (steepest, std::abs (take.left[i] - take.left[i - 1]));
+            loudest = std::max (loudest, isFinite (take.left[i]) ? std::abs (take.left[i]) : 1.0e9f);
+        }
+        check (tested > 8 && late <= 1 && alike.front() > 0.65 && alike[alike.size() / 5] > 0.97,
+               "%s: %d hits at most %d samples off, likeness %.3f or more, for most %.3f", c.name, tested, late, alike.empty() ? 0.0 : alike.front(), alike.empty() ? 0.0 : alike[alike.size() / 5]);
+        check (steepest < 1.25f * recorded && loudest < 1.3f * peak, "%s: no clicks (steepest step %.2f of the recording's, peak %.2f)", c.name, steepest / recorded, loudest / peak);
+    }
+}
+
 //==============================================================================
 void testSlices()
 {
@@ -1152,7 +1207,7 @@ int main (int count, char** arguments)
     struct Group { const char* name; void (*run)(); };
     const Group groups[] = {
         { "hits",    testHits },    { "recorded", testAsRecorded }, { "time", testOnTime }, { "smooth", testSmooth },
-        { "clicks",  testClicks },  { "short",    testShortSounds }, { "held", testHeldSounds }, { "tails", testTails }, { "slices", testSlices }, { "files", testOddFiles },
+        { "clicks",  testClicks },  { "short",    testShortSounds }, { "held", testHeldSounds }, { "tails", testTails }, { "wash", testWash }, { "slices", testSlices }, { "files", testOddFiles },
         { "budget",  testBudget },
     };
 

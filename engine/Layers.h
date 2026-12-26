@@ -130,15 +130,24 @@ struct NoiseLayer
     }
 };
 
+/** For a loop that is one long wash, see WashPlayer. Empty for all others. */
+struct Wash
+{
+    int cell = 1;                      // source samples per value: a third of a millisecond
+    int channels = 1;
+    std::vector<float> coarse;         // the recording, only good enough to compare pieces of it; interleaved
+};
+
 struct Layers
 {
     std::vector<Anchor> anchors;       // the first is always the loop start
     TonalLayer bass, body;
     NoiseLayer noise;
+    Wash wash;
 
     size_t bytes() const noexcept
     {
-        return (bass.data.size() + body.data.size() + noise.level.size() + noise.ground.size()) * sizeof (float)
+        return (bass.data.size() + body.data.size() + noise.level.size() + noise.ground.size() + wash.coarse.size()) * sizeof (float)
              + noise.flat.size() * sizeof (int16_t) + anchors.size() * sizeof (Anchor)
              + (bass.pieces.size() + body.pieces.size() + noise.pieces.size()) * sizeof (Piece);
     }

@@ -624,6 +624,24 @@ void pairUp (std::vector<Anchor>& anchors, const std::vector<float>& strength, d
 } // namespace
 
 //==============================================================================
+namespace
+{
+
+Wash makeWash (const AudioData& audio, int cell)
+{
+    Wash wash;
+    wash.cell = cell;
+    wash.channels = audio.channels;
+    wash.coarse.resize ((size_t) (audio.frames / cell * audio.channels));
+    for (int i = 0; i < audio.frames / cell; ++i)
+        for (int c = 0; c < audio.channels; ++c)
+            for (int k = 0; k < cell; ++k)
+                wash.coarse[(size_t) (i * audio.channels + c)] += audio.at (c, i * cell + k);
+    return wash;
+}
+
+} // namespace
+
 Layers splitLayers (const AudioData& audio, const std::vector<Hit>& hits)
 {
     // Lengths in samples are meant for 44.1 and 48 kHz; twice that for 96 kHz, half for 22 kHz.
@@ -668,7 +686,8 @@ Layers splitLayers (const AudioData& audio, const std::vector<Hit>& hits)
     out.bass  = makeBass (low, out.anchors, audio.frames, audio.sampleRate);
     out.body  = makeBody (half, out.bass, out.anchors, audio);
     out.noise = makeNoise (audio, out.bass, out.body, out.anchors, scaled (32));
-    findShortSounds (out, audio.sampleRate);
+    if (findShortSounds (out, audio.sampleRate))
+        out.wash = makeWash (audio, scaled (16));
     return out;
 }
 

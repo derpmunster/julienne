@@ -17,6 +17,7 @@
 
 #include "NoisePlayer.h"
 #include "TonalPlayer.h"
+#include "WashPlayer.h"
 
 namespace julienne
 {
@@ -82,6 +83,7 @@ private:
     int firstAnchor() const noexcept;
     void cross (Clock, TonalWorkspace&) noexcept;
     void restartLayers (double position, double attack, double stretch, int ramp, bool all) noexcept;
+    void begin (double position, double attack, double stretch, int ramp, bool all) noexcept;
     void renderBlock (float* left, float* right, int n, const Clock&, TonalWorkspace&) noexcept;
     void playRecording (float* left, float* right, int n, double step, float gain, float slope) noexcept;
 
@@ -99,6 +101,8 @@ private:
 
     TonalPlayer bass, body;
     NoisePlayer noise;
+    WashPlayer wash;                          // instead of the three
+    bool washes = false;
     Ramp bassIn, bodyIn, noiseIn;
 
     float tailLeft[longestFade] = {}, tailRight[longestFade] = {};      // the old sound under the start of a hit

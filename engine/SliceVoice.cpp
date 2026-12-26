@@ -89,6 +89,20 @@ void SliceVoice::restartLayers (double position, double attack, double stretch, 
     recording = position;
 }
 
+/** A hit begins: `position` is a moment before its attack. */
+void SliceVoice::begin (double position, double attack, double stretch, int ramp, bool all) noexcept
+{
+    const bool was = washes;
+    washes = punch > 0.0f && ! sample->layers.wash.coarse.empty();
+    if (washes)
+    {
+        wash.restart (sample->audio, sample->layers.wash, position, attack, nextPosition(), first, last, repeating);
+        bassIn = bodyIn = noiseIn = { ramp, ramp };
+    }
+    else
+        restartLayers (position, attack, stretch, ramp, all || was);
+}
+
 /** One hit hands over to the next. */
 void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
 {
@@ -111,7 +125,7 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
     }
 
     // At the loop's own tempo the recording is already where the next hit wants it: just go on.
-    const bool aligned = whole && std::abs (recording + wait * clock.step - next) < 0.01
+    const bool aligned = (washes ? wash.reaches (next - wait * clock.step) : whole && std::abs (recording + wait * clock.step - next) < 0.01)
                          && std::abs (clock.rate / clock.step - 1.0) < 1.0e-6;
 
     if (! aligned)
@@ -125,6 +139,12 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
         {
             const int n = std::min (block, ramp - i);
             const float g = 1.0f - (float) i * slope;
+            if (washes)
+            {
+                wash.render (tailLeft + i, tailRight + i, n, clock, g, -slope);
+                clock.now += n * clock.rate;
+                continue;
+            }
             if (bassEnds) { bass.plan (n, clock, space); bass.render (tailLeft + i, tailRight + i, n, clock, g, -slope); }
             if (bodyEnds) { body.plan (n, clock, space); body.render (tailLeft + i, tailRight + i, n, clock, g, -slope); }
             noise.plan (n, clock);
@@ -145,7 +165,7 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
     else
         ++anchor;
 
-    restartLayers (attack - wait * clock.step, attack, clock.step / clock.rate, aligned ? 0 : ramp, all);
+    begin (attack - wait * clock.step, attack, clock.step / clock.rate, aligned ? 0 : ramp, all);
     whole = whole || aligned;
 }
 
@@ -173,7 +193,8 @@ void SliceVoice::add (float* left, float* right, int n, double tempo, double pit
         const Anchor& hit = sample->layers.anchors[(size_t) anchor];
         const bool leads = hit.beat != hit.position && std::abs (hit.position - first) <= 32;       // or follows
         musical = leads ? clock.timeOf (first, hit.beat) : first;
-        restartLayers (first, first, clock.step / clock.rate, 0, true);
+        washes = false;
+        begin (first, first, clock.step / clock.rate, 0, true);
 
         // The slice may begin in the middle of a ringing sound. A fade-in would soften the attack;
         // instead the level it jumps to is taken out and let go of slowly.
@@ -217,11 +238,13 @@ void SliceVoice::renderBlock (float* left, float* right, int n, const Clock& clo
 {
     float l[block] = {}, r[block] = {};
 
-    const bool bassAsRecorded = bass.plan (n, clock, space);
-    const bool bodyAsRecorded = body.plan (n, clock, space);
-    const bool noiseAsRecorded = noise.plan (n, clock);
+    const bool bassAsRecorded = ! washes && bass.plan (n, clock, space);
+    const bool bodyAsRecorded = ! washes && body.plan (n, clock, space);
+    const bool noiseAsRecorded = ! washes && noise.plan (n, clock);
 
-    if (whole && bassAsRecorded && bodyAsRecorded && noiseAsRecorded)
+    if (washes)
+        wash.render (l, r, n, clock, noiseIn.gain(), noiseIn.slope());
+    else if (whole && bassAsRecorded && bodyAsRecorded && noiseAsRecorded)
     {
         playRecording (l, r, n, clock.step, noiseIn.gain(), noiseIn.slope());
         bass.skip (n, clock);

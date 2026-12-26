@@ -881,8 +881,10 @@ std::vector<Verdict> measureNoise (NoiseLayer& layer, std::vector<int>& swells, 
     it fades away. Whatever has a pitch and stays is left to stretch, and so is everything in the bass: a note is worth more.
 
     One hit says little, so the loop decides: nearly nothing in it keeps a frequency, and it falls after every hit. In such a
-    loop the doubt about a single sound counts for the dry side. Only one that clearly sings is left alone. */
-void dryTails (Layers& layers, const std::vector<Texture>& textures, const std::vector<int>& swells, double sampleRate)
+    loop the doubt about a single sound counts for the dry side. Only one that clearly sings is left alone.
+
+    Returns whether the loop is one long wash, see WashPlayer. */
+bool dryTails (Layers& layers, const std::vector<Texture>& textures, const std::vector<int>& swells, double sampleRate)
 {
     std::vector<double> tones, rates;
     for (const Texture& t : textures)
@@ -892,7 +894,7 @@ void dryTails (Layers& layers, const std::vector<Texture>& textures, const std::
             rates.push_back (t.rate);
         }
     if (tones.size() < 4)
-        return;
+        return false;
     auto median = [] (std::vector<double>& x)
     {
         std::nth_element (x.begin(), x.begin() + (int) x.size() / 2, x.end());
@@ -916,10 +918,14 @@ void dryTails (Layers& layers, const std::vector<Texture>& textures, const std::
         dies.push_back (decibels (first / third) - decibels (last / third));
     }
     if (dies.empty())
-        return;
+        return false;
     const double drums = ramp (-median (tones), -0.62, -0.52) * ramp (median (dies), 1.5, 3.3);
+
+    // Hardly softer at the end than after the hit: that is no tail any more but one wash. Clearly without pitch, though:
+    // chords and strings don't die away either.
+    const bool wash = median (tones) < 0.45 && median (dies) > 0.8 && median (dies) < 6.0;
     if (drums <= 0.0)
-        return;
+        return wash;
     const double rate = std::clamp (median (rates), 20.0, 60.0);
 
     const int finish = layers.bass.segments.back().end;
@@ -954,12 +960,13 @@ void dryTails (Layers& layers, const std::vector<Texture>& textures, const std::
         const double sings = t.tones < -1.5 ? 0.0 : ramp (t.tones, 0.60, 0.85) * ramp (-t.fall, -6.0, -3.0);
         dry (piece, endOf (layers.body, p), std::min (t.swell, swells[a]), drums * (1.0 - sings));
     }
+    return wash;
 }
 
 } // namespace
 
 //==============================================================================
-void findShortSounds (Layers& layers, double sampleRate)
+bool findShortSounds (Layers& layers, double sampleRate)
 {
     std::vector<double> thirds;
     for (int b = 0; b <= Piece::bands; ++b)
@@ -983,7 +990,7 @@ void findShortSounds (Layers& layers, double sampleRate)
     const std::vector<Verdict> kicks = measureBass (layers.bass, deep, sampleRate, struck);
     const std::vector<Verdict> drums = measureNoise (layers.noise, swells, layers.anchors, layers.bass.segments.back().end, sampleRate);
 
-    dryTails (layers, textures, swells, sampleRate);
+    const bool wash = dryTails (layers, textures, swells, sampleRate);
 
     // What to call it: the loudest layer has the say. The bass of a kick doesn't have to be the
     // loudest, because most of a kick's click is somewhere else.
@@ -1007,6 +1014,7 @@ void findShortSounds (Layers& layers, double sampleRate)
         else if (const Verdict& louder = pluck.level > drum.level ? pluck : drum; louder.sure > 0.0f)
             hit.sound = pluck.level > drum.level ? Sound::pluck : Sound::drum, hit.sure = louder.sure;
     }
+    return wash;
 }
 
 } // namespace julienne

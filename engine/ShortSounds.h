@@ -33,7 +33,8 @@
 namespace julienne
 {
 
-/** Fills in what Layers knows about the sounds in it. Runs on the loader thread. */
-void findShortSounds (Layers&, double sampleRate);
+/** Fills in what Layers knows about the sounds in it. Runs on the loader thread.
+    Returns whether the loop is one long wash without a quiet moment, see WashPlayer. */
+bool findShortSounds (Layers&, double sampleRate);
 
 } // namespace julienne

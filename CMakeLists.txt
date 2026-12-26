@@ -25,6 +25,7 @@ add_library (julienne_engine STATIC
     engine/Layers.cpp
     engine/Loop.cpp
     engine/NoisePlayer.cpp
+    engine/WashPlayer.cpp
     engine/ShortSounds.cpp
     engine/SliceVoice.cpp
     engine/TempoGuess.cpp
