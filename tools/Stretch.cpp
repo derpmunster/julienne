@@ -14,6 +14,7 @@
     --beats   length of the result (default: the loop once)
     --pitch   semitones
     --punch   how much of their own length kicks, drums and plucks keep, 0 to 100 (default: 100)
+    --tails   what becomes of the ringing in a slower song: 0 it stays, 1 it decays, 2 it decays further (default: 0)
     --click   adds a metronome, computed from the tempo alone, to hear what is on time
     --rate    output sample rate (default: the loop's)
   ==============================================================================
@@ -76,12 +77,13 @@ int run (int count, char** arguments)
     if (count < 3)
     {
         std::puts ("julienne_stretch in.wav out.wav --bpm <own tempo> --to <tempo | \"beat:tempo beat:tempo ...\">\n"
-                   "                 [--beats n] [--pitch semitones] [--punch percent] [--click] [--rate hz]");
+                   "                 [--beats n] [--pitch semitones] [--punch percent] [--tails 0..2] [--click] [--rate hz]");
         return 1;
     }
 
     double own = 0.0, beats = 0.0, semitones = 0.0, punch = 100.0, rate = 0.0;
     bool click = false;
+    int tails = 0;
     std::vector<Point> tempo;
 
     for (int i = 3; i < count; ++i)
@@ -99,6 +101,7 @@ int run (int count, char** arguments)
         else if (name == "--beats")  beats = std::atof (arguments[i]);
         else if (name == "--pitch")  semitones = std::atof (arguments[i]);
         else if (name == "--punch")  punch = std::atof (arguments[i]);
+        else if (name == "--tails")  tails = std::clamp (std::atoi (arguments[i]), 0, 2);
         else if (name == "--rate")   rate = std::atof (arguments[i]);
         else throw std::runtime_error ("unknown option " + name);
     }
@@ -122,6 +125,7 @@ int run (int count, char** arguments)
     TonalWorkspace space;
     voice.prepare (rate);
     voice.setPunch ((float) punch / 100.0f);
+    voice.setTails ((Tails) tails);
     voice.start (sample, 0, sample.audio.frames, true);
 
     constexpr int block = 64;

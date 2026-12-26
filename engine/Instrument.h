@@ -54,6 +54,8 @@ public:
     double tempo() const noexcept { return songBpm; }
     void setPunch (float amount) noexcept { punch = std::clamp (amount, 0.0f, 1.0f); }
     float getPunch() const noexcept { return punch; }
+    void setTails (Tails wanted) noexcept { tails = wanted; }
+    Tails getTails() const noexcept { return tails; }
 
     /** Returns a handle, or `none` when every slot is taken.
         A host that keeps its own list of voices sets `hostEnds`: the slot then stays taken after the sound
@@ -115,6 +117,7 @@ private:
     void begin (Slot&, const Loop*) noexcept;
     void end (Slot&) noexcept;
     void stealVoices() noexcept;
+    void carryOn (Slot&, const Loop&, const Slice&) noexcept;
     void renderReversed (Slot&, float* left, float* right, int n, double tempo, double pitch) noexcept;
     void shapeSound (Slot&, float* left, float* right, int n) noexcept;
     void renderSlot (Slot&, const Loop*, float* left, float* right, int n) noexcept;
@@ -125,6 +128,7 @@ private:
 
     std::atomic<double> wantedRate { 44100.0 }, songBpm { 120.0 };
     std::atomic<float> punch { 1.0f };
+    std::atomic<Tails> tails { Tails::soft };
     std::atomic<bool> flush { false };
     std::atomic<uint32_t> noteCount { 0 };
 

@@ -15,7 +15,9 @@
 */
 #pragma once
 
+#include "BedPlayer.h"
 #include "NoisePlayer.h"
+#include "TailDecay.h"
 #include "TonalPlayer.h"
 #include "WashPlayer.h"
 
@@ -56,6 +58,13 @@ public:
         gap after it grows; at 0 it is stretched like everything else. Counts from the next hit. */
     void setPunch (float amount) noexcept { punch = std::clamp (amount, 0.0f, 1.0f); }
 
+    /** What becomes of the ringing between the hits in a slower song. Soft: it stays. */
+    void setTails (Tails wanted) noexcept { tails = wanted; }
+
+    /** Right after start(), when this slice comes straight after another one that has just been played: a wash then
+        goes on as one sound, as if both were one slice. */
+    bool follow (const SliceVoice& before, TonalWorkspace&) noexcept;
+
     bool isActive() const noexcept { return sample != nullptr; }
 
     /** Adds n samples. tempo = song tempo / loop tempo, pitch = 1 at the recorded pitch;
@@ -68,6 +77,8 @@ public:
 private:
     static constexpr int longestFade = 256;
     static constexpr int block = 32;
+    static constexpr double longestWait = 0.045;    // seconds between two slices that sound as one
+    static constexpr int handover = 128;        // output samples in which a voice that was stopped fades out
 
     /** A fade-in that knows how much of it is left. */
     struct Ramp
@@ -83,6 +94,8 @@ private:
     double nextTime (const Clock&) const noexcept;
     int firstAnchor() const noexcept;
     void cross (Clock, TonalWorkspace&) noexcept;
+    void playBed (float* left, float* right, int n, const Clock&, float gain, float slope, TonalWorkspace&) noexcept;
+    double nextStroke (const Clock&) const noexcept;
     void restartLayers (double position, double attack, double stretch, int ramp, bool all) noexcept;
     void begin (double position, double attack, double stretch, int ramp, bool all) noexcept;
     void renderBlock (float* left, float* right, int n, const Clock&, TonalWorkspace&) noexcept;
@@ -94,6 +107,9 @@ private:
     int first = 0, last = 0;                  // the slice, in source samples
     bool repeating = false, fresh = false;
     float punch = 1.0f;
+    Tails tails = Tails::soft;
+    TailDecay decay;
+    double struck = 0.0;                      // when the latest hit began, in musical time
 
     int anchor = 0;                           // the hit being played
     double musical = 0.0;                     // where the song is in the loop
@@ -103,7 +119,8 @@ private:
     TonalPlayer bass, body;
     NoisePlayer noise;
     WashPlayer wash;                          // instead of the three
-    bool washes = false;
+    BedPlayer bed;                            // or this one
+    bool washes = false, flows = false;       // which of them plays
     Ramp bassIn, bodyIn, noiseIn;
 
     float tailLeft[longestFade] = {}, tailRight[longestFade] = {};      // the old sound under the start of a hit

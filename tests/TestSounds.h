@@ -172,4 +172,45 @@ inline AudioData steadyNoise (double seconds, double sampleRate)
     return out;
 }
 
+/** The same loop in a room: every channel gets its own noise, dying away by 40 dB a second. */
+inline AudioData inRoom (AudioData audio, float wet)
+{
+    const int length = (int) (0.9 * audio.sampleRate);
+    uint32_t random = 1;
+    for (int c = 0; c < audio.channels; ++c)
+    {
+        std::vector<float> dry ((size_t) audio.frames), room ((size_t) length);
+        double energy = 0.0, soft = 0.0;
+        for (int i = 0; i < length; ++i)
+        {
+            random = random * 1664525u + 1013904223u;
+            soft += 0.4 * ((double) (random >> 8) / 8388608.0 - 1.0 - soft);        // darker than white noise
+            room[(size_t) i] = (float) (soft * std::exp (-4.6 * i / audio.sampleRate));
+            energy += (double) room[(size_t) i] * room[(size_t) i];
+        }
+        for (int i = 0; i < audio.frames; ++i)
+            dry[(size_t) i] = audio.at (c, i);
+        const float gain = wet / (float) std::sqrt (energy);
+        for (int i = 0; i < audio.frames; ++i)
+        {
+            float sum = 0.0f;
+            for (int k = 0; k < length; ++k)
+                sum += room[(size_t) k] * dry[(size_t) (i >= k ? i - k : i - k + audio.frames)];
+            audio.pcmFloat[(size_t) (i * audio.channels + c)] = 0.5f * (dry[(size_t) i] + gain * sum);
+        }
+    }
+    return audio;
+}
+
+/** Big drums on every sixteenth in a big room. */
+inline AudioData bigRoom (bool wet, double rate = 22050.0, int channels = 1)
+{
+    const char* drums = "KmSmKmSKmmKmSmKmKmSmKKSmKmSmmKSm";
+    std::vector<Part> parts;
+    for (int i = 0; drums[i] != 0; ++i)
+        parts.push_back ({ i * 0.125, drums[i] });
+    AudioData dry = mix (parts, 4.0, rate, channels, false);
+    return wet ? inRoom (std::move (dry), 1.0f) : dry;
+}
+
 } // namespace julienne::tests

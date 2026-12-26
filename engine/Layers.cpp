@@ -697,10 +697,11 @@ Layers splitLayers (const AudioData& audio, const std::vector<Hit>& hits)
     out.body  = makeBody (half, out.bass, out.anchors, audio);
     out.noise = makeNoise (audio, out.bass, out.body, out.anchors, scaled (32));
     out.wash = findShortSounds (out, audio.sampleRate);
+    findStrokes (out.anchors, audio, scaled (1));
     if (out.wash)
     {
-        findStrokes (out.anchors, audio, scaled (1));
         out.tails = makeRoomTails (audio, out.anchors);
+        out.bed = makeBed (audio);
     }
     return out;
 }

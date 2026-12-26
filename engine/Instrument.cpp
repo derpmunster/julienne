@@ -127,6 +127,7 @@ void Instrument::begin (Slot& s, const Loop* l) noexcept
     }
     s.plays = l;
     s.voice.setPunch (slice.reversed != nullptr ? 0.0f : punch.load());
+    s.voice.setTails (slice.reversed != nullptr ? Tails::soft : tails.load());
     if (const Reversed* r = slice.reversed)
     {
         s.voice.start (r->sample, r->start, r->start + slice.end - slice.start, false);
@@ -135,6 +136,7 @@ void Instrument::begin (Slot& s, const Loop* l) noexcept
     else
     {
         s.voice.start (*l->sample, slice.start, slice.end, s.key == wholeLoopKey);
+        carryOn (s, *l, slice);
     }
     s.reversed = slice.reversed;
     s.shape = slice.shape;
@@ -144,6 +146,25 @@ void Instrument::begin (Slot& s, const Loop* l) noexcept
     s.position = (float) (s.reversed != nullptr ? slice.end : slice.start);
     s.ending = false;
     s.phase = Phase::Sounding;
+}
+
+/** Slices that follow each other as they were recorded sound like the loop, not like chops. */
+void Instrument::carryOn (Slot& s, const Loop& l, const Slice& slice) noexcept
+{
+    const Slice &earliest = l.slices.front(), &latest = l.slices.back();
+    for (Slot& other : all)
+    {
+        if (&other == &s || other.phase != Phase::Sounding || other.plays != &l || other.reversed != nullptr || other.key == wholeLoopKey)
+            continue;
+        const Slice before = onKey (l, other.key);
+        if (before.end == slice.start || (before.end == latest.end && slice.start == earliest.start))
+            if (s.voice.follow (other.voice, workspace))
+            {
+                other.voice.stop();
+                other.ending = true;
+                return;
+            }
+    }
 }
 
 void Instrument::end (Slot& s) noexcept
@@ -244,6 +265,7 @@ void Instrument::renderSlot (Slot& s, const Loop* now, float* left, float* right
     else
     {
         s.voice.setPunch (punch);
+        s.voice.setTails (tails);
         s.voice.add (l, r, n, tempo, std::exp2 (cents / 1200.0), workspace);
         s.position = (float) s.voice.position();
     }

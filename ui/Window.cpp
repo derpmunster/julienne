@@ -242,6 +242,70 @@ void Thickness::mouseDown (const juce::MouseEvent& e)
 }
 
 //==============================================================================
+static const char* const tailNames[] = { "Soft", "Medium", "Strong" };
+
+TailChoice::TailChoice (Session& s, const Look& l) : session (s), look (l)
+{
+    setComponentID ("tails");
+}
+
+juce::Rectangle<int> TailChoice::areaOf (int index) const
+{
+    return { index * 53, 16, 50, getHeight() - 16 };
+}
+
+int TailChoice::indexAt (juce::Point<int> p) const
+{
+    for (int i = 0; i < (int) std::size (tailNames); ++i)
+        if (areaOf (i).contains (p))
+            return i;
+    return -1;
+}
+
+void TailChoice::paint (juce::Graphics& g)
+{
+    const float alpha = isEnabled() ? 1.0f : 0.4f;
+    g.setColour (colours::quiet.withAlpha (alpha));
+    g.setFont (look.font (13.0f));
+    g.drawText ("Tails", 0, 0, getWidth(), 14, juce::Justification::centredLeft);
+    for (int i = 0; i < (int) std::size (tailNames); ++i)
+    {
+        const bool on = isEnabled() && i == (int) session.instrument.getTails();
+        g.setColour ((on ? colours::quiet : i == pointed ? colours::field.brighter (0.12f) : colours::field).withAlpha (alpha));
+        g.fillRoundedRectangle (areaOf (i).toFloat(), 3.0f);
+        g.setColour ((on ? colours::ground : colours::text).withAlpha (alpha));
+        g.setFont (look.font (13.0f, on));
+        g.drawText (tailNames[i], areaOf (i), juce::Justification::centred);
+    }
+}
+
+void TailChoice::mouseMove (const juce::MouseEvent& e)
+{
+    static const char* const help[] = { "The whole loop, when the song is slower: the sound between the hits keeps ringing.",
+                                        "The whole loop, when the song is slower: ringing sounds die away before the next hit. Held notes stay.",
+                                        "The whole loop, when the song is slower: ringing sounds die away sooner, for dry, tight chops. Held notes stay." };
+    const int i = isEnabled() ? indexAt (e.getPosition()) : -1;
+    setHelpText (i < 0 ? "" : help[i]);
+    if (pointed != i)
+    {
+        pointed = i;
+        repaint();
+    }
+}
+
+void TailChoice::mouseExit (const juce::MouseEvent&)
+{
+    pointed = -1;
+    repaint();
+}
+
+void TailChoice::mouseDown (const juce::MouseEvent& e)
+{
+    if (const int i = indexAt (e.getPosition()); i >= 0 && isEnabled() && e.mods.isLeftButtonDown() && ! e.mods.isPopupMenu())
+        session.setTails ((Tails) i);
+}
+
+//==============================================================================
 DropZone::DropZone (Session& s, const Look& l) : session (s), look (l)
 {
     setComponentID ("dropZone");
@@ -299,7 +363,7 @@ void ArrowButton::paintButton (juce::Graphics& g, bool over, bool down)
 
 //==============================================================================
 Window::Window (Session& s, HostTools tools)
-    : session (s), host (std::move (tools)), thickness (s, look), board (s, look, selection), closeUp (s, look, selection), dropZone (s, look), keys (s, look, selection)
+    : session (s), host (std::move (tools)), thickness (s, look), tails (s, look), board (s, look, selection), closeUp (s, look, selection), dropZone (s, look), keys (s, look, selection)
 {
     setLookAndFeel (&look);
     setOpaque (true);
@@ -400,7 +464,7 @@ Window::Window (Session& s, HostTools tools)
     board.onSelect = closeUp.onSelect = keys.onSelect = [this] (int slice, bool more) { select (slice, more); };
     board.onHint = [this] { explain (&board); };
     closeUp.onHint = [this] { explain (&closeUp); };
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &thickness, &board, &closeUp, &dropZone, &keys })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &thickness, &tails, &board, &closeUp, &dropZone, &keys })
         addAndMakeVisible (c);
     sendLookAndFeelChange();                    // the sliders made their text boxes before they had our look
     addMouseListener (this, true);
@@ -448,7 +512,7 @@ void Window::refresh()
         follow (*l);
     else
         shown = nullptr;
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &load, &bpm, &half, &twice, &dump, &byItself, &all, &punch })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &load, &bpm, &half, &twice, &dump, &byItself, &all, &punch, &tails })
         c->setEnabled (l != nullptr);
     load.setVisible (l != nullptr);
     dropZone.setVisible (l == nullptr);
@@ -523,6 +587,11 @@ void Window::showPlaying()
     // The host may have moved it.
     if (const double p = session.instrument.getPunch() * 100.0; ! punch.isMouseButtonDown() && std::abs (p - punch.getValue()) > 0.5)
         punch.setValue (p, juce::dontSendNotification);
+    if (const Tails now = session.instrument.getTails(); now != shownTails)
+    {
+        shownTails = now;
+        tails.repaint();
+    }
 }
 
 void Window::paint (juce::Graphics& g)
@@ -625,7 +694,7 @@ void Window::resized()
     const auto row = across.withY (400).withHeight (38);
     shapeName = row.withWidth (50);
     for (const auto& [c, x, w] : std::initializer_list<std::tuple<juce::Component*, int, int>> {
-             { &all, 62, 32 }, { &attack, 100, 164 }, { &attackCurve, 268, 124 }, { &decay, 406, 164 }, { &decayCurve, 574, 124 }, { &reverse, 712, 92 }, { &punch, 818, 130 } })
+             { &all, 62, 32 }, { &attack, 100, 134 }, { &attackCurve, 238, 98 }, { &decay, 346, 134 }, { &decayCurve, 484, 98 }, { &reverse, 592, 84 }, { &punch, 686, 96 }, { &tails, 792, 156 } })
         c->setBounds (row.withX (x).withWidth (w));
 
     keys.setBounds (across.withY (450).withHeight (78));
@@ -658,6 +727,8 @@ void Window::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu() && host.punchMenu && (e.eventComponent == &punch || punch.isParentOf (e.eventComponent)))
         host.punchMenu (*this);
+    if (e.mods.isPopupMenu() && host.tailsMenu && e.eventComponent == &tails)
+        host.tailsMenu (*this);
 }
 
 void Window::setDropping (bool now)

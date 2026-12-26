@@ -610,13 +610,76 @@ void testBudget()
     check (sizeof (Instrument) < 400000, "the instrument itself takes %d KB", (int) (sizeof (Instrument) / 1024));
 }
 
+//==============================================================================
+/** Slices of a wash, played one after the other as the Piano roll does, sound like the whole loop. */
+void testCarryOn()
+{
+    std::puts ("Slices that follow each other");
+
+    const auto sample = std::make_shared<const Sample> (bigRoom (true, 44100.0));
+    const std::shared_ptr<const Loop> loop = makeLoop (sample, sample->audio.frames, 120.0);
+    check (sample->layers.wash && loop->slices.size() == 8, "a wash of %d slices", (int) loop->slices.size());
+
+    const double perBeat = 44100.0 * 60.0 / 92.0;
+    const int length = (int) (15.5 * perBeat);
+    auto play = [&] (bool chopped, int pause)
+    {
+        Instrument i;
+        i.setLoop (loop);
+        i.setTempo (92.0);
+        Output o (length);
+        int at = 0, handle = chopped ? Instrument::none : i.noteOn (wholeLoopKey, {}, false);
+        for (int n = 0; chopped && at < length; ++n)
+        {
+            // The note that ends is let go of in the same block that the next one begins in.
+            handle = i.noteOn (firstSliceKey + n % 8, {}, false);
+            const int to = std::min (length, (int) std::lround ((n + 1) * perBeat));
+            render (i, o, at, std::max (at, to - pause), 64);
+            i.noteOff (handle);
+            render (i, o, std::max (at, to - pause), to, 64);
+            at = to;
+        }
+        if (! chopped)
+            render (i, o, 0, length, 64);
+        return o;
+    };
+    const Output whole = play (false, 0), chopped = play (true, 0), apart = play (true, 600);
+
+    // The softest 6 ms around every join. The cuts sit on the hits and the notes on the grid, so the loop gets a little more room.
+    auto softest = [] (const Output& o, int from, int to)
+    {
+        double least = 1.0e9;
+        for (int at = from; at < to; at += 50)
+            least = std::min (least, o.level (at, at + 265));
+        return least + 1.0e-6;
+    };
+    auto worst = [&] (const Output& o)
+    {
+        double most = 0.0;
+        for (int n = 1; n < 15; ++n)
+        {
+            const int join = (int) std::lround (n * perBeat);
+            most = std::max (most, 20.0 * std::log10 (softest (whole, join - 1600, join + 1200) / softest (o, join - 900, join + 500)));
+        }
+        return most;
+    };
+    float steepest = 0.0f, reference = 0.0f;
+    for (size_t i = 1; i < whole.left.size(); ++i)
+    {
+        steepest = std::max (steepest, std::abs (chopped.left[i] - chopped.left[i - 1]));
+        reference = std::max (reference, std::abs (whole.left[i] - whole.left[i - 1]));
+    }
+    check (worst (chopped) < 9.0 && worst (apart) > 20.0, "played one by one there is no gap between them (%.1f dB softer than the whole loop at most, and %.1f dB when they are let go of early)", worst (chopped), worst (apart));
+    check (steepest < 1.2f * reference, "and no click (steepest step %.2f)", steepest / reference);
+}
+
 } // namespace
 
 /** Runs everything, or only the group named on the command line. */
 int main (int argc, char** argv)
 {
     struct Group { const char* name; void (*run)(); };
-    const Group groups[] = { { "tempo", testTempo }, { "slices", testSlices }, { "notes", testNotes }, { "shapes", testShapes }, { "voices", testVoices },
+    const Group groups[] = { { "tempo", testTempo }, { "slices", testSlices }, { "notes", testNotes }, { "carry on", testCarryOn }, { "shapes", testShapes }, { "voices", testVoices },
                              { "change", testTempoChange }, { "threads", testThreads }, { "budget", testBudget } };
     bool found = false;
     for (const Group& g : groups)

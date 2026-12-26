@@ -21,7 +21,7 @@ struct HostTools
     std::function<void()> dump;                             // writes the pattern to the Piano roll
     std::function<bool()> dumpsByItself;                    // after the first drop on a new channel
     std::function<void (bool)> setDumpsByItself;
-    std::function<void (juce::Component&)> punchMenu;       // the host's own right-click entries
+    std::function<void (juce::Component&)> punchMenu, tailsMenu;    // the host's own right-click entries
 };
 
 /** The keys with a slice on them, and the one that plays the whole loop. */
@@ -58,6 +58,26 @@ class Thickness final : public juce::Component
 {
 public:
     Thickness (Session&, const Look&);
+
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+private:
+    juce::Rectangle<int> areaOf (int index) const;
+    int indexAt (juce::Point<int>) const;
+
+    Session& session;
+    const Look& look;
+    int pointed = -1;
+};
+
+/** How long the sound between the hits rings in a slower song. */
+class TailChoice final : public juce::Component
+{
+public:
+    TailChoice (Session&, const Look&);
 
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -147,6 +167,8 @@ private:
     ArrowButton undo { false }, redo { true };
     Field bpm, punch, attack, attackCurve, decay, decayCurve;
     Thickness thickness;
+    TailChoice tails;
+    Tails shownTails = Tails::soft;
     Board board;
     CloseUp closeUp;
     DropZone dropZone;

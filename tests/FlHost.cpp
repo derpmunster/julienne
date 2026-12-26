@@ -727,6 +727,8 @@ int main (int argc, char** argv)
     std::puts ("Punch");
     plug->ProcessParam (0, 16384, REC_UpdateValue | REC_ShowHint);
     check (plug->ProcessParam (0, 0, REC_GetValue) == 16384 && nameOf (FPN_Param, 0) == "Punch" && nameOf (FPN_ParamValue, 0, 16384) == "25 %" && host.hint == "Punch: 25 %", "can be automated: %s", host.hint.c_str());
+    plug->ProcessParam (1, 40000, REC_UpdateValue | REC_ShowHint);
+    check (plug->ProcessParam (1, 0, REC_GetValue) == 32768 && nameOf (FPN_Param, 1) == "Tails" && nameOf (FPN_ParamValue, 1, 65536) == "Strong" && host.hint == "Tails: Medium", "so can the tails: %s", host.hint.c_str());
 
     //==============================================================================
     std::puts ("Projects");
@@ -757,8 +759,8 @@ int main (int argc, char** argv)
     Sound reopened;
     host.start (60);
     render (reopened, 0.2);                         // at once, as when FL renders from the command line
-    check (reopened.peak (0, 0.2) > 0.1f && plug->ProcessParam (0, 0, REC_GetValue) == 16384 && nameOf (FPN_Semitone, 67) == "Slice 8",
-           "a project opens with its loop and Punch, although the file is gone, and plays at once");
+    check (reopened.peak (0, 0.2) > 0.1f && plug->ProcessParam (0, 0, REC_GetValue) == 16384 && plug->ProcessParam (1, 0, REC_GetValue) == 32768 && nameOf (FPN_Semitone, 67) == "Slice 8",
+           "a project opens with its loop, Punch and Tails, although the file is gone, and plays at once");
     check (host.dumps == dumpsBefore, "and writes nothing to the Piano roll");
    #ifdef _WIN32
     stream->Release();

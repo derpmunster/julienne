@@ -215,6 +215,15 @@ void Session::setPunch (float amount)
     edited();
 }
 
+void Session::setTails (Tails choice)
+{
+    if (choice == instrument.getTails())
+        return;
+    remember ("tails");
+    instrument.setTails (choice);
+    edited();
+}
+
 //==============================================================================
 std::vector<int> Session::cutsNow() const
 {
@@ -311,7 +320,7 @@ void Session::removeCut (int slice)
 Session::Moment Session::now() const
 {
     const auto l = loop();
-    return { file, l != nullptr ? l->bpm : 0.0, section, cuts, standard, shapes, instrument.getPunch() };
+    return { file, l != nullptr ? l->bpm : 0.0, section, cuts, standard, shapes, instrument.getPunch(), instrument.getTails() };
 }
 
 void Session::hold (bool on)
@@ -363,6 +372,7 @@ void Session::travel (std::vector<Moment>& from, std::vector<Moment>& to)
     standard = there.standard;
     shapes = there.shapes;
     instrument.setPunch (there.punch);
+    instrument.setTails (there.tails);
     if (there.file->sample == nullptr)
     {
         file = there.file;
@@ -489,6 +499,7 @@ void Session::save (juce::MemoryBlock& out) const
 {
     juce::ValueTree t ("Julienne");
     t.setProperty ("punch", instrument.getPunch(), nullptr);
+    t.setProperty ("tails", (int) instrument.getTails(), nullptr);
     t.setProperty ("section", section, nullptr);
     if (! cuts.empty())
     {
@@ -552,6 +563,8 @@ bool Session::restore (const void* data, size_t size)
         return x >= 0.0f && x <= 1.0f ? x : otherwise;   // also when it's no number at all
     };
     instrument.setPunch (amount ("punch", 1.0f));
+    const int tails = t.getProperty ("tails", 0);
+    instrument.setTails (tails >= 0 && tails <= 2 ? (Tails) tails : Tails::soft);
     section = everyHit;                                 // the first test builds knew nothing else
     if (const double saved = t.getProperty ("section", everyHit); std::find (std::begin (sections), std::end (sections), saved) != std::end (sections))
         section = saved;

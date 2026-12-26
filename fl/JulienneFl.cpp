@@ -36,7 +36,7 @@ using namespace julienne;
 constexpr int flScale = 65536;                      // FL's integer parameter range (FromMIDI_Max)
 constexpr std::int32_t maxStateBytes = 64 << 20;
 constexpr int longest = 512;                        // samples at a time
-enum { paramPunch, paramCount };                    // projects remember these numbers: only ever add at the end
+enum { paramPunch, paramTails, paramCount };        // projects remember these numbers: only ever add at the end
 
 /** FL's text buffers are 8-bit and 256 bytes long. */
 void copyText (const juce::String& s, char* dest) { s.copyToUTF8 (dest, 256); }
@@ -95,12 +95,13 @@ public:
         {
             tell (FHD_SetDirty, 0, 0);
             countSlices();
-            if (const int punch = punchValue(); punch != reportedPunch)
-            {
-                reportedPunch = punch;
-                fl->OnParamChanged (HostTag, paramPunch, punch);
-                hint();
-            }
+            for (int p = 0; p < paramCount; ++p)
+                if (const int now = valueOf (p); now != reported[p])
+                {
+                    reported[p] = now;
+                    fl->OnParamChanged (HostTag, p, now);
+                    hint (p);
+                }
         };
         session.onLoaded = [this] (bool first) { if (first && settings.dumpsByItself()) dump(); };
 
@@ -165,7 +166,8 @@ public:
         if (! readAll (stream, data.getData(), (ULONG) size))
             return;
         session.restore (data.getData(), data.getSize());
-        reportedPunch = punchValue();
+        for (int p = 0; p < paramCount; ++p)
+            reported[p] = valueOf (p);
         countSlices();
     }
 
@@ -174,10 +176,10 @@ public:
         if (name == nullptr)
             return;
         name[0] = 0;
-        if (section == FPN_Param && index == paramPunch)
-            copyText ("Punch", name);
-        else if (section == FPN_ParamValue && index == paramPunch)
-            copyText (percent (value), name);
+        if (section == FPN_Param && isParam (index))
+            copyText (paramNames[index], name);
+        else if (section == FPN_ParamValue && isParam (index))
+            copyText (textOf (index, value), name);
         else if (section == FPN_Semitone)
         {
             const int slice = index - firstSliceKey;
@@ -201,17 +203,21 @@ public:
 
     int _stdcall ProcessParam (int index, int value, int flags) override
     {
-        if (index != paramPunch)
+        if (! isParam (index))
             return 0;
         if ((flags & REC_UpdateValue) != 0)
         {
-            session.instrument.setPunch ((float) value / (float) flScale);      // the window sees it by itself
-            reportedPunch = punchValue();
+            // The window sees it by itself.
+            if (index == paramPunch)
+                session.instrument.setPunch ((float) value / (float) flScale);
+            else
+                session.instrument.setTails (tailsAt (value));
+            reported[index] = valueOf (index);
         }
         else if ((flags & REC_GetValue) != 0)
-            value = punchValue();
+            value = valueOf (index);
         if ((flags & REC_ShowHint) != 0)
-            hint();
+            hint (index);
         return value;
     }
 
@@ -374,7 +380,8 @@ private:
         tools.dump = [this] { dump(); };
         tools.dumpsByItself = [this] { return settings.dumpsByItself(); };
         tools.setDumpsByItself = [this] (bool on) { settings.setDumpsByItself (on); };
-        tools.punchMenu = [this] (juce::Component& owner) { showPunchMenu (owner); };
+        tools.punchMenu = [this] (juce::Component& owner) { showMenu (paramPunch, owner); };
+        tools.tailsMenu = [this] (juce::Component& owner) { showMenu (paramTails, owner); };
 
         window = std::make_unique<Window> (session, std::move (tools));
         window->setTopLeftPosition (0, 0);
@@ -394,12 +401,12 @@ private:
     }
 
     /** FL's own entries: automation clip, link to controller, ... */
-    void showPunchMenu (juce::Component& owner)
+    void showMenu (int param, juce::Component& owner)
     {
         juce::PopupMenu menu;
         for (int n = 0; n < 100; ++n)
         {
-            const auto* e = (const TParamMenuEntry*) tell (FHD_GetParamMenuEntry, paramPunch, n);
+            const auto* e = (const TParamMenuEntry*) tell (FHD_GetParamMenuEntry, param, n);
             if (e == nullptr || e->Name == nullptr)
                 break;
             const juce::String text = fromFl (e->Name);
@@ -407,7 +414,7 @@ private:
                 menu.addSeparator();
             else
                 menu.addItem (text, (e->Flags & FHP_Disabled) == 0, (e->Flags & FHP_Checked) != 0,
-                              [this, n] { tell (FHD_ParamMenu, paramPunch, n); });
+                              [this, param, n] { tell (FHD_ParamMenu, param, n); });
         }
         // The menu goes away with the window, and so never outlives us.
         menu.setLookAndFeel (&owner.getLookAndFeel());
@@ -415,8 +422,23 @@ private:
     }
 
     //==============================================================================
-    int punchValue() const { return juce::roundToInt (session.instrument.getPunch() * (float) flScale); }
-    static juce::String percent (int value) { return juce::String (juce::roundToInt (value * 100.0 / flScale)) + " %"; }
+    static constexpr const char* paramNames[] { "Punch", "Tails" };
+    static bool isParam (int index) { return index >= 0 && index < paramCount; }
+
+    /** The three settings sit at the bottom, the middle and the top of an automation clip. */
+    static Tails tailsAt (int value) { return (Tails) juce::jlimit (0, 2, juce::roundToInt (value * 2.0 / flScale)); }
+
+    int valueOf (int param) const
+    {
+        return param == paramPunch ? juce::roundToInt (session.instrument.getPunch() * (float) flScale)
+                                   : (int) session.instrument.getTails() * (flScale / 2);
+    }
+
+    static juce::String textOf (int param, int value)
+    {
+        static constexpr const char* names[] { "Soft", "Medium", "Strong" };
+        return param == paramPunch ? juce::String (juce::roundToInt (value * 100.0 / flScale)) + " %" : juce::String (names[(int) tailsAt (value)]);
+    }
 
     /** The names of the keys follow the slices. FL may ask for them from the mixer, hence the copy. */
     void countSlices()
@@ -426,10 +448,10 @@ private:
             tell (FHD_NamesChanged, 0, FPN_Semitone);
     }
 
-    void hint()
+    void hint (int param)
     {
         char text[256];
-        copyText ("Punch: " + percent (punchValue()), text);
+        copyText (juce::String (paramNames[param]) + ": " + textOf (param, valueOf (param)), text);
         fl->OnHint (HostTag, text);
     }
 
@@ -460,7 +482,7 @@ private:
     std::array<Heard, Instrument::slots> heard {};  // the mixer's
     float left[longest] = {}, right[longest] = {};
     int ticksPerBeat = 96;
-    std::atomic<int> reportedPunch { flScale }, sliceCount { 0 };
+    std::atomic<int> reported[paramCount] { flScale, 0 }, sliceCount { 0 };
 
     std::unique_ptr<Window> window;
 };

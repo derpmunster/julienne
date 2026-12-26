@@ -26,6 +26,7 @@ Drop a loop on the window or on the channel's button. It finds the tempo, cuts t
 | The large slice | Drag the white dots to fade the slice in and out, and the line between them to bend it |
 | Attack, Decay, Curve, Reverse | The same in numbers, for all selected slices. **All** works on every slice. The times stay the same at every tempo |
 | Punch | How much kicks and plucks keep their recorded length in a slower song |
+| Tails | What rings between the hits in a slower song. Soft: it stays, and the loop flows. Medium and Strong: it dies away before the next hit, for drier chops |
 | Send to Piano roll | Writes the groove again. It adds notes and deletes none. **Auto** does that for the first loop on a new channel |
 | Keys | The slices go up from C5. B4 plays the whole loop |
 
@@ -56,7 +57,7 @@ build/julienne_stretch loop.wav slow.wav --bpm 133 --to 90
 build/julienne_stretch loop.wav ride.wav --bpm 133 --to "0:133 8:133 24:66 24:180" --beats 48 --click
 ```
 
-The second line glides from 133 to 66 BPM, jumps to 180, and adds a metronome. `--punch 0` stretches kicks and plucks like everything else, to hear the difference.
+The second line glides from 133 to 66 BPM, jumps to 180, and adds a metronome. `--punch 0` stretches kicks and plucks like everything else, to hear the difference, and `--tails 1` or `--tails 2` is Medium or Strong.
 
 ## How the stretcher works
 

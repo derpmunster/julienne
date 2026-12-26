@@ -1,5 +1,6 @@
 #include "TonalPlayer.h"
 #include "Fft.h"
+#include "PhaseLock.h"
 
 namespace julienne
 {
@@ -187,62 +188,10 @@ void TonalPlayer::addWindow (int centre, int source, TonalWorkspace& space) noex
     float* im = re + size;
     float* bre = space.before.data();
     float* bim = bre + size;
-    float* tre = space.turn.data() + 4;             // sums, with room for two neighbours on either side
-    float* tim = tre + half + 8;
-    float* weight = tim + half + 8;
-    float* turnRe = weight + half + 8;
-    float* turnIm = turnRe + half + 8;
-    float* louder = turnIm + half + 8;
 
     transform (source, re, im, space);
     transform (source - hop, bre, bim, space);
-
-    // How far each tone has to turn: the phase it was last played with against its phase one
-    // hop earlier in the recording. Left and right are the real and imaginary input of one
-    // transform; a bin and its mirror image together give the sum over both channels.
-    for (int k = 0; k <= half; ++k)
-    {
-        const int m = (size - k) & (size - 1);
-        tre[k] = phaseRe[(size_t) k] * bre[k] + phaseIm[(size_t) k] * bim[k] + phaseRe[(size_t) m] * bre[m] + phaseIm[(size_t) m] * bim[m];
-        tim[k] = phaseIm[(size_t) k] * bre[k] - phaseRe[(size_t) k] * bim[k] - phaseIm[(size_t) m] * bre[m] + phaseRe[(size_t) m] * bim[m];
-    }
-    for (int k = 0; k <= half; ++k)
-        weight[k] = std::sqrt (tre[k] * tre[k] + tim[k] * tim[k]) + 1.0e-20f;
-    for (int i = 1; i <= 2; ++i)
-    {
-        tre[-i] = tre[i];               tre[half + i] = tre[half - i];
-        tim[-i] = -tim[i];              tim[half + i] = -tim[half - i];
-        weight[-i] = weight[i];         weight[half + i] = weight[half - i];
-    }
-
-    auto around = [] (const float* x, int k) noexcept { return x[k] + 0.6f * (x[k - 1] + x[k + 1]) + 0.2f * (x[k - 2] + x[k + 2]); };
-
-    for (int k = 0; k <= half; ++k)
-    {
-        // Phase locking: the loudest bin nearby decides.
-        const float zr = around (tre, k), zi = around (tim, k), votes = around (weight, k);
-        const float length = std::sqrt (zr * zr + zi * zi) + 1.0e-20f;
-
-        // Where the neighbours disagree there is no tone but noise. Overlapping windows of noise
-        // come out softer than they went in, so those bins get a little more.
-        const float g = 1.0f + layer->makeUp * std::max (0.0f, 1.0f - length / votes);
-        louder[k] = g;
-        turnRe[k] = zr / length;
-        turnIm[k] = zi / length;
-    }
-
-    for (int k = 0; k <= half; ++k)
-    {
-        const int m = (size - k) & (size - 1);
-        const float zr = turnRe[k], zi = turnIm[k], ar = re[k], ai = im[k], mr = re[m], mi = im[m];
-        re[m] = mr * zr + mi * zi;
-        im[m] = mi * zr - mr * zi;
-        re[k] = ar * zr - ai * zi;
-        im[k] = ar * zi + ai * zr;
-    }
-
-    std::copy_n (re, size, phaseRe.data());
-    std::copy_n (im, size, phaseIm.data());
+    float* louder = lockPhases (re, im, bre, bim, phaseRe.data(), phaseIm.data(), size, layer->makeUp, space.turn.data());
 
     fade (louder);
     for (int k = 0; k <= half; ++k)

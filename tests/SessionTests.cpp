@@ -139,6 +139,7 @@ void testProjects()
         }
         a.setSection (0.5);
         a.setPunch (0.25f);
+        a.setTails (Tails::strong);
         a.setAttack (Session::allSlices, 0.02f);
         a.setDecay (1, 0.3f);
         a.setDecayCurve (1, -0.37f);
@@ -152,7 +153,7 @@ void testProjects()
 
         Session b;
         const bool opened = b.restore (state.getData(), state.getSize()) && b.loop() != nullptr;
-        check (opened && same (*a.loop(), *b.loop()) && juce::exactlyEqual (b.instrument.getPunch(), 0.25f) && b.name() == a.name(),
+        check (opened && same (*a.loop(), *b.loop()) && juce::exactlyEqual (b.instrument.getPunch(), 0.25f) && b.instrument.getTails() == Tails::strong && b.name() == a.name(),
                "%d bit: a project opens exactly as it was saved, without the file (%d KB)", bits, (int) state.getSize() / 1024);
 
         juce::MemoryBlock again;
@@ -335,6 +336,9 @@ void testCuts()
     for (int i = 0; i < 3; ++i)
         s.redo();
     check (s.name() == "other.wav", "and redone");
+    s.setTails (Tails::strong);
+    s.undo();
+    check (s.instrument.getTails() == Tails::soft, "and so can Tails");
 
     // Random changes, all the way back and forth.
     std::mt19937 r (7);

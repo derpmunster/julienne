@@ -1,5 +1,5 @@
 cmake_minimum_required (VERSION 3.25)
-project (Julienne VERSION 0.0.5 LANGUAGES C CXX)
+project (Julienne VERSION 0.0.6 LANGUAGES C CXX)
 
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +20,7 @@ set (CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # ------------------------------------------------------------------ the engine: plain C++, no JUCE
 add_library (julienne_engine STATIC
+    engine/BedPlayer.cpp
     engine/HitDetector.cpp
     engine/Instrument.cpp
     engine/Layers.cpp
@@ -46,7 +47,7 @@ if (JULIENNE_TESTS)
     enable_testing()
     add_executable (julienne_tests tests/EngineTests.cpp)
     target_link_libraries (julienne_tests PRIVATE julienne_engine)
-    foreach (group hits recorded time smooth clicks short held slices files budget)
+    foreach (group hits recorded time smooth clicks short held tails decay bed wash slices files budget)
         add_test (NAME ${group} COMMAND julienne_tests ${group})
     endforeach()
     set_tests_properties (budget PROPERTIES RUN_SERIAL ON)      # it measures CPU time
@@ -54,7 +55,7 @@ if (JULIENNE_TESTS)
     add_executable (julienne_instrument_tests tests/InstrumentTests.cpp)
     find_package (Threads REQUIRED)
     target_link_libraries (julienne_instrument_tests PRIVATE julienne_engine Threads::Threads)
-    foreach (group tempo slices notes shapes voices change threads budget)
+    foreach (group tempo slices notes "carry on" shapes voices change threads budget)
         add_test (NAME instrument_${group} COMMAND julienne_instrument_tests ${group})
     endforeach()
     set_tests_properties (instrument_budget PROPERTIES RUN_SERIAL ON)

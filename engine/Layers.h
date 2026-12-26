@@ -22,6 +22,7 @@
 */
 #pragma once
 
+#include "BedPlayer.h"
 #include "HitDetector.h"
 #include "Kernel.h"
 #include "RoomTail.h"
@@ -137,13 +138,14 @@ struct Layers
     std::vector<Anchor> anchors;       // the first is always the loop start
     TonalLayer bass, body;
     NoiseLayer noise;
-    bool wash = false;                 // played by WashPlayer instead,
-    RoomTails tails;                   // which needs these
+    bool wash = false;                 // played by BedPlayer or WashPlayer instead,
+    Bed bed;                           // which need these
+    RoomTails tails;
 
     size_t bytes() const noexcept
     {
         return (bass.data.size() + body.data.size() + noise.level.size() + noise.ground.size() + tails.data.size()) * sizeof (float)
-             + noise.flat.size() * sizeof (int16_t) + anchors.size() * sizeof (Anchor)
+             + noise.flat.size() * sizeof (int16_t) + anchors.size() * sizeof (Anchor) + bed.bytes()
              + (bass.pieces.size() + body.pieces.size() + noise.pieces.size()) * sizeof (Piece);
     }
 };

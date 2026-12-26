@@ -57,7 +57,7 @@ struct Take
 
 using Tempo = std::function<double (double seconds)>;       // song tempo / loop tempo
 
-Take play (const Sample& sample, double seconds, double outputRate, const Tempo& tempo, double pitch = 1.0, int block = 128, float punch = 1.0f)
+Take play (const Sample& sample, double seconds, double outputRate, const Tempo& tempo, double pitch = 1.0, int block = 128, float punch = 1.0f, Tails tails = Tails::soft)
 {
     Take take;
     take.block = block;
@@ -69,6 +69,7 @@ Take play (const Sample& sample, double seconds, double outputRate, const Tempo&
     TonalWorkspace space;
     voice.prepare (outputRate);
     voice.setPunch (punch);
+    voice.setTails (tails);
     voice.start (sample, 0, sample.audio.frames, true);
 
     double song = 0.0;
@@ -822,36 +823,6 @@ void testHeldSounds()
 }
 
 //==============================================================================
-/** The same loop in a room: every channel gets its own noise, dying away by 40 dB a second. */
-AudioData inRoom (AudioData audio, float wet)
-{
-    const int length = (int) (0.9 * audio.sampleRate);
-    uint32_t random = 1;
-    for (int c = 0; c < audio.channels; ++c)
-    {
-        std::vector<float> dry ((size_t) audio.frames), room ((size_t) length);
-        double energy = 0.0, soft = 0.0;
-        for (int i = 0; i < length; ++i)
-        {
-            random = random * 1664525u + 1013904223u;
-            soft += 0.4 * ((double) (random >> 8) / 8388608.0 - 1.0 - soft);        // darker than white noise
-            room[(size_t) i] = (float) (soft * std::exp (-4.6 * i / audio.sampleRate));
-            energy += (double) room[(size_t) i] * room[(size_t) i];
-        }
-        for (int i = 0; i < audio.frames; ++i)
-            dry[(size_t) i] = audio.at (c, i);
-        const float gain = wet / (float) std::sqrt (energy);
-        for (int i = 0; i < audio.frames; ++i)
-        {
-            float sum = 0.0f;
-            for (int k = 0; k < length; ++k)
-                sum += room[(size_t) k] * dry[(size_t) (i >= k ? i - k : i - k + audio.frames)];
-            audio.pcmFloat[(size_t) (i * audio.channels + c)] = 0.5f * (dry[(size_t) i] + gain * sum);
-        }
-    }
-    return audio;
-}
-
 void testTails()
 {
     std::puts ("The room behind the drums keeps its own time");
@@ -906,21 +877,155 @@ void testTails()
     }
 }
 
-/** Big drums on every sixteenth in a big room: every chop plays once and dies away in the room, see WashPlayer. */
-void testWash()
+/** Medium and Strong on ordinary loops. */
+void testDecay()
 {
-    std::puts ("A loop that is one long wash is neither stretched nor repeated");
+    std::puts ("Tails can decay further");
 
-    const char* drums = "KmSmKmSKmmKmSmKmKmSmKKSmKmSmmKSm";
+    const char* drums = "K.h.S.h.K.K.S.h.K.S.h.KhS.K.S.h.";
     std::vector<Part> parts;
     for (int i = 0; drums[i] != 0; ++i)
-        parts.push_back ({ i * 0.125, drums[i] });
-    const Sample sample (inRoom (mix (parts, 4.0, 22050.0, 1, false), 1.0f));
-    const Sample dry (mix (parts, 4.0, 22050.0, 1, false));
+        if (drums[i] != '.')
+            parts.push_back ({ i * 0.25, drums[i] });
+    const Sample sample (inRoom (mix (parts, 8.0, 22050.0, 1, false), 0.5f));
+    const double rate = sample.audio.sampleRate;
+
+    const Take soft = play (sample, 7.9 / 0.766, rate, constant (0.766));
+    for (Tails tails : { Tails::medium, Tails::strong })
+    {
+        const char* name = tails == Tails::medium ? "medium" : "strong";
+        const Take same = play (sample, 7.0, rate, constant (1.0), 1.0, 128, 1.0f, tails), fast = play (sample, 5.0, rate, constant (1.3), 1.0, 128, 1.0f, tails);
+        check (same.left == play (sample, 7.0, rate, constant (1.0)).left && fast.left == play (sample, 5.0, rate, constant (1.3)).left, "%s: nothing changes unless the song is slower", name);
+
+        const Take slow = play (sample, 7.9 / 0.766, rate, constant (0.766), 1.0, 128, 1.0f, tails);
+        std::vector<double> before, first;
+        const Anchor* last = nullptr;
+        for (const Anchor& hit : sample.layers.anchors)
+        {
+            if (! hit.stroke)
+                continue;
+            if (last != nullptr && soft.when (last->position) > 0.0)
+            {
+                const double from = soft.when (last->position), room = soft.when (hit.position) - from;
+                auto softer = [&] (double a, double b)
+                {
+                    double x = 1.0e-12, y = 1.0e-12;
+                    for (int i = (int) (from + a * room); i < (int) (from + b * room); ++i)
+                    {
+                        x += slow.left[(size_t) i] * slow.left[(size_t) i];
+                        y += soft.left[(size_t) i] * soft.left[(size_t) i];
+                    }
+                    return decibels (x / y);
+                };
+                first.push_back (std::abs (softer (0.02, 0.24)));
+                before.push_back (softer (0.90, 0.97));
+            }
+            last = &hit;
+        }
+        std::sort (before.begin(), before.end());
+        std::sort (first.begin(), first.end());
+        const double wanted = tails == Tails::medium ? -8.5 : -14.0, middle = before[before.size() / 2];
+        check (std::abs (middle - wanted) < 4.0 && first[first.size() * 9 / 10] < 0.1, "%s: %.1f dB just before the next hit, and the hits themselves stay (%.2f dB)", name, middle, first[first.size() * 9 / 10]);
+
+        float steepest = 0.0f, reference = 0.0f;
+        for (size_t i = 1; i < slow.left.size(); ++i)
+        {
+            steepest = std::max (steepest, std::abs (slow.left[i] - slow.left[i - 1]));
+            reference = std::max (reference, std::abs (soft.left[i] - soft.left[i - 1]));
+        }
+        check (steepest < 1.3f * reference, "%s: no clicks (steepest step %.2f)", name, steepest / reference);
+    }
+}
+
+/** Such a loop goes on as one stream, see BedPlayer: its loudness moves as in the recording, only slower. */
+void testBed()
+{
+    std::puts ("A loop that is one long wash is slowed down as one stream");
+
+    const Sample sample (bigRoom (true));
+    const double rate = sample.audio.sampleRate;
+    check (sample.layers.wash, "it is recognized");
+
+    double off = 0.0;
+    for (int i = 0; i < sample.audio.frames; ++i)
+    {
+        const Bed& b = sample.layers.bed;
+        const float* taps = Kernel::forNarrowBand().at ((double) (i % b.step) / b.step);
+        double low = 0.0;
+        for (int k = 0; k < Kernel::points; ++k)
+            low += taps[k] * b.low[(size_t) ((i / b.step - Kernel::before + k + b.lowFrames) % b.lowFrames)];
+        off = std::max (off, std::abs (low + b.high[(size_t) i] - sample.audio.at (0, i)));
+    }
+    check (off < 1.0e-5, "the two halves are the recording again (off by %.1e at most)", off);
+
+    const Take same = play (sample, 9.0, rate, constant (1.0));
+    float different = 0.0f;
+    for (size_t i = 0; i < same.left.size(); ++i)
+        different = std::max (different, std::abs (same.left[i] - sample.audio.at (0, (int) i % sample.audio.frames)));
+    check (different < 1.0e-6f, "at its own tempo it is the recording, round after round (off by %.1e at most)", different);
+
+    struct Case { const char* name; Tempo tempo; double pitch, most; };
+    const Case cases[] = {
+        { "0.77x", constant (0.766), 1.0, 1.6 }, { "0.5x", constant (0.5), 1.0, 2.0 }, { "1.4x", constant (1.4), 1.0, 2.0 }, { "0.77x, two notes up", constant (0.766), 1.1225, 2.0 },
+        { "a tempo that keeps changing", [] (double t) { return 0.8 + 0.3 * std::sin (3.0 * t); }, 1.0, 2.2 },
+        { "a tempo that jumps", [] (double t) { return std::fmod (t, 0.4) < 0.2 ? 0.5 : 1.1; }, 1.0, 2.8 },
+    };
+    float steep = 0.0f, peak = 0.0f;
+    for (int i = 1; i < sample.audio.frames; ++i)
+    {
+        steep = std::max (steep, std::abs (sample.audio.at (0, i) - sample.audio.at (0, i - 1)));
+        peak = std::max (peak, std::abs (sample.audio.at (0, i)));
+    }
+    for (const Case& c : cases)
+    {
+        const Take take = play (sample, 9.0, rate, c.tempo, c.pitch);
+
+        // Every 20 ms of the output against the same moment in the recording, over more than one round.
+        const int cell = (int) (0.020 * rate);
+        double squares = 0.0, sum = 0.0;
+        int count = 0;
+        for (size_t b = 4; b + 4 < take.song.size(); ++b)
+        {
+            const int at = (int) b * take.block;
+            const double song = take.song[b], speed = (take.song[b + 1] - take.song[b]) / take.block;
+            double played = 1.0e-9, recorded = 1.0e-9;
+            for (int i = -cell; i < cell; ++i)
+            {
+                if (at + i < 0 || at + i >= (int) take.left.size())
+                    continue;
+                const float x = take.left[(size_t) (at + i)], y = sample.audio.at (0, (int) std::fmod (song + i * speed + sample.audio.frames, sample.audio.frames));
+                played += x * x;
+                recorded += y * y;
+            }
+            const double d = decibels (played / recorded);
+            squares += d * d;
+            sum += d;
+            ++count;
+        }
+        const double typical = std::sqrt (squares / count), louder = sum / count;
+        check (typical < c.most && std::abs (louder) < 0.8, "%s: the loudness moves with the song, %.1f dB off (%+.1f dB on average)", c.name, typical, louder);
+
+        float steepest = 0.0f, loudest = 0.0f;
+        for (size_t i = 1; i < take.left.size(); ++i)
+        {
+            steepest = std::max (steepest, std::abs (take.left[i] - take.left[i - 1]));
+            loudest = std::max (loudest, isFinite (take.left[i]) ? std::abs (take.left[i]) : 1.0e9f);
+        }
+        check (steepest < 1.3f * steep && loudest < 1.4f * peak, "%s: no clicks (steepest step %.2f of the recording's, peak %.2f)", c.name, steepest / steep, loudest / peak);
+    }
+}
+
+/** The same loop for a producer who wants it drier: every chop plays once and dies away in the room, see WashPlayer. */
+void testWash()
+{
+    std::puts ("With medium tails it is neither stretched nor repeated");
+
+    const Sample sample (bigRoom (true));
+    const Sample dry (bigRoom (false));
     check (sample.layers.wash && ! dry.layers.wash, "it is recognized, and the same drums without the room are not taken for one");
 
     const double rate = sample.audio.sampleRate;
-    const Take same = play (sample, 3.5, rate, constant (1.0));
+    const Take same = play (sample, 3.5, rate, constant (1.0), 1.0, 128, 1.0f, Tails::medium);
     float different = 0.0f;
     for (size_t i = 0; i < same.left.size(); ++i)
         different = std::max (different, std::abs (same.left[i] - sample.audio.at (0, (int) i)));
@@ -929,7 +1034,7 @@ void testWash()
     // Softer before a hit, but no pause: the softest 10 ms there against the softest in the last part of the recording.
     for (double tempo : { 0.766, 0.5 })
     {
-        const Take slow = play (sample, 3.9 / tempo, rate, constant (tempo));
+        const Take slow = play (sample, 3.9 / tempo, rate, constant (tempo), 1.0, 128, 1.0f, Tails::medium);
         const int cell = (int) (0.010 * rate);
         std::vector<double> softer;
         const Anchor* last = nullptr;
@@ -974,7 +1079,7 @@ void testWash()
     };
     for (const Case& c : cases)
     {
-        const Take take = play (sample, 3.5, rate, c.tempo, c.pitch);
+        const Take take = play (sample, 3.5, rate, c.tempo, c.pitch, 128, 1.0f, Tails::medium);
         int late = 0, tested = 0;
         std::vector<double> alike;
         for (const Anchor& hit : sample.layers.anchors)
@@ -1149,11 +1254,30 @@ void testBudget()
     check (allocations == before, "no memory is allocated while playing (%ld allocations)", allocations - before);
     check (cpu < 5.0, "eight stretched stereo voices take %.1f%% of one core here (limit 5)", cpu);
 
+    // The same for a loop that is one long wash, with its slices taking turns.
+    const Sample wash (bigRoom (true, 48000.0, 2));
+    for (Tails tails : { Tails::soft, Tails::strong })
+    {
+        const long now = allocations;
+        for (size_t i = 0; i < voices.size(); ++i)
+        {
+            voices[i].setTails (tails);
+            voices[i].start (wash, (int) i * wash.audio.frames / 8, wash.audio.frames, true);
+        }
+        const auto from = std::chrono::steady_clock::now();
+        for (int b = 0; b < blocks; ++b)
+            for (SliceVoice& v : voices)
+                v.add (l.data(), r.data(), 128, 0.65 + 0.1 * std::sin (b * 0.01), 1.0, space);
+        voices[1].follow (voices[0], space);
+        const double load = std::chrono::duration<double> (std::chrono::steady_clock::now() - from).count() / (blocks * 128 / 48000.0) * 100.0;
+        check (wash.layers.wash && load < 5.0 && allocations == now, "eight voices of a wash, %s: %.1f%% (limit 5), and no memory is allocated", tails == Tails::soft ? "soft" : "strong", load);
+    }
+
     size_t bytes = sizeof (SliceVoice);
     const long count = allocations;
     SliceVoice extra;
     extra.prepare (48000.0);
-    check (allocations - count < 16 && bytes < 4096, "a voice is %d bytes and %ld buffers, made once", (int) bytes, allocations - count);
+    check (allocations - count < 32 && bytes < 4096, "a voice is %d bytes and %ld buffers, made once", (int) bytes, allocations - count);
 }
 
 //==============================================================================
@@ -1253,7 +1377,7 @@ int main (int count, char** arguments)
     struct Group { const char* name; void (*run)(); };
     const Group groups[] = {
         { "hits",    testHits },    { "recorded", testAsRecorded }, { "time", testOnTime }, { "smooth", testSmooth },
-        { "clicks",  testClicks },  { "short",    testShortSounds }, { "held", testHeldSounds }, { "tails", testTails }, { "wash", testWash }, { "slices", testSlices }, { "files", testOddFiles },
+        { "clicks",  testClicks },  { "short",    testShortSounds }, { "held", testHeldSounds }, { "tails", testTails }, { "decay", testDecay }, { "bed", testBed }, { "wash", testWash }, { "slices", testSlices }, { "files", testOddFiles },
         { "budget",  testBudget },
     };
 

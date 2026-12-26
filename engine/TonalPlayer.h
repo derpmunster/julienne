@@ -61,6 +61,9 @@ public:
     /** Adds the planned samples, scaled by a gain ramp. */
     void render (float* left, float* right, int n, const Clock&, float gain, float gainStep) noexcept;
 
+    /** Playing a sound that goes on, not one that rings and fades. */
+    bool holds() const noexcept { return layer->pieces[(size_t) piece].length == 0; }
+
     /** Moves on without a sound: the voice is playing the recording itself. */
     void skip (int n, const Clock& c) noexcept { stream += n * c.step / layer->step; }
 

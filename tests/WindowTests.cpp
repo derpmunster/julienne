@@ -292,6 +292,14 @@ void testEverything (const juce::File& file, float scale)
     number ("Punch", [&] { return s.instrument.getPunch() * 100.0; }, 100.0);
     number ("bpm", [&] { return s.loop()->bpm; }, s.detectedBpm());
 
+    // Tails.
+    m.click (m.in ("tails", 0.85f, 0.7f));
+    const bool strong = s.instrument.getTails() == Tails::strong;
+    m.click (m.in ("tails", 0.5f, 0.7f));
+    const bool medium = s.instrument.getTails() == Tails::medium;
+    m.click (m.in ("tails", 0.15f, 0.7f));
+    check (strong && medium && s.instrument.getTails() == Tails::soft, "strong, medium and soft tails");
+
     // Buttons.
     const double bpm = s.loop()->bpm;
     m.click (m.in ("half", 0.5f, 0.5f));
@@ -345,7 +353,7 @@ void testEverything (const juce::File& file, float scale)
     // The line at the bottom.
     juce::StringArray texts;
     bool explained = true;
-    for (const char* id : { "load", "bpm", "half", "twice", "thickness", "undo", "redo", "auto", "send", "board", "closeUp", "all", "Attack", "attackCurve", "Decay", "decayCurve", "reverse", "Punch", "keys" })
+    for (const char* id : { "load", "bpm", "half", "twice", "thickness", "undo", "redo", "auto", "send", "board", "closeUp", "all", "Attack", "attackCurve", "Decay", "decayCurve", "reverse", "Punch", "tails", "keys" })
     {
         m.move (m.in (id, juce::String (id) == "thickness" ? 0.06f : 0.52f, 0.7f));
         explained = explained && w.explanation().isNotEmpty();
@@ -356,7 +364,7 @@ void testEverything (const juce::File& file, float scale)
     }
     m.move (cut (3));
     texts.addIfNotAlreadyThere (w.explanation());
-    check (explained && texts.size() == 19, "the line at the bottom explains whatever the mouse is on (%d texts)", texts.size());
+    check (explained && texts.size() == 20, "the line at the bottom explains whatever the mouse is on (%d texts)", texts.size());
 
     // Left alone. An empty window and the test's own waiting cost something as well.
     pump (300);
