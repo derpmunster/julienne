@@ -36,11 +36,21 @@ void SliceVoice::start (const Sample& s, int from, int to, bool repeats) noexcep
     anchor = firstAnchor();
 }
 
+/** The next hit. A wash isn't cut where nothing was hit. */
+int SliceVoice::following() const noexcept
+{
+    const std::vector<Anchor>& anchors = sample->layers.anchors;
+    int next = anchor + 1;
+    while (washes && next < (int) anchors.size() && ! anchors[(size_t) next].stroke)
+        ++next;
+    return next;
+}
+
 /** Where the next hit is in the recording. */
 int SliceVoice::nextPosition() const noexcept
 {
     const std::vector<Anchor>& anchors = sample->layers.anchors;
-    const size_t next = (size_t) anchor + 1;
+    const size_t next = (size_t) following();
     return next < anchors.size() ? std::min (last, anchors[next].position) : last;
 }
 
@@ -48,7 +58,7 @@ int SliceVoice::nextPosition() const noexcept
 double SliceVoice::nextTime (const Clock& clock) const noexcept
 {
     const std::vector<Anchor>& anchors = sample->layers.anchors;
-    const size_t next = (size_t) anchor + 1;
+    const size_t next = (size_t) following();
     return next < anchors.size() && anchors[next].position < last ? clock.timeOf (anchors[next].position, anchors[next].beat) : last;
 }
 
@@ -93,10 +103,10 @@ void SliceVoice::restartLayers (double position, double attack, double stretch, 
 void SliceVoice::begin (double position, double attack, double stretch, int ramp, bool all) noexcept
 {
     const bool was = washes;
-    washes = punch > 0.0f && ! sample->layers.wash.coarse.empty();
+    washes = punch > 0.0f && sample->layers.wash;
     if (washes)
     {
-        wash.restart (sample->audio, sample->layers.wash, position, attack, nextPosition(), first, last, repeating);
+        wash.restart (sample->audio, position, attack, nextPosition(), first, last, repeating);
         bassIn = bodyIn = noiseIn = { ramp, ramp };
     }
     else
@@ -114,7 +124,8 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
     const bool wraps = next >= last;
     const int ramp = std::clamp ((int) wait, 8, fade);
     const std::vector<Anchor>& anchors = sample->layers.anchors;
-    const bool all = wraps || (anchors[(size_t) anchor + 1].bass && anchors[(size_t) anchor + 1].body);
+    const int later = following();
+    const bool all = wraps || (anchors[(size_t) later].bass && anchors[(size_t) later].body);
 
     if (wraps && ! repeating)
     {
@@ -133,7 +144,7 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
         // The old sound rings on for the length of the fade and is kept aside.
         std::fill (tailLeft, tailLeft + fade, 0.0f);
         std::fill (tailRight, tailRight + fade, 0.0f);
-        const bool bassEnds = all || anchors[(size_t) anchor + 1].bass, bodyEnds = all || anchors[(size_t) anchor + 1].body;
+        const bool bassEnds = all || anchors[(size_t) later].bass, bodyEnds = all || anchors[(size_t) later].body;
         const float slope = 1.0f / (float) ramp;
         for (int i = 0; i < ramp; i += block)
         {
@@ -163,7 +174,7 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
         anchor = firstAnchor();
     }
     else
-        ++anchor;
+        anchor = later;
 
     begin (attack - wait * clock.step, attack, clock.step / clock.rate, aligned ? 0 : ramp, all);
     whole = whole || aligned;

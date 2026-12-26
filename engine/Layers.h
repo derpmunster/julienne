@@ -38,6 +38,7 @@ struct Anchor
     int beat = 0;                      // the hit that is on the beat: itself, or a stronger one right beside it
     Sound sound = Sound::held;         // what it is, going by ShortSounds
     float sure = 0.0f;                 // 0..1
+    bool stroke = true;                // false: a bump in the reverb more than anything that was hit
 };
 
 /** One sound in one layer: from the hit that brings it in to the next one that matters there. */
@@ -130,24 +131,16 @@ struct NoiseLayer
     }
 };
 
-/** For a loop that is one long wash, see WashPlayer. Empty for all others. */
-struct Wash
-{
-    int cell = 1;                      // source samples per value: a third of a millisecond
-    int channels = 1;
-    std::vector<float> coarse;         // the recording, only good enough to compare pieces of it; interleaved
-};
-
 struct Layers
 {
     std::vector<Anchor> anchors;       // the first is always the loop start
     TonalLayer bass, body;
     NoiseLayer noise;
-    Wash wash;
+    bool wash = false;                 // played by WashPlayer instead
 
     size_t bytes() const noexcept
     {
-        return (bass.data.size() + body.data.size() + noise.level.size() + noise.ground.size() + wash.coarse.size()) * sizeof (float)
+        return (bass.data.size() + body.data.size() + noise.level.size() + noise.ground.size()) * sizeof (float)
              + noise.flat.size() * sizeof (int16_t) + anchors.size() * sizeof (Anchor)
              + (bass.pieces.size() + body.pieces.size() + noise.pieces.size()) * sizeof (Piece);
     }

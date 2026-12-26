@@ -627,17 +627,27 @@ void pairUp (std::vector<Anchor>& anchors, const std::vector<float>& strength, d
 namespace
 {
 
-Wash makeWash (const AudioData& audio, int cell)
+/** What was hit brings in something sharp. The reverb only swells, and mostly far below. */
+void findStrokes (std::vector<Anchor>& anchors, const AudioData& audio, int apart)
 {
-    Wash wash;
-    wash.cell = cell;
-    wash.channels = audio.channels;
-    wash.coarse.resize ((size_t) (audio.frames / cell * audio.channels));
-    for (int i = 0; i < audio.frames / cell; ++i)
-        for (int c = 0; c < audio.channels; ++c)
-            for (int k = 0; k < cell; ++k)
-                wash.coarse[(size_t) (i * audio.channels + c)] += audio.at (c, i * cell + k);
-    return wash;
+    // Curvature: what is up high counts most.
+    auto power = [&] (double from, double to)
+    {
+        double sum = 1.0e-12;
+        for (int i = (int) from; i < (int) to; ++i)
+            for (int c = 0; c < audio.channels; ++c)
+            {
+                const double x = audio.at (c, i + apart) - 2.0 * audio.at (c, i) + audio.at (c, i - apart);
+                sum += x * x;
+            }
+        return sum / (to - from);
+    };
+    const double ms = audio.sampleRate * 0.001;
+    for (size_t a = 1; a < anchors.size(); ++a)
+    {
+        const double p = anchors[a].position, before = power (p - 20.0 * ms, p - 2.0 * ms);
+        anchors[a].stroke = std::max (power (p, p + 8.0 * ms), power (p + 4.0 * ms, p + 20.0 * ms)) > 2.5 * before;      // 4 dB
+    }
 }
 
 } // namespace
@@ -686,8 +696,9 @@ Layers splitLayers (const AudioData& audio, const std::vector<Hit>& hits)
     out.bass  = makeBass (low, out.anchors, audio.frames, audio.sampleRate);
     out.body  = makeBody (half, out.bass, out.anchors, audio);
     out.noise = makeNoise (audio, out.bass, out.body, out.anchors, scaled (32));
-    if (findShortSounds (out, audio.sampleRate))
-        out.wash = makeWash (audio, scaled (16));
+    out.wash = findShortSounds (out, audio.sampleRate);
+    if (out.wash)
+        findStrokes (out.anchors, audio, scaled (1));
     return out;
 }
 

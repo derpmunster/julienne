@@ -78,6 +78,7 @@ private:
         void advance (int n) noexcept { left = std::max (0, left - n); }
     };
 
+    int following() const noexcept;
     int nextPosition() const noexcept;
     double nextTime (const Clock&) const noexcept;
     int firstAnchor() const noexcept;

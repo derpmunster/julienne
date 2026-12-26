@@ -906,10 +906,10 @@ void testTails()
     }
 }
 
-/** Big drums on every sixteenth in a big room: played from the recording alone, see WashPlayer. */
+/** Big drums on every sixteenth in a big room: every chop plays once and dies away, see WashPlayer. */
 void testWash()
 {
-    std::puts ("A loop that is one long wash is never stretched");
+    std::puts ("A loop that is one long wash is neither stretched nor repeated");
 
     const char* drums = "KmSmKmSKmmKmSmKmKmSmKKSmKmSmmKSm";
     std::vector<Part> parts;
@@ -917,9 +917,30 @@ void testWash()
         parts.push_back ({ i * 0.125, drums[i] });
     const Sample sample (inRoom (mix (parts, 4.0, 22050.0, 1, false), 1.0f));
     const Sample dry (mix (parts, 4.0, 22050.0, 1, false));
-    check (! sample.layers.wash.coarse.empty() && dry.layers.wash.coarse.empty(), "it is recognized, and the same drums without the room are not taken for one");
+    check (sample.layers.wash && ! dry.layers.wash, "it is recognized, and the same drums without the room are not taken for one");
 
     const double rate = sample.audio.sampleRate;
+    const Take same = play (sample, 3.5, rate, constant (1.0));
+    float different = 0.0f;
+    for (size_t i = 0; i < same.left.size(); ++i)
+        different = std::max (different, std::abs (same.left[i] - sample.audio.at (0, (int) i)));
+    check (different < 1.0e-6f, "at its own tempo it is the recording (off by %.1e at most)", different);
+
+    // Between two hits: as recorded first, then only softer, and silent before the next one.
+    const Take slow = play (sample, 5.0, rate, constant (0.766));
+    double before = 0.0, all = 0.0;
+    for (float x : slow.left)
+        all += x * x / (double) slow.left.size();
+    int gaps = 0;
+    for (const Anchor& hit : sample.layers.anchors)
+        if (const double when = slow.when (hit.position); hit.stroke && hit.beat == hit.position && when > 0.02 * rate)
+        {
+            for (int i = (int) (0.010 * rate); i > (int) (0.004 * rate); --i)
+                before = std::max (before, (double) std::abs (slow.left[(size_t) (when - i)]));
+            ++gaps;
+        }
+    check (gaps > 8 && decibels (before * before / all) < -40.0, "at 0.77x it is quiet before each of %d hits (%.0f dB)", gaps, decibels (before * before / all));
+
     struct Case { const char* name; Tempo tempo; double pitch; };
     const Case cases[] = {          // where the tempo moves while a hit begins, a fraction of a sample already shows in a snare
         { "0.77x", constant (0.766), 1.0 }, { "0.5x", constant (0.5), 1.0 }, { "1.4x", constant (1.4), 1.0 }, { "0.77x, two notes up", constant (0.766), 1.1225 },
@@ -934,7 +955,7 @@ void testWash()
         for (const Anchor& hit : sample.layers.anchors)
         {
             const double when = take.when (hit.position);
-            if (hit.beat != hit.position || when < 0.02 * rate)
+            if (! hit.stroke || hit.beat != hit.position || when < 0.02 * rate)
                 continue;
             const Match m = compareAttack (take, when, sample.audio, hit.position, c.pitch);
             late = std::max (late, std::abs (m.late));
