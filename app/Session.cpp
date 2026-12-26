@@ -102,11 +102,10 @@ void Session::use (std::shared_ptr<const LoopFile> next, double bpm)
 
 void Session::rebuild (double bpm, bool wait, bool carry)
 {
-    const auto next = makeLoop (file->sample, file->recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), section, cuts);
+    const auto next = makeLoop (file->sample, file->recorded, juce::jlimit (slowestBpm, fastestBpm, bpm), count, cuts);
 
     // Another BPM moves the cuts that are not on a hit. The slices stay the same ones.
-    if (const auto now = loop(); carry && cuts.empty() && now != nullptr && now->sample == next->sample && now->slices.size() == next->slices.size()
-                                 && juce::exactlyEqual (now->section, next->section))
+    if (const auto now = loop(); carry && cuts.empty() && now != nullptr && now->sample == next->sample && now->slices.size() == next->slices.size())
     {
         std::vector<std::pair<int, Shape>> moved;
         for (size_t i = 0; i < now->slices.size(); ++i)
@@ -194,12 +193,13 @@ void Session::setBpm (double bpm)
     }
 }
 
-void Session::setSection (double beats)
+void Session::setSlices (int number)
 {
-    if (juce::exactlyEqual (beats, section) && cuts.empty())
+    number = juce::jlimit (fewestSlices, mostAskedFor, number);
+    if (number == count && cuts.empty())
         return;
-    remember ("section");
-    section = beats;
+    remember ("slices");
+    count = number;
     cuts.clear();
     if (const auto l = loop())
         rebuild (l->bpm);
@@ -320,7 +320,7 @@ void Session::removeCut (int slice)
 Session::Moment Session::now() const
 {
     const auto l = loop();
-    return { file, l != nullptr ? l->bpm : 0.0, section, cuts, standard, shapes, instrument.getPunch(), instrument.getTails() };
+    return { file, l != nullptr ? l->bpm : 0.0, count, cuts, standard, shapes, instrument.getPunch(), instrument.getTails() };
 }
 
 void Session::hold (bool on)
@@ -367,7 +367,7 @@ void Session::travel (std::vector<Moment>& from, std::vector<Moment>& to)
     from.pop_back();
     lastChange.clear();
 
-    section = there.section;
+    count = there.count;
     cuts = there.cuts;
     standard = there.standard;
     shapes = there.shapes;
@@ -500,7 +500,7 @@ void Session::save (juce::MemoryBlock& out) const
     juce::ValueTree t ("Julienne");
     t.setProperty ("punch", instrument.getPunch(), nullptr);
     t.setProperty ("tails", (int) instrument.getTails(), nullptr);
-    t.setProperty ("section", section, nullptr);
+    t.setProperty ("slices", count, nullptr);
     if (! cuts.empty())
     {
         juce::StringArray list;
@@ -565,9 +565,8 @@ bool Session::restore (const void* data, size_t size)
     instrument.setPunch (amount ("punch", 1.0f));
     const int tails = t.getProperty ("tails", 0);
     instrument.setTails (tails >= 0 && tails <= 2 ? (Tails) tails : Tails::soft);
-    section = everyHit;                                 // the first test builds knew nothing else
-    if (const double saved = t.getProperty ("section", everyHit); std::find (std::begin (sections), std::end (sections), saved) != std::end (sections))
-        section = saved;
+    const int slices = t.getProperty ("slices", standardSlices);
+    count = slices >= fewestSlices && slices <= mostAskedFor ? slices : standardSlices;
 
     past.clear();                                       // another project, or the host's own undo
     future.clear();
@@ -600,6 +599,12 @@ bool Session::restore (const void* data, size_t size)
             usable = usable && cuts[i] - cuts[i - 1] >= apart;
         if (! usable)
             cuts.clear();
+        if (cuts.empty() && ! t.hasProperty ("slices"))     // from before 0.0.8: the notes in the project need those cuts
+        {
+            const double saved = t.getProperty ("section", 0.0);
+            const bool known = std::find (std::begin (oldSections), std::end (oldSections), saved) != std::end (oldSections);
+            cuts = oldCuts (*next.sample, next.recorded, bpm, known ? saved : 0.0);
+        }
         use (std::make_shared<const LoopFile> (std::move (next)), bpm);
     }
     else

@@ -2,7 +2,7 @@
 
 A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and macOS.
 
-![The window: the loop on top, cut into slices of one beat, and the selected slice large below it](docs/window.png)
+![The window: the loop on top, cut into slices on its hits, and the selected slice large below it](docs/window.png)
 
 **Where it stands:** step 2 of 3. The engine is done, and there is a first native FL Studio version for Windows to try. VST3, Standalone, macOS and more editing of single slices come in step 3.
 
@@ -16,12 +16,12 @@ To copy the files by hand instead, take the zip and follow its `README.txt`.
 
 How to use everything is in the [user's guide](docs/Julienne%20Users%20Guide.pdf), which the installer brings along. In short:
 
-Drop a loop on the window or on the channel's button. It finds the tempo, cuts the loop into sections of one beat, and writes the groove to the Piano roll. Change the project tempo and it follows.
+Drop a loop on the window or on the channel's button. It finds the tempo, cuts the loop into 8 slices, each one starting on a hit, and writes the groove to the Piano roll. Change the project tempo and it follows.
 
 | Where | What it does |
 | --- | --- |
 | Loop tempo, ½, ×2 | The loop's own tempo. When the guess is half or double, one click fixes it |
-| Cut | How thick the slices are: 2 bars to 1/4 beat, or one for every hit. A section starts on the hit that is played there, so nothing is cut off |
+| Slices | How many, from 2 to 32. Every slice starts on a hit, on the beat or off it, and one more leaves the other cuts where they are |
 | The loop | Click a slice to hear and select it, Shift-click to select several. Drag a cut to move it: it jumps to hits, unless you hold Alt. Double-click to add a cut, or on a cut to remove it |
 | The large slice | Drag the white dots to fade the slice in and out, and the line between them to bend it |
 | Attack, Decay, Curve, Reverse | The same in numbers, for all selected slices. **All** works on every slice. The times stay the same at every tempo |

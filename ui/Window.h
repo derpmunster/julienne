@@ -53,26 +53,6 @@ private:
     int pressed = -1;
 };
 
-/** How thick the slices are cut, shown as what comes out. */
-class Thickness final : public juce::Component
-{
-public:
-    Thickness (Session&, const Look&);
-
-    void paint (juce::Graphics&) override;
-    void mouseMove (const juce::MouseEvent&) override;
-    void mouseExit (const juce::MouseEvent&) override;
-    void mouseDown (const juce::MouseEvent&) override;
-
-private:
-    juce::Rectangle<int> areaOf (int index) const;
-    int indexAt (juce::Point<int>) const;
-
-    Session& session;
-    const Look& look;
-    int pointed = -1;
-};
-
 /** How long the sound between the hits rings in a slower song. */
 class TailChoice final : public juce::Component
 {
@@ -165,8 +145,7 @@ private:
     juce::TextButton load { "Load" }, half { juce::String::fromUTF8 ("\xc2\xbd") }, twice { juce::String::fromUTF8 ("\xc3\x97" "2") },
                      dump { "Send to Piano roll" }, byItself { "Auto" }, all { "All" }, reverse { "Reverse" };
     ArrowButton undo { false }, redo { true };
-    Field bpm, punch, attack, attackCurve, decay, decayCurve;
-    Thickness thickness;
+    Field bpm, slices, punch, attack, attackCurve, decay, decayCurve;
     TailChoice tails;
     Tails shownTails = Tails::soft;
     Board board;
@@ -179,7 +158,8 @@ private:
     std::shared_ptr<const Sample> shown;
     std::vector<int> cuts;                                  // as they were at the last refresh
     juce::String hint;
-    double songBpm = 0.0, section = 0.0;
+    double songBpm = 0.0;
+    int asked = 0;                                          // slices, at the last refresh
     bool dropping = false;
 };
 

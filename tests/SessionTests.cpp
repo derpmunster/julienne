@@ -137,7 +137,7 @@ void testProjects()
             check (false, "%d bit: loads", bits);
             continue;
         }
-        a.setSection (0.5);
+        a.setSlices (13);
         a.setPunch (0.25f);
         a.setTails (Tails::strong);
         a.setAttack (Session::allSlices, 0.02f);
@@ -159,6 +159,39 @@ void testProjects()
         juce::MemoryBlock again;
         b.save (again);
         check (again == state, "%d bit: and saving it again gives the same", bits);
+    }
+
+    // From before 0.0.8, when a length was chosen and not a number.
+    Session now;
+    now.load (write ("old.wav", beat (2, 97.0, 44100.0, 1), 16));
+    wait (now);
+    juce::MemoryBlock state;
+    now.save (state);
+    for (const double section : { 1.0, 0.5, 0.0 })
+    {
+        auto tree = juce::ValueTree::readFromData (static_cast<const char*> (state.getData()) + 16, state.getSize() - 16);
+        tree.removeProperty ("slices", nullptr);
+        tree.setProperty ("section", section, nullptr);
+        juce::MemoryOutputStream content;
+        tree.writeToStream (content);
+        juce::uint64 sum = 14695981039346656037u;
+        for (size_t i = 0; i < content.getDataSize(); ++i)
+            sum = (sum ^ static_cast<const juce::uint8*> (content.getData())[i]) * 1099511628211u;
+        juce::MemoryOutputStream old;
+        old.write (state.getData(), 8);
+        old.writeInt64 ((juce::int64) sum);
+        old.write (content.getData(), content.getDataSize());
+
+        Session b;
+        const bool opened = b.restore (old.getData(), old.getDataSize()) && b.loop() != nullptr;
+        const auto cuts = oldCuts (*now.loop()->sample, now.recordedFrames(), now.loop()->bpm, section);
+        bool kept = opened && b.loop()->slices.size() == cuts.size();
+        for (size_t i = 0; kept && i < cuts.size(); ++i)
+            kept = b.loop()->slices[i].start == cuts[i];
+        juce::MemoryBlock again;
+        b.save (again);
+        Session c;
+        check (kept && c.restore (again.getData(), again.getSize()) && same (*b.loop(), *c.loop()), "an older project keeps its %d slices, also when it is saved again", (int) cuts.size());
     }
 
     // Damaged projects.
@@ -192,6 +225,7 @@ void testShapes()
     std::puts ("Working on slices");
 
     Session s;
+    s.setSlices (16);
     s.load (write ("shapes.wav", beat (4, 140.0, 44100.0, 2), 16));
     wait (s);
     int edits = 0;
@@ -203,10 +237,10 @@ void testShapes()
     check (edits == 3 && l->slices[3].shape == Shape { 0.01f, 0.25f, false } && l->slices[4].shape == Shape { 0.01f, 0.0f, true } && l->slices[5].shape == Shape { 0.01f, 0.0f, false },
            "one slice at a time, or all at once without losing what single ones have");
 
-    s.setSection (4.0);
+    s.setSlices (4);
     const bool fewer = s.loop()->slices.size() == 4;
-    s.setSection (1.0);
-    check (fewer && s.shapeOf (3).decay > 0.0f && s.shapeOf (4).reverse, "still there after a look at longer sections");
+    s.setSlices (16);
+    check (fewer && s.shapeOf (3).decay > 0.0f && s.shapeOf (4).reverse, "still there after a look at fewer slices");
     s.setBpm (139.0);
     check (s.shapeOf (3).decay > 0.0f && s.shapeOf (4).reverse && ! s.shapeOf (5).reverse, "and after a correction of the BPM");
 
@@ -230,6 +264,7 @@ void testCuts()
     std::puts ("Cuts and undo");
 
     Session s;
+    s.setSlices (16);
     s.load (write ("cuts.wav", beat (4, 140.0, 44100.0, 2), 16));
     wait (s);
     auto starts = [&]
@@ -279,7 +314,7 @@ void testCuts()
         check (false, "the test loop has a hit to snap to");
 
     // Adding and removing.
-    s.setSection (4.0);
+    s.setSlices (4);
     const auto few = starts();
     s.setReverse (1, true);
     const int added = s.addCut ((few[1] + few[2]) / 2, 0);
@@ -295,10 +330,10 @@ void testCuts()
     s.removeCut (added);
     s.removeCut (0);
     check (starts() == few, "a removed cut joins its slices again, and the first one can't be removed");
-    s.setSection (4.0);
-    check (! s.hasOwnCuts(), "choosing the section again brings its own cuts back");
+    s.setSlices (4);
+    check (! s.hasOwnCuts(), "choosing a number again brings its own cuts back");
 
-    s.setSection (everyHit);
+    s.setSlices (mostAskedFor);
     while (s.loop()->slices.size() < (size_t) mostSlices)
     {
         int widest = 0;
@@ -312,7 +347,7 @@ void testCuts()
     check (s.loop()->slices.size() == (size_t) mostSlices && s.addCut (s.loop()->slices[3].end - 1000, 0) == -1, "up to 64 slices");
 
     // Several at once.
-    s.setSection (1.0);
+    s.setSlices (16);
     s.hold (true);
     s.setAttack (std::vector<int> { 2, 5, 9 }, 0.03f);
     s.setAttack (std::vector<int> { 2, 5, 9 }, 0.05f);
@@ -356,7 +391,7 @@ void testCuts()
             case 1: t.addCut ((int) (r() % (unsigned) t.loop()->length), 400); break;
             case 2: t.removeCut (slice); break;
             case 3: t.setDecay (slice, 0.1f + 0.001f * (float) (r() % 500)); break;
-            case 4: t.setSection (sections[r() % std::size (sections)]); break;
+            case 4: t.setSlices (fewestSlices + (int) (r() % 31)); break;
             default: t.setBpm (100.0 + (double) (r() % 80)); break;
         }
     }

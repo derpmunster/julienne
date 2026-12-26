@@ -123,6 +123,7 @@ void testEverything (const juce::File& file, float scale)
         resting = load();
     }
     Session s;
+    s.setSlices (16);
     int sent = 0;
     bool automatic = false;
     HostTools tools;
@@ -319,23 +320,26 @@ void testEverything (const juce::File& file, float scale)
     m.click (m.in ("auto", 0.5f, 0.5f));
     check (sent == 1 && automatic, "Send to Piano roll, and Auto");
 
-    bool sizes = true;
-    constexpr float each = 42.0f;
-    for (int i = 0; i < (int) std::size (sections); ++i)
-    {
-        m.click (m.in ("thickness", 0.0f, 0.7f).translated (each * (float) i + 19.0f, 0.0f));
-        sizes = sizes && juce::exactlyEqual (s.getSection(), sections[i]) && ! s.hasOwnCuts() && w.selected().focus < count();
-    }
-    check (sizes, "each thickness cuts anew");
-    m.click (m.in ("thickness", 0.0f, 0.7f).translated (each * 3.0f + 19.0f, 0.0f));
-
-    m.click (m.in ("thickness", 0.0f, 0.7f).translated (each * 4.0f + 19.0f, 0.0f));
+    // How many slices: every number is there, and the end of the slider is as far as the loop has hits.
+    s.setSlices (16);
+    auto& many = dynamic_cast<juce::Slider&> (m.find ("slices"));
+    const auto from = m.in ("slices", 0.5f, 0.8f);
+    m.drag (from, from.translated (-600.0f, 0.0f));
+    const int fewest = count();
+    m.drag (from, from.translated (600.0f, 0.0f));
+    const int most = count();
+    check (fewest == fewestSlices && most == juce::jmin (mostAskedFor, s.loop()->most) && ! s.hasOwnCuts() && w.selected().focus < count() && juce::roundToInt (many.getValue()) == count(),
+           "Slices goes from %d to %d and cuts anew", fewest, most);
+    pump (400);
+    s.setSlices (16);
+    pump (30);
+    s.setSlices (mostAskedFor);
     const bool parting = board.isParting();
     m.click (strip (20));                       // doesn't wait for them
     const bool found = w.selected().slices == List { 20 };
     pump (400);
     check (parting && found && ! board.isParting(), "the strips part when a loop is cut, never in the way of a click, and come to rest");
-    m.click (m.in ("thickness", 0.0f, 0.7f).translated (each * 3.0f + 19.0f, 0.0f));
+    s.setSlices (16);
 
     // Keys.
     silence();
@@ -361,9 +365,9 @@ void testEverything (const juce::File& file, float scale)
     // The line at the bottom.
     juce::StringArray texts;
     bool explained = true;
-    for (const char* id : { "load", "bpm", "half", "twice", "thickness", "undo", "redo", "auto", "send", "board", "closeUp", "all", "Attack", "attackCurve", "Decay", "decayCurve", "reverse", "Punch", "tails", "keys" })
+    for (const char* id : { "load", "bpm", "half", "twice", "slices", "undo", "redo", "auto", "send", "board", "closeUp", "all", "Attack", "attackCurve", "Decay", "decayCurve", "reverse", "Punch", "tails", "keys" })
     {
-        m.move (m.in (id, juce::String (id) == "thickness" ? 0.06f : 0.52f, 0.7f));
+        m.move (m.in (id, 0.52f, 0.7f));
         explained = explained && w.explanation().isNotEmpty();
         texts.addIfNotAlreadyThere (w.explanation());
         const float width = juce::GlyphArrangement::getStringWidth (dynamic_cast<Look&> (w.getLookAndFeel()).font (14.0f), w.explanation());

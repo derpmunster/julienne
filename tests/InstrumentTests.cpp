@@ -140,29 +140,66 @@ void testSlices()
         loud += (int) std::lround (c.start / 44100.0 / 0.0625) % 2 == 0;
     check (many->slices.size() == 64 && loud >= 60, "of 128 hits the 64 strongest stay (%d slices, %d of them loud)", (int) many->slices.size(), loud);
 
-    // Sections, for playing a drum loop in parts.
-    bool counts = true;
-    for (double section : sections)
+    // As many as asked for, always on hits, and one more moves none of the others.
+    bool counts = true, onHits = true, nested = true;
+    std::vector<int> fewer { 0 };
+    for (int n = fewestSlices; n <= 16; ++n)
+    {
+        const auto l = makeLoop (sample, recorded, 140.0, n);
+        std::vector<int> now;
+        for (const Slice& x : l->slices)
+        {
+            now.push_back (x.start);
+            const double half = x.start / 44100.0 * 140.0 / 30.0;
+            onHits = onHits && std::abs (half - std::round (half)) < 0.02;
+        }
+        counts = counts && (int) now.size() == n && l->most == 16;
+        nested = nested && std::includes (now.begin(), now.end(), fewer.begin(), fewer.end());
+        fewer = std::move (now);
+    }
+    check (counts && onHits && nested, "2 to 16 slices of 16 hits: as many as asked for, each on a hit, and one more moves none of the others");
+    check (makeLoop (sample, recorded, 140.0, 32)->slices.size() == 16, "no more slices than there are hits");
+
+    // Kicks that are played before the beat, and nothing on it: the slices start on them.
+    std::vector<Part> pushed;
+    std::vector<double> kicks { 0.0, 0.875, 2.0, 2.875 };
+    for (double at : kicks)
+        pushed.push_back ({ at, 'K' });
+    for (double at : { 0.5, 1.5, 2.5, 3.5 })
+        pushed.push_back ({ at, 'S' });
+    for (int i = 0; i < 16; ++i)
+        pushed.push_back ({ 0.125 + i * 0.25, 'h', 0.25f });
+    const auto offBeat = makeLoop (std::make_shared<const Sample> (mix (pushed, 4.0, 44100.0, 1, true)), 176400, 120.0, 8);
+    bool found = offBeat->slices.size() == 8;
+    for (const Slice& x : offBeat->slices)
+        found = found && std::any_of (pushed.begin(), pushed.begin() + 8, [&] (const Part& p) { return std::abs (x.start / 44100.0 - p.seconds) < 0.003; });
+    check (found && offBeat->slices[2].beat == 1.75, "kicks before the beat: every slice starts with a kick or a snare, and the note is where it was played (%.2f)", offBeat->slices[2].beat);
+
+    // A stick right before the blow belongs to it.
+    std::vector<Part> flam { { 0.0, 'K' }, { 1.0, 'h', 0.3f }, { 1.012, 'S' } };
+    const auto stick = makeLoop (std::make_shared<const Sample> (mix (flam, 2.0, 44100.0, 1, true)), 88200, 120.0, 2);
+    check (stick->slices.size() == 2 && std::abs (stick->slices[1].start / 44100.0 - 1.0) < 0.003, "a slice doesn't end in the attack of the next one (%.3f s)", stick->slices.back().start / 44100.0);
+
+    const auto held = std::make_shared<const Sample> (mix ({ { 0.0, 'C' } }, 8.0, 44100.0, 1, true));
+    const auto chord = makeLoop (held, 352800, 120.0, 8);
+    bool lines = chord->slices.size() == 8;
+    for (const Slice& x : chord->slices)
+        lines = lines && x.beat == std::round (x.beat);
+    check (lines, "one long chord is cut on the beats");
+
+    // Projects from before 0.0.8.
+    const auto before = [&] (const Loop& of, double bpm, double section) { return makeLoop (of.sample, (int) std::lround (of.length), bpm, standardSlices, oldCuts (*of.sample, of.length, bpm, section)); };
+    bool same = true;
+    for (double section : oldSections)
         if (section > 0.0)
         {
-            const auto l = makeLoop (sample, recorded, 140.0, section);
-            counts = counts && (int) l->slices.size() == (int) (8.0 / section);
+            const auto l = before (*loop, 140.0, section);
+            same = same && (int) l->slices.size() == (int) (8.0 / section);
             for (size_t k = 0; k < l->slices.size(); ++k)
-                counts = counts && l->slices[k].beat == section * (double) k;
+                same = same && l->slices[k].beat == section * (double) k;
         }
-    check (counts, "sections of 2 bars to 1/4 beat: always the right number of slices, on their lines");
-
-    const auto late = makeLoop (s->sample, 88200, 120.0, 1.0);
-    std::vector<Part> pushed = drums (1, 120.0);
-    pushed[2].seconds += 0.03;
-    const auto p = makeLoop (std::make_shared<const Sample> (mix (pushed, 2.0, 44100.0, 1, true)), 88200, 120.0, 1.0);
-    check (late->slices.size() == 4 && p->slices.size() == 4 && std::abs (p->slices[1].start / 44100.0 - 0.53) < 0.003,
-           "a section starts on its hit, also when that is 30 ms late (%.3f s)", p->slices[1].start / 44100.0);
-
-    const auto held = std::make_shared<const Sample> (mix ({ { 0.0, 'K' } }, 8.0, 44100.0, 1, true));
-    check (makeLoop (held, 352800, 120.0, 1.0)->slices.size() == 16, "without hits it is cut on the lines");
-    const auto fast = makeLoop (held, 352800, 180.0, 0.25);
-    check (fast->section == 0.5 && fast->slices.size() == 48 && fast->slices.back().end == fast->length, "more than 64 sections: they get longer, and none is lost");
+    check (same && before (*loop, 140.0, 0.0)->slices.size() == 16 && before (*chord, 120.0, 1.0)->slices.size() == 16 && before (*chord, 120.0, 0.125)->slices.size() == 64,
+           "an old project gets the cuts it had, on the lines or at every hit");
     check (onKey (*loop, 59).end == loop->length && onKey (*loop, 60).start == 0 && onKey (*loop, 58).end == 0 && onKey (*loop, 76).end == 0, "B4 plays the loop, C5 the first slice, keys without a slice nothing");
 }
 
@@ -256,7 +293,7 @@ void testNotes()
         for (int k = 0; k < tone.frames; ++k)
             tone.pcm16.push_back ((int16_t) std::lround (12000.0 * std::sin (2.0 * pi * 220.0 * k / 44100.0)));
         const auto sine = std::make_shared<const Sample> (std::move (tone));
-        i.setLoop (makeLoop (sine, sine->audio.frames, 120.0, everyHit));
+        i.setLoop (makeLoop (sine, sine->audio.frames, 120.0, 1));
         i.setTempo (100.0);
         const int note = i.noteOn (60, {}, false);
         auto pitch = [&]
@@ -281,7 +318,7 @@ void testShapes()
     std::puts ("Attack, decay and reverse");
 
     const auto sample = drumLoop (1, 120.0);
-    const auto loop = makeLoop (sample, 88200, 120.0, 1.0);
+    const auto loop = makeLoop (sample, 88200, 120.0, 4);
 
     // One slice alone, from the start of its note.
     auto play = [&] (int slice, double bpm, int frames, int block = 256)
@@ -497,9 +534,9 @@ void testThreads()
     for (double bpm : { 100.0, 140.0 })
     {
         const auto s = drumLoop (1, bpm);
-        for (double section : { standardSection, everyHit })
+        for (int count : { standardSlices, everyHit })
         {
-            const auto l = makeLoop (s, s->audio.frames, bpm, section);
+            const auto l = makeLoop (s, s->audio.frames, bpm, count);
             for (size_t k = 0; k < l->slices.size(); k += 3)
             {
                 Slice& slice = l->slices[k];
@@ -622,6 +659,8 @@ void testCarryOn()
 
     const double perBeat = 44100.0 * 60.0 / 92.0;
     const int length = (int) (15.5 * perBeat);
+    const auto pattern = patternOf (*loop);
+    auto startOf = [&] (int n) { return (int) std::lround ((pattern[(size_t) (n % 8)].beat + n / 8 * loop->beats) * perBeat); };
     auto play = [&] (bool chopped, int pause)
     {
         Instrument i;
@@ -633,7 +672,7 @@ void testCarryOn()
         {
             // The note that ends is let go of in the same block that the next one begins in.
             handle = i.noteOn (firstSliceKey + n % 8, {}, false);
-            const int to = std::min (length, (int) std::lround ((n + 1) * perBeat));
+            const int to = std::min (length, startOf (n + 1));
             render (i, o, at, std::max (at, to - pause), 64);
             i.noteOff (handle);
             render (i, o, std::max (at, to - pause), to, 64);
@@ -656,9 +695,9 @@ void testCarryOn()
     auto worst = [&] (const Output& o)
     {
         double most = 0.0;
-        for (int n = 1; n < 15; ++n)
+        for (int n = 1; startOf (n) + 1200 < length; ++n)
         {
-            const int join = (int) std::lround (n * perBeat);
+            const int join = startOf (n);
             most = std::max (most, 20.0 * std::log10 (softest (whole, join - 1600, join + 1200) / softest (o, join - 900, join + 500)));
         }
         return most;

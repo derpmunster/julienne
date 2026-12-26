@@ -44,11 +44,11 @@ public:
 
     //==============================================================================
     void setBpm (double);
-    void setSection (double beats);                 // one of julienne::sections
+    void setSlices (int count);                     // fewestSlices to mostAskedFor
     double detectedBpm() const noexcept { return file->tempo.bpm; }
-    double getSection() const noexcept { return section; }
+    int getSlices() const noexcept { return count; }
 
-    /** The producer's own cuts take the place of the section's until another section is chosen. All three snap to a
+    /** The producer's own cuts stay until another number of slices is chosen. All three snap to a
         hit within `reach` frames, and keep `closestCuts` seconds to their neighbours. */
     static constexpr double closestCuts = 0.02;
     bool hasOwnCuts() const noexcept { return ! cuts.empty(); }
@@ -67,7 +67,7 @@ public:
     };
 
     /** What the producer does to one slice, to several, or to all of them at once. Belongs to the place of the cut, so it is
-        still there after a look at other section lengths. */
+        still there after a look at more or fewer slices. */
     static constexpr int allSlices = -1;
     Shape shapeOf (int slice) const;
     void setAttack (const Slices&, float seconds);
@@ -111,7 +111,8 @@ private:
     struct Moment
     {
         std::shared_ptr<const LoopFile> file;
-        double bpm = 0.0, section = standardSection;
+        double bpm = 0.0;
+        int count = standardSlices;
         std::vector<int> cuts;
         Shape standard;
         std::map<int, Shape> shapes;
@@ -126,8 +127,8 @@ private:
 
     std::shared_ptr<const LoopFile> file = std::make_shared<const LoopFile>();
     juce::String error;
-    double section = standardSection;
-    std::vector<int> cuts;                          // empty = where the section puts them
+    int count = standardSlices;                     // what was asked for; a loop with few hits has fewer
+    std::vector<int> cuts;                          // empty = found by makeLoop
     bool loading = false;
 
     std::vector<Moment> past, future;

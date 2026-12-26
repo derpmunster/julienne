@@ -28,7 +28,7 @@ int main (int argc, char** argv)
             juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
 
         if (argc > 5)
-            session.setSection (1.0f / (float) std::atof (argv[5]));
+            session.setSlices (std::atoi (argv[5]));
         session.instrument.noteOn (firstSliceKey + 2, {}, false);
         float left[512] = {}, right[512] = {};
         for (int i = 0; i < 8; ++i)

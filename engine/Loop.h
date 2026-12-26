@@ -23,9 +23,8 @@ constexpr int firstSliceKey = 60, wholeLoopKey = 59, mostSlices = 64;
 
 constexpr double slowestBpm = 20.0, fastestBpm = 400.0;
 
-/** How long a slice is, in beats. A drum loop is played in sections, so one beat is the standard. */
-constexpr double everyHit = 0.0, standardSection = 1.0;
-constexpr double sections[] = { 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, everyHit };
+/** How many slices the producer can ask for. A drum loop is played in parts, so the standard is not a slice for every hit. */
+constexpr int fewestSlices = 2, mostAskedFor = 32, standardSlices = 8, everyHit = mostSlices;
 
 /** What the producer does to a single slice. The times are real time, whatever the tempo: a short hit stays short. */
 struct Shape
@@ -92,16 +91,21 @@ struct Loop
     int beats = 4;              // the whole loop, always whole beats
     int length = 0;             // the same in source samples
     std::vector<std::shared_ptr<const Reversed>> reversed;
-    double section = standardSection;       // longer than asked for when a long loop would run out of keys
+    int most = 1;               // slices that can be asked for: a loop with ten hits has no more than ten
 };
 
 /** Whole beats in a recording, at least one. */
 int beatsIn (int frames, double sampleRate, double bpm) noexcept;
 
-/** Cuts the sample into sections, or at every hit. A section starts on the hit that is played on its line, early or late.
+/** Cuts the sample into `count` slices, or as many as it has hits for. Every slice starts where something is played, on
+    the beat or off it.
     recorded = frames in the file, without the silence the loader adds.
-    cuts = where the producer wants them, from 0 up; empty for those of the section. */
-std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample>, int recorded, double bpm, double section = standardSection, const std::vector<int>& cuts = {});
+    cuts = where the producer wants them, from 0 up; empty for the ones found here. */
+std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample>, int recorded, double bpm, int count = standardSlices, const std::vector<int>& cuts = {});
+
+/** Where projects from before 0.0.8 have their cuts: one for every `section` beats, 0 for every hit. They have to sound the same. */
+constexpr double oldSections[] = { 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.0 };
+std::vector<int> oldCuts (const Sample&, int recorded, double bpm, double section);
 
 /** The slice, or the whole loop, on a key. start == end when there is none. */
 Slice onKey (const Loop&, int key) noexcept;

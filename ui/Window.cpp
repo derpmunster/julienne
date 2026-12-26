@@ -160,89 +160,6 @@ void KeyStrip::mouseUp (const juce::MouseEvent&)
 }
 
 //==============================================================================
-static const char* const sectionNames[] = { "2 bars", "1 bar", "1/2 bar", "1 beat", "1/2 beat", "1/4 beat", "Every hit" };
-static_assert (std::size (sectionNames) == std::size (sections));
-
-Thickness::Thickness (Session& s, const Look& l) : session (s), look (l)
-{
-    setComponentID ("thickness");
-}
-
-juce::Rectangle<int> Thickness::areaOf (int index) const
-{
-    return { index * 42, 18, 38, getHeight() - 18 };
-}
-
-int Thickness::indexAt (juce::Point<int> p) const
-{
-    for (int i = 0; i < (int) std::size (sections); ++i)
-        if (areaOf (i).contains (p))
-            return i;
-    return -1;
-}
-
-void Thickness::paint (juce::Graphics& g)
-{
-    const bool there = session.loop() != nullptr;
-    const float alpha = there ? 1.0f : 0.4f;
-    const auto now = (int) std::distance (std::begin (sections), std::find (std::begin (sections), std::end (sections), session.getSection()));
-
-    g.setColour (colours::quiet.withAlpha (alpha));
-    g.setFont (look.font (13.0f));
-    g.drawText ("Cut", 0, 0, 30, 16, juce::Justification::centredLeft);
-    if (there)
-    {
-        g.setColour (colours::text);
-        g.setFont (look.font (14.0f, true));
-        g.drawText (juce::String (sectionNames[now]) + (session.hasOwnCuts() ? ", then by hand" : ""), 30, 0, getWidth() - 30, 16, juce::Justification::centredLeft);
-    }
-
-    static constexpr int strips[] = { 1, 2, 3, 5, 8, 12 };
-    static constexpr float hits[] = { 0.0f, 0.13f, 0.34f, 0.45f, 0.78f, 0.9f, 1.0f };
-    for (int i = 0; i < (int) std::size (sections); ++i)
-    {
-        const bool on = there && i == now;
-        const auto area = areaOf (i).toFloat();
-        g.setColour ((on ? colours::carrot : i == pointed ? colours::field.brighter (0.12f) : colours::field).withAlpha (alpha));
-        g.fillRoundedRectangle (area, 2.0f);
-        g.setColour ((on ? colours::ground : colours::quiet).withAlpha (alpha));
-        const auto inside = area.reduced (5.0f, 6.0f);
-        const int count = i < (int) std::size (strips) ? strips[i] : (int) std::size (hits) - 1;
-        const float gap = count > 8 ? 1.0f : 1.5f;
-        for (int k = 0; k < count; ++k)
-        {
-            const float from = i < (int) std::size (strips) ? (float) k / (float) count : hits[k];
-            const float to = i < (int) std::size (strips) ? (float) (k + 1) / (float) count : hits[k + 1];
-            g.fillRect (inside.getX() + from * (inside.getWidth() + gap), inside.getY(), (to - from) * (inside.getWidth() + gap) - gap, inside.getHeight());
-        }
-    }
-}
-
-void Thickness::mouseMove (const juce::MouseEvent& e)
-{
-    const int i = session.loop() != nullptr ? indexAt (e.getPosition()) : -1;
-    setHelpText (i < 0 ? juce::String() : i + 1 == (int) std::size (sections) ? juce::String ("Cut at every hit.")
-                                        : "Cut a slice every " + juce::String (sectionNames[i]) + ", each one on the hit played there.");
-    if (pointed != i)
-    {
-        pointed = i;
-        repaint();
-    }
-}
-
-void Thickness::mouseExit (const juce::MouseEvent&)
-{
-    pointed = -1;
-    repaint();
-}
-
-void Thickness::mouseDown (const juce::MouseEvent& e)
-{
-    if (const int i = indexAt (e.getPosition()); i >= 0 && session.loop() != nullptr && e.mods.isLeftButtonDown())
-        session.setSection (sections[i]);
-}
-
-//==============================================================================
 static const char* const tailNames[] = { "Soft", "Medium", "Strong" };
 
 TailChoice::TailChoice (Session& s, const Look& l) : session (s), look (l)
@@ -375,7 +292,7 @@ void ArrowButton::paintButton (juce::Graphics& g, bool over, bool down)
 
 //==============================================================================
 Window::Window (Session& s, HostTools tools)
-    : session (s), host (std::move (tools)), thickness (s, look), tails (s, look), board (s, look, selection), closeUp (s, look, selection), dropZone (s, look), keys (s, look, selection)
+    : session (s), host (std::move (tools)), tails (s, look), board (s, look, selection), closeUp (s, look, selection), dropZone (s, look), keys (s, look, selection)
 {
     setLookAndFeel (&look);
     setOpaque (true);
@@ -404,6 +321,11 @@ Window::Window (Session& s, HostTools tools)
     };
     amount (punch, "Punch", 100.0, "The whole loop: how short kicks and plucks stay when the song is slower than the loop.");
     punch.onValueChange = [this] { session.setPunch ((float) (punch.getValue() / 100.0)); };
+
+    field (slices, "slices", "Slices", fewestSlices, mostAskedFor, 1.0, "How many slices the loop is cut into. Each one starts on a hit, on the beat or off it.");
+    slices.getProperties().set ("amount", true);
+    slices.setDoubleClickReturnValue (true, standardSlices);
+    slices.onValueChange = [this] { session.setSlices ((int) slices.getValue()); };
 
     auto button = [this] (juce::Button& b, const char* id, const char* help)
     {
@@ -476,7 +398,7 @@ Window::Window (Session& s, HostTools tools)
     board.onSelect = closeUp.onSelect = keys.onSelect = [this] (int slice, bool more) { select (slice, more); };
     board.onHint = [this] { explain (&board); };
     closeUp.onHint = [this] { explain (&closeUp); };
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &thickness, &tails, &board, &closeUp, &dropZone, &keys })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &tails, &board, &closeUp, &dropZone, &keys })
         addAndMakeVisible (c);
     sendLookAndFeelChange();                    // the sliders made their text boxes before they had our look
     addMouseListener (this, true);
@@ -513,9 +435,9 @@ void Window::follow (const Loop& loop)
         selection.slices.erase (std::unique (selection.slices.begin(), selection.slices.end()), selection.slices.end());
         selection.focus = same (selection.focus);
     }
-    if (isShowing() && (shown != loop.sample || ! juce::exactlyEqual (section, session.getSection())))
+    if (isShowing() && (shown != loop.sample || asked != session.getSlices()))
         board.part();                           // cut anew; a cut by hand stays quiet
-    section = session.getSection();
+    asked = session.getSlices();
     shown = loop.sample;
     cuts = std::move (now);
 }
@@ -529,6 +451,7 @@ void Window::refresh()
         shown = nullptr;
     for (juce::Component* c : std::initializer_list<juce::Component*> { &load, &bpm, &half, &twice, &dump, &byItself, &all, &punch, &tails })
         c->setEnabled (l != nullptr);
+    slices.setEnabled (l != nullptr && l->most > 1);
     load.setVisible (l != nullptr);
     dropZone.setVisible (l == nullptr);
     board.setVisible (l != nullptr);
@@ -537,11 +460,18 @@ void Window::refresh()
     redo.setEnabled (session.canRedo());
 
     // An empty window has no values to show yet.
-    for (juce::Slider* s : std::initializer_list<juce::Slider*> { &bpm, &punch, &attack, &attackCurve, &decay, &decayCurve })
+    for (juce::Slider* s : std::initializer_list<juce::Slider*> { &bpm, &slices, &punch, &attack, &attackCurve, &decay, &decayCurve })
         s->setColour (juce::Slider::textBoxTextColourId, l != nullptr ? colours::text : juce::Colours::transparentBlack);
 
     bpm.setValue (l != nullptr ? l->bpm : session.instrument.tempo(), juce::dontSendNotification);
     bpm.setDoubleClickReturnValue (l != nullptr && session.detectedBpm() >= slowestBpm, session.detectedBpm());
+    if (l != nullptr)
+    {
+        // No further than the loop has hits. Cuts made by hand can go beyond that.
+        const int now = (int) l->slices.size();
+        slices.setRange (juce::jmin (fewestSlices, now), juce::jmax (fewestSlices, l->most, now), 1.0);
+        slices.setValue (now, juce::dontSendNotification);
+    }
     punch.setValue (session.instrument.getPunch() * 100.0, juce::dontSendNotification);
     showShape();
     repaint();
@@ -707,7 +637,7 @@ void Window::resized()
     bpm.setBounds (low.withX (236).withWidth (66));
     half.setBounds (low.withX (306).withWidth (34));
     twice.setBounds (low.withX (344).withWidth (34));
-    thickness.setBounds (top.withX (394).withWidth (292));
+    slices.setBounds (top.withX (394).withWidth (292));
 
     undo.setBounds (low.withX (702).withWidth (32));
     redo.setBounds (low.withX (738).withWidth (32));
