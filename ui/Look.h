@@ -13,18 +13,24 @@
 namespace julienne
 {
 
+// Slate, warm off-white, and carrot: only for cuts, the selected slice and Send to Piano roll.
 namespace colours
 {
-    const juce::Colour ground   { 0xff16181b };
-    const juce::Colour panel    { 0xff1f2226 };
-    const juce::Colour field    { 0xff2a2e33 };
-    const juce::Colour line     { 0xff3a4047 };
-    const juce::Colour text     { 0xffeceff1 };
-    const juce::Colour quiet    { 0xffa3acb5 };
-    const juce::Colour carrot   { 0xffff8f3f };
-    const juce::Colour wave     { 0xffc9d0d6 };
-    const juce::Colour ivory    { 0xffd9dde0 };
+    const juce::Colour ground   { 0xff15171a };
+    const juce::Colour panel    { 0xff1f2225 };
+    const juce::Colour field    { 0xff2c3034 };
+    const juce::Colour line     { 0xff565b62 };
+    const juce::Colour text     { 0xfff8f2e6 };
+    const juce::Colour quiet    { 0xffbfb9ae };
+    const juce::Colour carrot   { 0xffff8a35 };
+    const juce::Colour face     { 0xffffc08a };         // where it was just cut
+    const juce::Colour plate    { 0xff33261d };         // under the large slice
+    const juce::Colour wave     { 0xffe9e0cf };
+    const juce::Colour ivory    { 0xffece3d2 };
 }
+
+/** Five even strips, and one cut at a knife's angle across them. */
+juce::Path nameMark (juce::Rectangle<float> area);
 
 /** A number. Click and type, or drag. Double-click brings its standard value back. Whatever a drag does is one step to undo. */
 class Field final : public juce::Slider

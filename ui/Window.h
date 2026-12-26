@@ -179,7 +179,7 @@ private:
     std::shared_ptr<const Sample> shown;
     std::vector<int> cuts;                                  // as they were at the last refresh
     juce::String hint;
-    double songBpm = 0.0;
+    double songBpm = 0.0, section = 0.0;
     bool dropping = false;
 };
 
