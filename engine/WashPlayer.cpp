@@ -54,7 +54,7 @@ void WashPlayer::read (Part part, double position, const Kernel& kernel, float& 
 
     for (int k = 0; k < Kernel::points; ++k)
     {
-        const int i = from + k, beyond = part == Part::early ? i - gap->split : gap->split - 1 - i;
+        const int i = from + k, beyond = plain ? -1 : part == Part::early ? i - gap->split : gap->split - 1 - i;
         if (plain || beyond < 0)
         {
             l += taps[k] * audio->at (0, i);
