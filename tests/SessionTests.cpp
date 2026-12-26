@@ -161,39 +161,6 @@ void testProjects()
         check (again == state, "%d bit: and saving it again gives the same", bits);
     }
 
-    // From before 0.0.8, when a length was chosen and not a number.
-    Session now;
-    now.load (write ("old.wav", beat (2, 97.0, 44100.0, 1), 16));
-    wait (now);
-    juce::MemoryBlock state;
-    now.save (state);
-    for (const double section : { 1.0, 0.5, 0.0 })
-    {
-        auto tree = juce::ValueTree::readFromData (static_cast<const char*> (state.getData()) + 16, state.getSize() - 16);
-        tree.removeProperty ("slices", nullptr);
-        tree.setProperty ("section", section, nullptr);
-        juce::MemoryOutputStream content;
-        tree.writeToStream (content);
-        juce::uint64 sum = 14695981039346656037u;
-        for (size_t i = 0; i < content.getDataSize(); ++i)
-            sum = (sum ^ static_cast<const juce::uint8*> (content.getData())[i]) * 1099511628211u;
-        juce::MemoryOutputStream old;
-        old.write (state.getData(), 8);
-        old.writeInt64 ((juce::int64) sum);
-        old.write (content.getData(), content.getDataSize());
-
-        Session b;
-        const bool opened = b.restore (old.getData(), old.getDataSize()) && b.loop() != nullptr;
-        const auto cuts = oldCuts (*now.loop()->sample, now.recordedFrames(), now.loop()->bpm, section);
-        bool kept = opened && b.loop()->slices.size() == cuts.size();
-        for (size_t i = 0; kept && i < cuts.size(); ++i)
-            kept = b.loop()->slices[i].start == cuts[i];
-        juce::MemoryBlock again;
-        b.save (again);
-        Session c;
-        check (kept && c.restore (again.getData(), again.getSize()) && same (*b.loop(), *c.loop()), "an older project keeps its %d slices, also when it is saved again", (int) cuts.size());
-    }
-
     // Damaged projects.
     Session s;
     juce::MemoryBlock good;
@@ -217,6 +184,46 @@ void testProjects()
         t.instrument.render (left, right, 256);
     }
     check (refused == 60, "%d of 60 damaged projects are noticed, and none does harm", refused);
+}
+
+//==============================================================================
+/** From before 0.0.8, when a length was chosen and not a number. */
+void testOldProjects()
+{
+    std::puts ("Older projects");
+
+    // A session is large, and the stack on Windows is small.
+    const auto now = std::make_unique<Session>();
+    now->load (write ("old.wav", beat (2, 97.0, 44100.0, 1), 16));
+    wait (*now);
+    juce::MemoryBlock state;
+    now->save (state);
+    for (const double section : { 1.0, 0.5, 0.0 })
+    {
+        auto tree = juce::ValueTree::readFromData (static_cast<const char*> (state.getData()) + 16, state.getSize() - 16);
+        tree.removeProperty ("slices", nullptr);
+        tree.setProperty ("section", section, nullptr);
+        juce::MemoryOutputStream content;
+        tree.writeToStream (content);
+        juce::uint64 sum = 14695981039346656037u;
+        for (size_t i = 0; i < content.getDataSize(); ++i)
+            sum = (sum ^ static_cast<const juce::uint8*> (content.getData())[i]) * 1099511628211u;
+        juce::MemoryOutputStream old;
+        old.write (state.getData(), 8);
+        old.writeInt64 ((juce::int64) sum);
+        old.write (content.getData(), content.getDataSize());
+
+        const auto b = std::make_unique<Session>();
+        const bool opened = b->restore (old.getData(), old.getDataSize()) && b->loop() != nullptr;
+        const auto cuts = oldCuts (*now->loop()->sample, now->recordedFrames(), now->loop()->bpm, section);
+        bool kept = opened && b->loop()->slices.size() == cuts.size();
+        for (size_t i = 0; kept && i < cuts.size(); ++i)
+            kept = b->loop()->slices[i].start == cuts[i];
+        juce::MemoryBlock again;
+        b->save (again);
+        const auto c = std::make_unique<Session>();
+        check (kept && c->restore (again.getData(), again.getSize()) && same (*b->loop(), *c->loop()), "an older project keeps its %d slices, also when it is saved again", (int) cuts.size());
+    }
 }
 
 //==============================================================================
@@ -447,10 +454,12 @@ void testLoading()
 
 int main()
 {
+    std::setvbuf (stdout, nullptr, _IONBF, 0);           // a crash shows how far it came
     const juce::ScopedJuceInitialiser_GUI juceInit;
     folder.createDirectory();
     testFormats();
     testProjects();
+    testOldProjects();
     testShapes();
     testCuts();
     testLoading();
