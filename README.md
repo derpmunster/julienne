@@ -79,6 +79,6 @@ It adds no latency, and allocates, locks and reads nothing while it plays.
 | `tests/` | What all of this promises, measured |
 | `tools/` | The command line tool above, and one that draws the window into a picture |
 
-## Licence
+## License
 
 Freeware: free to use for personal and commercial work. The source is here to read and to build for yourself, but it is not open source. See [LICENSE.txt](LICENSE.txt) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

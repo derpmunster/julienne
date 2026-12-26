@@ -1,7 +1,7 @@
-Julienne Freeware Licence
+Julienne Freeware License
 Copyright (c) 2026 derpmunster (github.com/derpmunster). All rights reserved.
 
-Julienne is free. This licence covers the Julienne plugins (VST3 and the
+Julienne is free. This license covers the Julienne plugins (VST3 and the
 native FL Studio plugin), the standalone app and the source code in this
 repository.
 
@@ -13,13 +13,13 @@ repository.
 2. Sharing
    You may share the unmodified installers and zip files from the official
    release page (github.com/derpmunster/julienne/releases), free of charge and
-   with this licence included.
+   with this license included.
 
 3. You may not
    - sell Julienne, or bundle it with anything you sell, without written
      permission;
    - change, rebrand or repackage Julienne and distribute the result;
-   - remove or change this licence or the third-party notices.
+   - remove or change this license or the third-party notices.
 
 4. Source code
    The source code is published so people can see how Julienne works and build it
@@ -34,7 +34,7 @@ repository.
 6. Third-party software
    Julienne is built with JUCE under the JUCE 8 End User Licence Agreement
    (Starter tier) and includes other third-party components under their own
-   licences. See THIRD_PARTY_NOTICES.md.
+   licenses. See THIRD_PARTY_NOTICES.md.
 
 7. Trademarks
    VST is a trademark of Steinberg Media Technologies GmbH. FL Studio is a

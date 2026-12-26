@@ -219,7 +219,7 @@ public:
     TVoiceHandle _stdcall TriggerVoice (PVoiceParams p, intptr_t tag) override
     {
         const int key = keyOf (*p);
-        const int handle = session.instrument.noteOn (key, levelsOf (*p, key), true);
+        const int handle = session.instrument.noteOn (key, levelsOf (p->FinalLevels, key), true);
         if (handle == Instrument::none)
             return FVH_Null;
 
@@ -262,11 +262,15 @@ public:
         {
             const int n = std::min (longest, length - at);
 
+            // Only copying, and no call to FL: its window thread may be waiting in Voice_Kill until this is over.
+            int sounding = 0;
             reading = true;
             for (Voice& v : voices)
                 if (const PVoiceParams p = v.params; p != nullptr)
-                    session.instrument.setLevels (v.handle, levelsOf (*p, v.key));
+                    heard[(size_t) sounding++] = { v.handle, v.key, p->FinalLevels };
             reading = false;
+            for (int i = 0; i < sounding; ++i)
+                session.instrument.setLevels (heard[(size_t) i].handle, levelsOf (heard[(size_t) i].levels, heard[(size_t) i].key));
 
             std::fill_n (left, n, 0.0f);
             std::fill_n (right, n, 0.0f);
@@ -320,11 +324,11 @@ private:
         return (int) std::lround (own / 100.0f) + (fromC5 ? 60 : 0);
     }
 
-    Levels levelsOf (const TVoiceParams& p, int key)
+    Levels levelsOf (const TLevelParams& p, int key)
     {
         Levels l;
-        fl->ComputeLRVol (l.left, l.right, p.FinalLevels.Pan, p.FinalLevels.Vol);
-        l.cents = p.FinalLevels.Pitch - 100.0f * (float) (key - firstSliceKey);
+        fl->ComputeLRVol (l.left, l.right, p.Pan, p.Vol);
+        l.cents = p.Pitch - 100.0f * (float) (key - firstSliceKey);
         return l;
     }
 
@@ -452,6 +456,8 @@ private:
 
     std::array<Voice, Instrument::slots> voices;
     std::atomic<bool> reading { false };
+    struct Heard { int handle, key; TLevelParams levels; };
+    std::array<Heard, Instrument::slots> heard {};  // the mixer's
     float left[longest] = {}, right[longest] = {};
     int ticksPerBeat = 96;
     std::atomic<int> reportedPunch { flScale }, sliceCount { 0 };

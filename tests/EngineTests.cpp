@@ -329,6 +329,36 @@ void testAsRecorded()
         all += y * y;
     }
     check (decibels (wrong / all) < -80.0, "Repitch at 1.25x is the recording at another speed: %.0f dB of error", decibels (wrong / all));
+
+    // Drums that follow each other closely, a quarter slower: not only the attack is the recording, but most of every hit.
+    std::vector<Part> parts;
+    for (int i = 0; i < 32; ++i)
+        parts.push_back ({ i * 0.117, "KSgKSKgS"[i % 8] });
+    const Sample close (mix (parts, 32 * 0.117, 44100.0, 2, true));
+    const Take slower = play (close, 4.5, 44100.0, constant (0.77), 1.0, 128, 0.0f);       // whatever Punch makes of them
+    std::vector<double> likeness;
+    for (const Anchor& a : close.layers.anchors)
+        if (const double when = slower.when (a.position); a.bass && a.body && when > 0.0 && when < 4.3 * 44100.0)
+        {
+            const int from = (int) (0.020 * 44100.0), to = (int) (0.055 * 44100.0);
+            double best = 0.0;
+            for (int lag = -20; lag <= 20; ++lag)
+            {
+                double both = 0.0, x = 1.0e-20, y = 1.0e-20;
+                for (int i = from; i < to; ++i)
+                {
+                    const double was = close.audio.at (0, a.position + i), is = slower.left[(size_t) ((int) std::lround (when) + lag + i)];
+                    both += was * is;
+                    x += was * was;
+                    y += is * is;
+                }
+                best = std::max (best, both / std::sqrt (x * y));
+            }
+            likeness.push_back (best);
+        }
+    std::sort (likeness.begin(), likeness.end());
+    const double usual = likeness.empty() ? 0.0 : likeness[likeness.size() / 4];
+    check (likeness.size() >= 12 && usual > 0.98, "close drums at 0.77x are the recording for 55 ms: three in four of %d match better than %.3f", (int) likeness.size(), usual);
 }
 
 //==============================================================================

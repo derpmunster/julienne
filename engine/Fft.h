@@ -6,7 +6,7 @@
 
     Stockham radix-4 with separate real and imaginary arrays: no bit reversal
     and four butterflies at a time from the first stage to the last. Keeps the
-    engine free of third-party code and of its licences. Two channels travel
+    engine free of third-party code and of its licenses. Two channels travel
     through one transform as real and imaginary part.
   ==============================================================================
 */

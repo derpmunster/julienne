@@ -59,11 +59,15 @@ void SliceVoice::restartLayers (double position, double attack, double stretch, 
     const Anchor& hit = layers.anchors[(size_t) anchor];
     const double ms = sample->audio.sampleRate * 0.001;
 
-    // 30 ms belong to the attack, less where the next hit follows closely.
+    // A hit starts with the recording itself, and only what follows is stretched. The longer that lasts the more it
+    // sounds like the recording, but the rest has to make up for it: it is stretched up to about twice. That allows
+    // 100 ms or 70% of the way to the next hit at a quarter slower, and 30 ms or 40% at half the tempo.
+    const double share = std::clamp ((2.2 - stretch) / 1.2, 0.4, 0.7);
+    const double longest = (30.0 + 70.0 * (share - 0.4) / 0.3) * ms;
     auto attackEnd = [&] (double end, double least)
     {
         const double room = (end - attack) * std::min (1.0, stretch);
-        return attack + std::max (least, std::min (30.0 * ms, 0.4 * room));
+        return attack + std::max (least, std::min (longest, share * room));
     };
 
     if (all || hit.bass)

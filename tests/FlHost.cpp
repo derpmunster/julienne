@@ -15,6 +15,7 @@
  #include <objidl.h>
  #include <mmsystem.h>
  #include <mmreg.h>
+ #include <shlobj.h>
 #else
  #include <juce_events/juce_events.h>
 #endif
@@ -326,6 +327,151 @@ void savePicture (HWND window, const char* path)
     DeleteDC (memory);
     DeleteObject (bitmap);
     ReleaseDC (window, screen);
+}
+
+/** The system's file dialog, once it is on the screen. */
+HWND openDialog()
+{
+    HWND found = nullptr;
+    EnumWindows ([] (HWND window, LPARAM result) -> BOOL
+    {
+        DWORD process = 0;
+        GetWindowThreadProcessId (window, &process);
+        wchar_t name[16] = {};
+        GetClassNameW (window, name, 16);
+        if (process != GetCurrentProcessId() || ! IsWindowVisible (window) || std::wcscmp (name, L"#32770") != 0)
+            return TRUE;
+        *(HWND*) result = window;
+        return FALSE;
+    }, (LPARAM) &found);
+    return found;
+}
+
+/** The first loop in a new channel, the way a producer gets it there. It once froze the window. */
+void testFirstLoad (Host& host, TFruityPlug* (_stdcall* create) (TFruityPlugHost*, TPluginTag))
+{
+    std::puts ("The first loop");
+    TFruityPlug* const others = plug;
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("julienne-first-" + std::to_string (GetTickCount64()));
+    std::filesystem::create_directories (folder);
+    const std::filesystem::path file = folder / std::filesystem::path (u8"ensimm\u00e4inen 128bpm.wav");
+    writeLoop (file, 128.0);
+    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 960, 560, nullptr, nullptr, nullptr, nullptr);
+
+    std::atomic<bool> stop { false };
+    std::thread mixer;
+    auto open = [&] (bool playing)
+    {
+        plug = create (&host, 50);
+        plug->Dispatcher (FPD_SetSampleRate, 0, 48000);
+        setTempo (128.0f);
+        plug->Dispatcher (FPD_ShowEditor, 0, (intptr_t) parent);
+        pump (100);
+        stop = false;
+        if (playing)
+            mixer = std::thread ([&]
+            {
+                while (! stop)
+                {
+                    const int note = host.start (60, 0.05f);
+                    Sound s;
+                    render (s, 0.02);
+                    host.end (note);
+                    std::this_thread::sleep_for (std::chrono::milliseconds (5));
+                }
+            });
+    };
+    auto close = [&]
+    {
+        stop = true;
+        if (mixer.joinable())
+            mixer.join();
+        plug->DestroyObject();
+        pump (50);
+    };
+    auto click = [&]
+    {
+        RECT r {};
+        GetClientRect (plug->EditorHandle, &r);
+        POINT p { r.right / 2, r.bottom / 3 };
+        const LPARAM at = MAKELPARAM (p.x, p.y);
+        ClientToScreen (plug->EditorHandle, &p);
+        SetCursorPos (p.x, p.y);
+        pump (50);
+        PostMessageW (plug->EditorHandle, WM_LBUTTONDOWN, MK_LBUTTON, at);
+        PostMessageW (plug->EditorHandle, WM_LBUTTONUP, 0, at);
+    };
+
+    for (bool playing : { false, true })
+    {
+        int dropped = 0, chosen = 0, owned = 0;
+        constexpr int rounds = 3;
+        for (int i = 0; i < rounds; ++i)
+        {
+            open (playing);
+            int dumps = host.dumps;
+            IShellItem* item = nullptr;
+            IDataObject* data = nullptr;
+            SHCreateItemFromParsingName (file.c_str(), nullptr, IID_PPV_ARGS (&item));
+            item->BindToHandler (nullptr, BHID_DataObject, IID_PPV_ARGS (&data));
+            if (auto* target = (IDropTarget*) GetPropW (plug->EditorHandle, L"OleDropTargetInterface"))
+            {
+                DWORD effect = DROPEFFECT_COPY;
+                target->DragEnter (data, MK_LBUTTON, { 480, 200 }, &effect);
+                pump (30);
+                effect = DROPEFFECT_COPY;
+                target->DragOver (MK_LBUTTON, { 482, 200 }, &effect);
+                target->Drop (data, 0, { 482, 200 }, &effect);
+            }
+            dropped += waitFor ([&] { return host.dumps > dumps; });
+            data->Release();
+            item->Release();
+            close();
+
+            open (playing);
+            dumps = host.dumps;
+            click();
+            waitFor ([&] { return openDialog() != nullptr; });
+            const HWND dialog = openDialog();
+            owned += dialog != nullptr && GetWindow (dialog, GW_OWNER) == parent && ! IsWindowEnabled (parent);
+            for (int k = 0; k < 20 && IsWindow (dialog); ++k)       // it takes a moment before it listens
+            {
+                pump (200);
+                if (const HWND name = GetDlgItem (dialog, 1148))
+                    SendMessageW (name, WM_SETTEXT, 0, (LPARAM) file.c_str());
+                PostMessageW (dialog, WM_COMMAND, IDOK, 0);
+                pump (200);
+            }
+            chosen += waitFor ([&] { return host.dumps > dumps; }) && IsWindowEnabled (parent);
+            close();
+        }
+        check (dropped == rounds, "%d of %d first loops arrive when dropped, %s", dropped, rounds, playing ? "while playing" : "stopped");
+        check (chosen == rounds && owned == rounds, "%d of %d arrive from the dialog, which belonged to FL's window %d times, %s", chosen, rounds, owned, playing ? "while playing" : "stopped");
+    }
+
+    // Cancelled, opened once more, and then FL closes everything with the dialog still there.
+    open (false);
+    const int dumps = host.dumps;
+    click();
+    waitFor ([&] { return openDialog() != nullptr; });
+    pump (300);
+    if (const HWND dialog = openDialog())
+        PostMessageW (dialog, WM_CLOSE, 0, 0);
+    const bool gone = waitFor ([&] { return openDialog() == nullptr; });
+    pump (200);
+    check (gone && IsWindowEnabled (parent) && host.dumps == dumps, "Cancel changes nothing");
+    click();
+    const bool again = waitFor ([&] { return openDialog() != nullptr; });
+    pump (300);
+    const auto before = GetTickCount64();
+    plug->Dispatcher (FPD_ShowEditor, 0, 0);
+    const auto took = (int) (GetTickCount64() - before);
+    check (again && took < 1500 && openDialog() == nullptr && IsWindowEnabled (parent), "closing the window closes the dialog too, in %d ms, and FL's window works again", took);
+    close();
+
+    DestroyWindow (parent);
+    std::filesystem::remove_all (folder);
+    plug = others;
 }
 
 void testWindow (Host& host, const char* picture)
@@ -665,6 +811,7 @@ int main (int argc, char** argv)
 
    #ifdef _WIN32
     testWindow (host, argc > 2 ? argv[2] : nullptr);
+    testFirstLoad (host, create);
    #endif
 
     plug->DestroyObject();

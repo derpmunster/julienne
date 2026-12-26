@@ -9,6 +9,7 @@
 */
 #pragma once
 
+#include "OpenDialog.h"
 #include "Slices.h"
 
 namespace julienne
@@ -152,7 +153,7 @@ private:
     KeyStrip keys;
     juce::Rectangle<int> fileArea, tempoName, shapeName;
 
-    std::unique_ptr<juce::FileChooser> chooser;
+    OpenDialog dialog;
     std::shared_ptr<const Sample> shown;
     std::vector<int> cuts;                                  // as they were at the last refresh
     juce::String hint;

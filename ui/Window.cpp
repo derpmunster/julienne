@@ -411,6 +411,7 @@ Window::Window (Session& s, HostTools tools)
 
 Window::~Window()
 {
+    dialog.close();                             // while there is a whole window: closing it makes Windows talk to us
     session.hold (false);                       // the host may close it in the middle of a drag
     removeMouseListener (this);
     setLookAndFeel (nullptr);
@@ -667,13 +668,7 @@ void Window::setDropping (bool now)
 
 void Window::choose()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Load a loop", juce::File(), LoopFile::extensions());
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& c)
-                          {
-                              if (c.getResult() != juce::File())
-                                  session.load (c.getResult());
-                          });
+    dialog.show (*this, "Load a loop", LoopFile::extensions(), [this] (const juce::File& file) { session.load (file); });
 }
 
 bool Window::isInterestedInFileDrag (const juce::StringArray& files)

@@ -1,5 +1,5 @@
 cmake_minimum_required (VERSION 3.25)
-project (Julienne VERSION 0.0.4 LANGUAGES C CXX)
+project (Julienne VERSION 0.0.5 LANGUAGES C CXX)
 
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,6 +81,7 @@ if (JULIENNE_PLUGIN)
         app/LoopFile.cpp
         app/Session.cpp
         ui/Look.cpp
+        ui/OpenDialog.cpp
         ui/Slices.cpp
         ui/Window.cpp)
     target_include_directories (julienne_ui PUBLIC app ui)

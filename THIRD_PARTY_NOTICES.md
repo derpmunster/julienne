@@ -1,23 +1,23 @@
 # Third-party notices
 
 Julienne itself is freeware (see [LICENSE.txt](LICENSE.txt)). The stretcher, the hit finder and the rest of `engine/`
-are its own code. It is built with the components below, each under its own licence. Only the typeface is stored in
-this repository (`assets/fonts`, with its licence): CMake downloads the rest at pinned versions when you configure
+are its own code. It is built with the components below, each under its own license. Only the typeface is stored in
+this repository (`assets/fonts`, with its license): CMake downloads the rest at pinned versions when you configure
 the build.
 
 ## Shipped inside the plugin
 
-| Component | Used for | Licence |
+| Component | Used for | License |
 |---|---|---|
 | [JUCE](https://github.com/juce-framework/JUCE) 8.0.15 | The window and reading audio files | [JUCE 8 End User Licence Agreement](https://juce.com/legal/juce-8-licence/), Starter tier (JUCE is also offered under AGPLv3, which Julienne does not use) |
-| HarfBuzz, bundled with JUCE | Text shaping | "Old MIT" licence |
+| HarfBuzz, bundled with JUCE | Text shaping | "Old MIT" license |
 | SheenBidi, bundled with JUCE | Text direction | Apache 2.0 |
-| zlib, libpng and the IJG JPEG library, bundled with JUCE | Compression and images | zlib licence, zlib/libpng licence, Independent JPEG Group licence |
-| FLAC and Ogg Vorbis, bundled with JUCE | Reading audio files, and storing the loop in the project | BSD-style licences |
+| zlib, libpng and the IJG JPEG library, bundled with JUCE | Compression and images | zlib license, zlib/libpng license, Independent JPEG Group license |
+| FLAC and Ogg Vorbis, bundled with JUCE | Reading audio files, and storing the loop in the project | BSD-style licenses |
 | [IBM Plex Sans Condensed](https://github.com/IBM/plex) | All text in the window | SIL Open Font License 1.1, © 2017 IBM Corp. with Reserved Font Name "Plex". Included unmodified. |
 | FL Studio plugin SDK, from the [fpsdk](https://crates.io/crates/fpsdk) 1.0.3 package | Native FL Studio plugin | Package: MIT, © Tonika. The SDK's C++ files are © Image-Line Software and are used as published for FL Studio plugin developers. |
 
-The full licence texts for the components bundled with JUCE are listed in
+The full license texts for the components bundled with JUCE are listed in
 JUCE's [LICENSE.md](https://github.com/juce-framework/JUCE/blob/master/LICENSE.md)
 and sit next to each component in the JUCE source.
 
