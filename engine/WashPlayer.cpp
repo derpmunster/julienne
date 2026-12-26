@@ -4,11 +4,18 @@
 namespace julienne
 {
 
-void WashPlayer::restart (const AudioData& a, const RoomTails& t, double position, double attack, int nextToUse, int from, int to, bool repeats) noexcept
+namespace
+{
+constexpr double decayFrom = 0.40;      // of the way to the next hit
+constexpr double decayBy = 9.0;         // dB, just before it
+constexpr double closesBy = 3.0;        // octaves, from 16 kHz
+} // namespace
+
+void WashPlayer::restart (const AudioData& a, const RoomTails& t, double position, double attackToUse, int nextToUse, int from, int to, bool repeats) noexcept
 {
     audio = &a;
     tails = &t;
-    gap = t.find (attack, nextToUse, (int) (0.005 * a.sampleRate));
+    gap = t.find (attackToUse, nextToUse, (int) (0.005 * a.sampleRate));
     next = nextToUse;
     first = from;
     last = to;
@@ -16,6 +23,8 @@ void WashPlayer::restart (const AudioData& a, const RoomTails& t, double positio
     at = position;
     crossed = 0.0;
     rings = false;
+    attack = attackToUse;
+    level = open = 1.0f;
 }
 
 void WashPlayer::read (Part part, double position, const Kernel& kernel, float& l, float& r) const noexcept
@@ -84,7 +93,17 @@ void WashPlayer::render (float* left, float* right, int n, const Clock& clock, f
     if (crossed > 0.0 && crossed < 0.02)
         late = next - remaining;
 
-    for (int i = 0; i < n; ++i, at += clock.step, late += clock.step, gain += gainStep)
+    // How far the decay has come by the end of this block. From a quarter slower on it is all there. In dB it falls in a
+    // nearly straight line, and the low-pass in octaves.
+    const double slower = std::clamp ((clock.step / clock.rate - 1.0) / 0.3, 0.0, 1.0), ahead = n * clock.step;
+    const double way = std::clamp ((at + ahead - attack) / std::max (1.0, at - attack + remaining), 0.0, 1.0);
+    const double fallen = slower * std::pow (std::max (0.0, way - decayFrom) / (1.0 - decayFrom), 1.2);
+    const float each = 1.0f / (float) n, most = (float) (ahead / (4.0 * ms));       // a tempo change takes a few milliseconds
+    const float levelStep = std::clamp ((float) std::pow (10.0, -0.05 * decayBy * fallen) - level, -most, most) * each;
+    const float opens = fallen > 0.0 ? (float) (1.0 - std::exp (-6.2832 * 16000.0 * std::exp2 (-closesBy * fallen) / audio->sampleRate)) : 1.0f;
+    const float openStep = std::clamp (opens - open, -most, most) * each;
+
+    for (int i = 0; i < n; ++i, at += clock.step, late += clock.step, gain += gainStep, level += levelStep, open += openStep)
     {
         float l = 0.0f, r = 0.0f;
         if (crossed < 1.0)
@@ -119,8 +138,17 @@ void WashPlayer::render (float* left, float* right, int n, const Clock& clock, f
             r = (r * out + b * in) * even;
             crossed = std::min (1.0, crossed + clock.step / crossing);
         }
-        left[i] += l * gain;
-        right[i] += r * gain;
+        if (open == 1.0f)
+        {
+            lowLeft[0] = lowLeft[1] = l;
+            lowRight[0] = lowRight[1] = r;
+        }
+        lowLeft[0]  += open * (l - lowLeft[0]);
+        lowLeft[1]  += open * (lowLeft[0] - lowLeft[1]);
+        lowRight[0] += open * (r - lowRight[0]);
+        lowRight[1] += open * (lowRight[0] - lowRight[1]);
+        left[i]  += lowLeft[1] * level * gain;
+        right[i] += lowRight[1] * level * gain;
     }
 }
 

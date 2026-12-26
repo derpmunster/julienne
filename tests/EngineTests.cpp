@@ -906,7 +906,7 @@ void testTails()
     }
 }
 
-/** Big drums on every sixteenth in a big room: every chop plays once and the room rings on, see WashPlayer. */
+/** Big drums on every sixteenth in a big room: every chop plays once and dies away in the room, see WashPlayer. */
 void testWash()
 {
     std::puts ("A loop that is one long wash is neither stretched nor repeated");
@@ -926,7 +926,7 @@ void testWash()
         different = std::max (different, std::abs (same.left[i] - sample.audio.at (0, (int) i)));
     check (different < 1.0e-6f, "at its own tempo it is the recording (off by %.1e at most)", different);
 
-    // No pause before a hit: the softest 10 ms there against the softest in the last part of the recording.
+    // Softer before a hit, but no pause: the softest 10 ms there against the softest in the last part of the recording.
     for (double tempo : { 0.766, 0.5 })
     {
         const Take slow = play (sample, 3.9 / tempo, rate, constant (tempo));
@@ -962,8 +962,8 @@ void testWash()
         }
         std::sort (softer.begin(), softer.end());
         const double middle = softer.empty() ? -99.0 : softer[softer.size() / 2];
-        check (softer.size() > 8 && middle > -7.0 && middle < 2.0 && softer.front() > -16.0,
-               "at %.2fx there is no pause before %d hits (%.1f dB, at worst %.1f dB against the recording)", tempo, (int) softer.size(), middle, softer.empty() ? 0.0 : softer.front());
+        check (softer.size() > 8 && middle > -16.0 && middle < -5.0 && softer.front() > -26.0,
+               "at %.2fx the sound dies away before %d hits, without a pause (%.1f dB, at worst %.1f dB against the recording)", tempo, (int) softer.size(), middle, softer.empty() ? 0.0 : softer.front());
     }
 
     struct Case { const char* name; Tempo tempo; double pitch; };
