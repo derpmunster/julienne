@@ -88,6 +88,7 @@ private:
     double lasting = 0.0;           // ...and up to where this one keeps its recorded speed
     int loopEnd = 0;
     float punch = 1.0f;
+    double late = 0.0;              // how far the source has fallen behind in it
     float faded[Piece::bands] = {}; // what each band has lost by falling behind, natural log
     float leaving[Piece::bands] = {};   // how fast the sound before the last join fades, natural log per source sample
 

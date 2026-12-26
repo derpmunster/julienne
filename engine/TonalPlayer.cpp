@@ -68,6 +68,7 @@ void TonalPlayer::restart (const TonalLayer& l, int pieceIndex, double position,
 void TonalPlayer::enter (int index, double least) noexcept
 {
     piece = index;
+    late = 0.0;
     const Piece& p = layer->pieces[(size_t) index];
     pieceEnd = endBeat = loopEnd;
     if ((size_t) index + 1 < layer->pieces.size() && layer->pieces[(size_t) index + 1].start < loopEnd)
@@ -114,8 +115,10 @@ bool TonalPlayer::plan (int n, const Clock& clock, TonalWorkspace& space) noexce
             if (segment->end <= pieceEnd + 1.0)
                 source = std::min (source, (double) segment->end);
 
-            const float behind = (float) (next.behind + punch * (next.source - source));
             const Piece& p = layer->pieces[(size_t) piece];
+            const double was = late;
+            late = std::max (0.0, late + next.behind + punch * (next.source - source));
+            const float behind = (float) (p.fadeAfter (late) - p.fadeAfter (was));
             const float moved = (float) (source - lastSource);
             for (int b = 0; b < Piece::bands; ++b)
             {

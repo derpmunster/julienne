@@ -1,6 +1,9 @@
 #include "ShortSounds.h"
 #include "Fft.h"
 
+#include <complex>
+#include <numeric>
+
 namespace julienne
 {
 
@@ -299,6 +302,17 @@ public:
         {
             const size_t p = (size_t) k, m = (size_t) (size - k);
             out.push_back (std::sqrt (re[p] * re[p] + im[p] * im[p] + re[m] * re[m] + im[m] * im[m]));
+        }
+    }
+
+    /** The last measurement itself, left and right one after the other for every bin. */
+    void channels (std::vector<std::complex<float>>& out) const
+    {
+        for (int k = bin.front(); k < bin.back(); ++k)
+        {
+            const size_t p = (size_t) k, m = (size_t) (size - k);
+            out.push_back ({ 0.5f * (re[p] + re[m]), 0.5f * (im[p] - im[m]) });
+            out.push_back ({ 0.5f * (im[p] + im[m]), 0.5f * (re[m] - re[p]) });
         }
     }
 
@@ -651,18 +665,23 @@ std::vector<Verdict> measureBass (TonalLayer& layer, Spectrum& spectrum, double 
 }
 
 /** Strings, bars and skins keep their tones where they are while they fade. A voice does not.
-    Returns how alike the spectra are 70 ms apart, 0..1, or -1 if the sound is too short to tell. */
-double steadiness (const TonalLayer& layer, const Piece& piece, int length, double sampleRate, Spectrum& fine)
+    alike: how alike the spectra are 70 ms apart, 0..1, or -1 if the sound is too short to tell.
+    tones: 1 if every bin keeps its frequency, as tones do. In a wash of reverb it wanders: around 0. -2 if too short. */
+struct Steady { double alike = -1.0, tones = -2.0; };
+
+Steady steadiness (const TonalLayer& layer, const Piece& piece, int length, double sampleRate, Spectrum& fine)
 {
     const int size = fine.length(), hop = size / 4, apart = std::max (1, (int) std::lround (0.070 * sampleRate / layer.step / hop));
     const TonalLayer::Segment& segment = layer.segments[(size_t) layer.segmentAt (piece.start)];
     std::vector<float> all;
+    std::vector<std::complex<float>> spectra;
     float bands[Piece::bands];
     int frames = 0;
     for (int at = 0; at + size <= length / layer.step; at += hop, ++frames)
     {
         fine.measure (segment, piece.start / layer.step + at, size, bands);
         fine.magnitudes (all);
+        fine.channels (spectra);
     }
 
     double alike = 0.0, weight = 1.0e-20;
@@ -680,11 +699,36 @@ double steadiness (const TonalLayer& layer, const Piece& piece, int length, doub
         alike += xx * (xy / std::sqrt (xx * yy));
         weight += xx;
     }
-    return frames > apart ? alike / weight : -1.0;
+
+    // How far a bin turns in half a window, against how far it turns in the next half.
+    double same = 0.0, turns = 1.0e-20;
+    const size_t bins = 2 * (size_t) n;
+    for (int f = 1; f + 4 < frames; ++f)                    // the first window has the attack in it
+        for (size_t k = 0; k < bins; ++k)
+        {
+            const std::complex<float> a = spectra[(size_t) f * bins + k], b = spectra[(size_t) (f + 2) * bins + k], c = spectra[(size_t) (f + 4) * bins + k];
+            const std::complex<float> turn = (c * std::conj (b)) * std::conj (b * std::conj (a));
+            const float size4 = std::abs (turn);
+            if (size4 > 1.0e-24f)
+            {
+                const double w = std::sqrt (size4);
+                same += w * turn.real() / size4;
+                turns += w;
+            }
+        }
+    return { frames > apart ? alike / weight : -1.0, frames > 5 ? same / turns : -2.0 };
 }
 
+/** For each piece of the body, what tells a wash from a held note. */
+struct Texture
+{
+    double tones = -2.0;                    // see Steady
+    double fall = 0.0, rate = 0.0;          // dB from the first third to the last, and per second
+    int swell = 0;                          // source samples until something else comes in
+};
+
 /** struck comes back as how sure it is that this is a loop of struck or plucked strings. */
-std::vector<Verdict> measureBody (TonalLayer& layer, Spectrum& spectrum, Spectrum& fine, double sampleRate, double& struck)
+std::vector<Verdict> measureBody (TonalLayer& layer, Spectrum& spectrum, Spectrum& fine, double sampleRate, double& struck, std::vector<Texture>& textures)
 {
     const int size = spectrum.length(), hop = size / 4;
     const double seconds = hop * layer.step / sampleRate, middle = 0.5 * size * layer.step;      // the first window is centred there
@@ -710,7 +754,20 @@ std::vector<Verdict> measureBody (TonalLayer& layer, Spectrum& spectrum, Spectru
         s.shape = measure (course.total, seconds, bodyLimits.look, bodyLimits.rise);
         s.fade = measureFade (course.total, s.shape.peak, seconds);
         const double lasts = middle + s.shape.knee * seconds * sampleRate;
-        s.steady = steadiness (layer, piece, (int) lasts, sampleRate, fine);
+        s.steady = steadiness (layer, piece, (int) lasts, sampleRate, fine).alike;
+
+        Texture texture;
+        texture.tones = steadiness (layer, piece, length, sampleRate, fine).tones;
+        const int points = (int) course.total.size(), third = points / 3;
+        if (third > 0)
+        {
+            auto mean = [&] (int from) { return std::accumulate (course.total.begin() + from, course.total.begin() + from + third, 0.0) / third; };
+            texture.fall = mean (0) - mean (points - third);
+            texture.rate = texture.fall / ((points - third) * seconds);
+        }
+        const Shape louder = measure (course.total, seconds, bodyLimits.look, 14.0);      // a wash goes up and down by itself
+        texture.swell = louder.swell + 1 < points && points >= 5 ? (int) (louder.swell * seconds * sampleRate) : length;
+        textures.push_back (texture);
 
         // Over in no time, or keeping its tones.
         const double slow = s.steady < 0.0 ? 0.0 : ramp (lasts / sampleRate, 0.12, 0.22) * ramp (-s.shape.rate, -110.0, -60.0);
@@ -778,7 +835,7 @@ double freshNoise (const NoiseLayer& layer, int anchor, double sampleRate)
     return std::max (0.0, power (anchor, false) - (anchor > 0 ? 1.26 * power (anchor - 1, true) : 0.0));
 }
 
-std::vector<Verdict> measureNoise (NoiseLayer& layer, const std::vector<Anchor>& anchors, int frames, double sampleRate)
+std::vector<Verdict> measureNoise (NoiseLayer& layer, std::vector<int>& swells, const std::vector<Anchor>& anchors, int frames, double sampleRate)
 {
     constexpr int skip = 4;
     const double seconds = skip * layer.cell / sampleRate;
@@ -805,6 +862,7 @@ std::vector<Verdict> measureNoise (NoiseLayer& layer, const std::vector<Anchor>&
         piece.length = (int) (sure * std::min (shape.knee, shape.swell) * seconds * sampleRate);
         piece.fall[0] = (float) perSample (sure * rateBeyond (shape, noiseLimits), sampleRate);
         layer.pieces.push_back (piece);
+        swells.push_back (shape.swell + 1 < (int) curve.size() && curve.size() >= 5 ? (int) (shape.swell * seconds * sampleRate) : end - piece.start);
 
         const int points = (int) curve.size(), least = std::max (5, (int) (0.05 / seconds));
         Tails tail;
@@ -816,6 +874,86 @@ std::vector<Verdict> measureNoise (NoiseLayer& layer, const std::vector<Anchor>&
     for (size_t a = 0; a < anchors.size(); ++a)
         layer.ground.push_back ((float) std::sqrt (std::pow (10.0, 0.1 * groundAt (layer.pieces, tails, a, 0, 2.0 * sampleRate)) / (flatPower * layer.channels)));
     return drums;
+}
+
+/** Drums in a room, or with any other effect that leaves a wash behind. A producer wants to hear the hits of a slower
+    loop, and not a longer room: the wash keeps its own time, and when the slower song leaves more of it than there is,
+    it fades away. Whatever has a pitch and stays is left to stretch, and so is everything in the bass: a note is worth more.
+
+    One hit says little, so the loop decides: nearly nothing in it keeps a frequency, and it falls after every hit. In such a
+    loop the doubt about a single sound counts for the dry side. Only one that clearly sings is left alone. */
+void dryTails (Layers& layers, const std::vector<Texture>& textures, const std::vector<int>& swells, double sampleRate)
+{
+    std::vector<double> tones, rates;
+    for (const Texture& t : textures)
+        if (t.tones > -1.5)
+        {
+            tones.push_back (t.tones);
+            rates.push_back (t.rate);
+        }
+    if (tones.size() < 4)
+        return;
+    auto median = [] (std::vector<double>& x)
+    {
+        std::nth_element (x.begin(), x.begin() + (int) x.size() / 2, x.end());
+        return x[x.size() / 2];
+    };
+
+    // The noise says best whether a sound dies away between the hits: a tone may well stand still in it.
+    std::vector<double> dies;
+    for (size_t a = 0; a < layers.anchors.size(); ++a)
+    {
+        const float* run = layers.noise.level.data() + layers.noise.firstLevel[a];
+        const int cells = layers.noise.firstLevel[a + 1] - layers.noise.firstLevel[a] - (int) (0.012 * sampleRate / layers.noise.cell), third = cells / 3;
+        if (cells * layers.noise.cell < 0.06 * sampleRate)
+            continue;
+        double first = 0.0, last = 0.0;
+        for (int i = 0; i < third; ++i)
+        {
+            first += (double) run[i] * run[i];
+            last += (double) run[cells - 1 - i] * run[cells - 1 - i];
+        }
+        dies.push_back (decibels (first / third) - decibels (last / third));
+    }
+    if (dies.empty())
+        return;
+    const double drums = ramp (-median (tones), -0.62, -0.52) * ramp (median (dies), 1.5, 3.3);
+    if (drums <= 0.0)
+        return;
+    const double rate = std::clamp (median (rates), 20.0, 60.0);
+
+    const int finish = layers.bass.segments.back().end;
+    // At its own speed for nearly all of the way: the last bit takes up the time that a slower song adds. By then it is
+    // quiet, and it fades like the loop does, faster the longer it has to last. So it neither stops dead nor hangs on.
+    auto dry = [&] (Piece& p, int end, int swell, double sure)
+    {
+        const double length = std::min ((double) swell, 0.9 * (end - p.start));
+        p.length = std::max (p.length, (int) (sure * length));
+        if (swell < length + 1.0)       // something quieter still comes in there, and a fade would take it away
+            return;
+        for (size_t b = 0; b < Piece::bands; ++b)
+        {
+            p.fall[b] = std::max (p.fall[b], (float) perSample (sure * rate, sampleRate));
+            p.most[b] += (float) sure * (nepers (60.0) - p.most[b]);
+        }
+        p.hurry = (float) (sure * 6.0 / sampleRate);
+    };
+
+    for (size_t a = 0; a < layers.anchors.size(); ++a)
+    {
+        dry (layers.noise.pieces[a], a + 1 < layers.anchors.size() ? layers.anchors[a + 1].position : finish, swells[a], drums);
+        layers.noise.ground[a] *= (float) (1.0 - drums);
+    }
+    size_t a = 0;
+    for (size_t p = 0; p < layers.body.pieces.size(); ++p)
+    {
+        Piece& piece = layers.body.pieces[p];
+        while (a + 1 < layers.anchors.size() && layers.anchors[a].position < piece.start)
+            ++a;
+        const Texture& t = textures[p];
+        const double sings = t.tones < -1.5 ? 0.0 : ramp (t.tones, 0.60, 0.85) * ramp (-t.fall, -6.0, -3.0);
+        dry (piece, endOf (layers.body, p), std::min (t.swell, swells[a]), drums * (1.0 - sings));
+    }
 }
 
 } // namespace
@@ -839,9 +977,13 @@ void findShortSounds (Layers& layers, double sampleRate)
     cutPieces (layers.body, layers.anchors, above, arrives);
 
     double struck = 0.0;
-    const std::vector<Verdict> plucks = measureBody (layers.body, mid, fine, sampleRate, struck);
+    std::vector<Texture> textures;
+    std::vector<int> swells;
+    const std::vector<Verdict> plucks = measureBody (layers.body, mid, fine, sampleRate, struck, textures);
     const std::vector<Verdict> kicks = measureBass (layers.bass, deep, sampleRate, struck);
-    const std::vector<Verdict> drums = measureNoise (layers.noise, layers.anchors, layers.bass.segments.back().end, sampleRate);
+    const std::vector<Verdict> drums = measureNoise (layers.noise, swells, layers.anchors, layers.bass.segments.back().end, sampleRate);
+
+    dryTails (layers, textures, swells, sampleRate);
 
     // What to call it: the loudest layer has the say. The bass of a kick doesn't have to be the
     // loudest, because most of a kick's click is somewhere else.

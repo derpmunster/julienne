@@ -173,7 +173,7 @@ void NoisePlayer::startGrain (const Clock& clock) noexcept
 float NoisePlayer::loudness() const noexcept
 {
     const float level = layers->noise.levelAt (anchor, std::min (source, lastLevel) - begin);
-    const float further = fall * (float) (behind + punch * std::max (0.0, source - lastLevel));
+    const float further = fall * (float) layers->noise.pieces[(size_t) anchor].fadeAfter (behind + punch * std::max (0.0, source - lastLevel));
     return further > 0.0f ? std::max (level * std::exp (-further), std::min (level, ground)) : level;
 }
 

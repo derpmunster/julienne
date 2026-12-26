@@ -51,6 +51,10 @@ struct Piece
     int length = 0;                    // how long it keeps its recorded speed in a slower song
     std::array<float, bands> fall {};  // how fast it goes on fading after that, per source sample; 0 = held.
     std::array<float, bands> most {};  // and how far at most: down to what lies underneath. Both natural log
+    float hurry = 0.0f;                // and how much faster it fades the further it falls behind, per source sample
+
+    /** What a fade of 1 per source sample comes to for a sound that has fallen `behind` by this much. */
+    double fadeAfter (double behind) const noexcept { return behind * (1.0 + 0.5 * hurry * behind); }
 };
 
 struct TonalLayer

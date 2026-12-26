@@ -822,6 +822,91 @@ void testHeldSounds()
 }
 
 //==============================================================================
+/** The same loop in a room: every channel gets its own noise, dying away by 40 dB a second. */
+AudioData inRoom (AudioData audio, float wet)
+{
+    const int length = (int) (0.9 * audio.sampleRate);
+    uint32_t random = 1;
+    for (int c = 0; c < audio.channels; ++c)
+    {
+        std::vector<float> dry ((size_t) audio.frames), room ((size_t) length);
+        double energy = 0.0, soft = 0.0;
+        for (int i = 0; i < length; ++i)
+        {
+            random = random * 1664525u + 1013904223u;
+            soft += 0.4 * ((double) (random >> 8) / 8388608.0 - 1.0 - soft);        // darker than white noise
+            room[(size_t) i] = (float) (soft * std::exp (-4.6 * i / audio.sampleRate));
+            energy += (double) room[(size_t) i] * room[(size_t) i];
+        }
+        for (int i = 0; i < audio.frames; ++i)
+            dry[(size_t) i] = audio.at (c, i);
+        const float gain = wet / (float) std::sqrt (energy);
+        for (int i = 0; i < audio.frames; ++i)
+        {
+            float sum = 0.0f;
+            for (int k = 0; k < length; ++k)
+                sum += room[(size_t) k] * dry[(size_t) (i >= k ? i - k : i - k + audio.frames)];
+            audio.pcmFloat[(size_t) (i * audio.channels + c)] = 0.5f * (dry[(size_t) i] + gain * sum);
+        }
+    }
+    return audio;
+}
+
+void testTails()
+{
+    std::puts ("The room behind the drums keeps its own time");
+
+    const char* drums = "K.h.S.h.K.K.S.h.K.S.h.KhS.K.S.h.";
+    std::vector<Part> parts;
+    for (int i = 0; drums[i] != 0; ++i)
+        if (drums[i] != '.')
+            parts.push_back ({ i * 0.25, drums[i] });
+    const Sample sample (inRoom (mix (parts, 8.0, 22050.0, 1, false), 0.5f));
+    const double rate = sample.audio.sampleRate;
+
+    for (double tempo : { 0.766, 0.5 })
+    {
+        const Take take = play (sample, 7.9 / tempo, rate, constant (tempo));
+        std::vector<double> alike;
+        double rest = 0.0, before = 0.0;
+        for (size_t h = 0; h + 1 < sample.layers.anchors.size(); ++h)
+        {
+            const int hit = sample.layers.anchors[h].position, gap = sample.layers.anchors[h + 1].position - hit;
+            const int start = (int) std::lround (take.when (hit)), next = (int) std::lround (take.when (hit + gap));
+            if (gap < 0.2 * rate || start < 0.02 * rate || next < 0)
+                continue;
+            // Slopes over four samples: the bass has its own rules, and higher up a fraction of a sample would matter.
+            auto recorded = [&] (int i) { return (double) sample.audio.at (0, hit + i) - sample.audio.at (0, hit + i - 4); };
+            auto played = [&] (int i) { return (double) take.left[(size_t) i] - take.left[(size_t) i - 4]; };
+
+            // A soft stroke just after another one keeps its distance to it, so it isn't exactly where the song has it.
+            double best = -1.0;
+            for (int lag = -(int) (0.010 * rate); lag <= (int) (0.010 * rate); ++lag)
+            {
+                double x = 0.0, y = 1.0e-20, z = 1.0e-20;
+                for (int i = (int) (0.12 * rate); i < 0.8 * gap; ++i)
+                {
+                    x += recorded (i) * played (start + lag + i);
+                    y += recorded (i) * recorded (i);
+                    z += played (start + lag + i) * played (start + lag + i);
+                }
+                best = std::max (best, x / std::sqrt (y * z));
+            }
+            alike.push_back (best);
+            for (int i = (int) (0.030 * rate); i > (int) (0.010 * rate); --i)
+            {
+                rest += played (next - i) * played (next - i);
+                before += recorded (gap - i) * recorded (gap - i);
+            }
+        }
+        std::sort (alike.begin(), alike.end());
+        const double likeness = alike.empty() ? 0.0 : alike[alike.size() / 2], louder = decibels (rest / before);
+        check (likeness > 0.8, "at %.2fx the tails are the recording from 120 ms on (likeness %.3f, the middle one of %d)", tempo, likeness, (int) alike.size());
+        check (louder < 0.5 && louder > (tempo < 0.6 ? -20.0 : -6.0), "at %.2fx they reach the next hit %.1f dB softer than recorded: faded, and not gone", tempo, -louder);
+    }
+}
+
+//==============================================================================
 void testSlices()
 {
     std::puts ("Single slices");
@@ -1067,7 +1152,7 @@ int main (int count, char** arguments)
     struct Group { const char* name; void (*run)(); };
     const Group groups[] = {
         { "hits",    testHits },    { "recorded", testAsRecorded }, { "time", testOnTime }, { "smooth", testSmooth },
-        { "clicks",  testClicks },  { "short",    testShortSounds }, { "held", testHeldSounds }, { "slices", testSlices }, { "files", testOddFiles },
+        { "clicks",  testClicks },  { "short",    testShortSounds }, { "held", testHeldSounds }, { "tails", testTails }, { "slices", testSlices }, { "files", testOddFiles },
         { "budget",  testBudget },
     };
 
