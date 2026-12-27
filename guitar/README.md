@@ -136,14 +136,14 @@ Song tempo given, takes whose beat is right. The numbers are how far the true st
 
 | | Takes | As played | Corrected | Goal |
 | --- | --- | --- | --- | --- |
-| Judging, as recorded | 29 | 10 / 29 ms | 7 / 27 ms | 10 / 30 ms |
+| Judging, as recorded | 30 | 10 / 29 ms | 7 / 27 ms | 10 / 30 ms |
 | Judging, loosened | 26 | 38 / 79 ms | 9 / 46 ms | 10 / 30 ms |
 | Adjusting, as recorded | 133 | 11 / 32 ms | 7 / 29 ms | 10 / 30 ms |
 | Adjusting, loosened | 115 | 38 / 83 ms | 8 / 45 ms | 10 / 30 ms |
 
-- **As recorded says little.** Those takes were played to a click and nearly reach the goal before anything is done. In 5 of the 29 the middle strum gets more than 1 ms worse.
+- **As recorded says little.** Those takes were played to a click and nearly reach the goal before anything is done. In 5 of the 30 the middle strum gets more than 1 ms worse.
 - **Loosened, one strum in ten is still 45 ms or more off.** Every strum is thrown off by about 20 ms there, on top of the player's own unevenness. Perfect strums don't change that (5 / 44 ms), and neither does claiming nearly every strum for a place (9 / 39 ms), which goes against leaving unclear notes alone.
-- **Loudness** was tested by making one strum in five 3 to 6 dB louder or softer. In the 4 judging takes that repeat enough, these strums go from 4.6 to 1.7 dB off, and 90% of the others change by less than 2.4 dB. The other 25 takes are not leveled at all.
+- **Loudness** was tested by making one strum in five 3 to 6 dB louder or softer. In the 4 judging takes that repeat enough, these strums go from 4.6 to 1.7 dB off, and 90% of the others change by less than 2.4 dB. The other 26 takes are not leveled at all.
 
 ## Good to know
 
