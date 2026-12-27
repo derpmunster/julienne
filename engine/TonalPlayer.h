@@ -75,6 +75,7 @@ private:
     void depart (TonalWorkspace&) noexcept;
     void fade (float* gains) const noexcept;
     void addWindow (int centre, int source, TonalWorkspace&) noexcept;
+    void readAcross (double source, const Kernel&, float& left, float& right) const noexcept;
     void transform (int centre, float* re, float* im, TonalWorkspace&) const noexcept;
 
     const TonalLayer* layer = nullptr;

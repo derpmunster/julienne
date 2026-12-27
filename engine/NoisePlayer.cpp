@@ -218,6 +218,27 @@ void NoisePlayer::play (Grain& grain, float* left, float* right, int n, const Cl
         const float* taps = kernel.at (grain.position - at);
         float l = 0.0f, r = 0.0f;
 
+        // Every hit has its own loudness curve. Right at a hit the kernel reaches across to the other sound,
+        // whose samples need the loudness they were stored with.
+        const int seam = layers->anchors[(size_t) anchor].position;
+        if (grain.verbatim && anchor > 0 && at - Kernel::before < seam && at - Kernel::before + Kernel::points > seam)
+        {
+            for (int k = 0; k < Kernel::points; ++k)
+            {
+                const int j = at - Kernel::before + k;
+                if (j < 0 || j >= frames)
+                    continue;
+                const int whose = j < seam ? anchor - 1 : anchor;
+                const float x = taps[k] * noise.levelAt (whose, j - layers->anchors[(size_t) whose].position);
+                l += x * (float) flat[j * channels];
+                r += x * (float) flat[j * channels + channels - 1];
+            }
+            recorded.next();
+            left[i] += l * gain * grain.polarity;
+            right[i] += r * gain * grain.polarity;
+            continue;
+        }
+
         if (at >= Kernel::before && at + Kernel::points / 2 + 1 < frames)
         {
             if (channels == 2) Kernel::read<2> (flat + (size_t) at * 2, taps, l, r);
