@@ -1,5 +1,8 @@
 #include "Beats.h"
 
+#include "../engine/Fft.h"
+
+#include <array>
 #include <cstdint>
 #include <utility>
 
@@ -9,13 +12,26 @@ namespace julienne::guitar
 namespace
 {
 
-constexpr double framesPerSecond = 100.0;
-constexpr double slowest = 55.0, fastest = 185.0, tempoStep = 1.02;     // BPM, and from one tempo to the next
-constexpr double usualTempo = 105.0;
-constexpr double tempoChange = 1.6;             // what one step of tempo from beat to beat costs
-constexpr double emptyBeat = 0.5;               // what a beat without a strum costs
+// Following the tempo
+constexpr double framesPerSecond = 200.0;
+constexpr double slowest = 55.0, fastest = 215.0;       // BPM, without the song's tempo to go by
+constexpr double usualTempo = 115.0, usualWidth = 0.16; // the same; how far from it is usual, as a logarithm
+constexpr double songWidth = 0.005;             // how far the middle tempo of a take usually is from the song's
+constexpr double farthest = 1.08;               // how far a beat can be from the middle tempo
+constexpr double wander = 0.03;                 // and how far it usually is, as a logarithm
+constexpr double tempoChange = 50.0;            // what a change of tempo from one beat to the next costs, for its logarithm
+constexpr double emptyBeat = 0.3;               // what a beat without a strum costs
+constexpr int nearBeat = 12;                    // frames
 constexpr double bassWeight = 0.8;
-constexpr double spread = 2.6;                  // frames a strum may lie off its place
+constexpr double spread = 5.2;                  // frames a strum may lie off its place
+
+// Choosing between readings
+constexpr size_t fewestStrums = 8, fewestBeats = 8;
+constexpr double clearlyAhead = 0.8;            // share of the best place for the count, to be sure of it
+constexpr double tempoAhead = 8.0;              // what the best tempo has to be better by, to be sure of it
+constexpr double cutAt = 0.02;                  // seconds: a strum this early means that the recording was trimmed to it
+constexpr double trimmed = 1.0;                 // what that says for a beat on this strum, as a logarithm
+constexpr double fourIsUsual = 2.0;             // what another length of the bar has to be better by
 
 /** How likely a strum is at each place within a beat of this length, as a logarithm. */
 std::vector<float> placesOfStrums (int length)
@@ -75,9 +91,15 @@ std::vector<double> moveToStrums (const std::vector<double>& beats, const std::v
     return out;
 }
 
+struct Tracked
+{
+    std::vector<double> beats;
+    double score = -1.0e30;
+};
+
 /** The likeliest row of beats. At every moment the state is a tempo and a place within the beat; the tempo can change
-    a little at each beat. expected = the tempo to look around, 0 for any. */
-std::vector<double> track (const std::vector<Strum>& strums, double seconds, double expected)
+    a little at each beat, but not go far from the middle one. */
+Tracked track (const std::vector<Strum>& strums, double seconds, double middle)
 {
     const int frames = (int) (seconds * framesPerSecond) + 1;
     std::vector<double> strength ((size_t) frames, 0.0), bass ((size_t) frames, 0.0);
@@ -87,63 +109,66 @@ std::vector<double> track (const std::vector<Strum>& strums, double seconds, dou
         const int at = std::clamp ((int) std::lround (s.seconds * framesPerSecond), 0, frames - 1);
         strength[(size_t) at] += s.strength;
         bass[(size_t) at] += s.bass;
-        for (int i = std::max (0, at - 6); i <= std::min (frames - 1, at + 6); ++i)
+        for (int i = std::max (0, at - nearBeat); i <= std::min (frames - 1, at + nearBeat); ++i)
             close[(size_t) i] = 1;
     }
 
-    // The states of tempo k are first[k] up to first[k + 1], one for each frame of its beat.
-    std::vector<double> lengths;
-    for (double bpm = slowest; bpm <= fastest; bpm *= tempoStep)
-        lengths.push_back (60.0 * framesPerSecond / bpm);
-    const int tempos = (int) lengths.size();
+    // Every tempo is a whole number of frames for a beat. The states of tempo k are first[k] up to first[k + 1].
+    const double usual = 60.0 * framesPerSecond / middle;
+    const int shortest = (int) std::floor (usual / farthest), longest = (int) std::ceil (usual * farthest);
+    const int tempos = longest - shortest + 1;
     std::vector<int> first (1, 0);
     std::vector<std::vector<float>> strumPlaces, bassPlaces;
-    for (const double length : lengths)
+    std::vector<double> cost;                   // of a beat of this length
+    for (int length = shortest; length <= longest; ++length)
     {
-        const int whole = (int) std::lround (length);
-        first.push_back (first.back() + whole);
-        strumPlaces.push_back (placesOfStrums (whole));
-        bassPlaces.push_back (placesOfBass (whole));
+        first.push_back (first.back() + length);
+        strumPlaces.push_back (placesOfStrums (length));
+        bassPlaces.push_back (placesOfBass (length));
+        const double off = std::log (length / usual) / wander;
+        cost.push_back (0.5 * off * off);
     }
 
-    const double around = expected > 0.0 ? expected : usualTempo, width = expected > 0.0 ? 0.06 : 0.45;
     std::vector<float> now ((size_t) first.back()), next (now.size());
     for (int k = 0; k < tempos; ++k)
-    {
-        const double off = std::log (60.0 * framesPerSecond / lengths[(size_t) k] / around) / width;
         for (int s = first[(size_t) k]; s < first[(size_t) k + 1]; ++s)
-            now[(size_t) s] = (float) (-1.5 * off * off - std::log ((double) (first[(size_t) k + 1] - first[(size_t) k])));
-    }
+            now[(size_t) s] = (float) (-cost[(size_t) k] - std::log ((double) (shortest + k)));
 
-    std::vector<std::vector<uint8_t>> cameFrom ((size_t) frames, std::vector<uint8_t> ((size_t) tempos));
-    std::vector<double> ends ((size_t) tempos);
+    std::vector<uint8_t> cameFrom ((size_t) frames * (size_t) tempos);
+    std::vector<double> ends ((size_t) tempos), before ((size_t) tempos);
+    std::vector<int> source ((size_t) tempos);
     for (int i = 0; i < frames; ++i)
     {
+        // The best way into each tempo. A change costs in proportion to its size, so two passes find it.
         for (int k = 0; k < tempos; ++k)
-            ends[(size_t) k] = now[(size_t) first[(size_t) k + 1] - 1];
+        {
+            before[(size_t) k] = ends[(size_t) k] = now[(size_t) first[(size_t) k + 1] - 1];
+            source[(size_t) k] = k;
+        }
+        auto reach = [&] (int k, int from)
+        {
+            if (const double x = before[(size_t) from] - tempoChange * std::log ((double) (shortest + std::max (k, from)) / (shortest + std::min (k, from))); x > before[(size_t) k])
+            {
+                before[(size_t) k] = x;
+                source[(size_t) k] = source[(size_t) from];
+            }
+        };
+        for (int k = 1; k < tempos; ++k)
+            reach (k, k - 1);
+        for (int k = tempos - 2; k >= 0; --k)
+            reach (k, k + 1);
 
         for (int k = 0; k < tempos; ++k)
         {
-            double best = -1.0e30;
-            int from = k;
-            for (int j = std::max (0, k - 4); j <= std::min (tempos - 1, k + 4); ++j)
-                if (const double x = ends[(size_t) j] - tempoChange * std::abs (j - k); x > best)
-                {
-                    best = x;
-                    from = j;
-                }
-            cameFrom[(size_t) i][(size_t) k] = (uint8_t) from;
-
+            cameFrom[(size_t) i * (size_t) tempos + (size_t) k] = (uint8_t) source[(size_t) k];
             const int start = first[(size_t) k], end = first[(size_t) k + 1];
-            for (int s = end - 1; s > start; --s)
-                next[(size_t) s] = now[(size_t) s - 1];
-            next[(size_t) start] = (float) (best - (close[(size_t) i] ? 0.0 : emptyBeat));
+            std::copy_backward (now.begin() + start, now.begin() + end - 1, next.begin() + end);
+            next[(size_t) start] = (float) (before[(size_t) k] - cost[(size_t) k] - (close[(size_t) i] ? 0.0 : emptyBeat));
 
             if (strength[(size_t) i] > 0.0)
                 for (int s = start; s < end; ++s)
-                    next[(size_t) s] = (float) (next[(size_t) s]
-                                                + (strength[(size_t) i] * strumPlaces[(size_t) k][(size_t) (s - start)]
-                                                   + bassWeight * bass[(size_t) i] * bassPlaces[(size_t) k][(size_t) (s - start)]));
+                    next[(size_t) s] += (float) (strength[(size_t) i] * strumPlaces[(size_t) k][(size_t) (s - start)]
+                                                 + bassWeight * bass[(size_t) i] * bassPlaces[(size_t) k][(size_t) (s - start)]);
         }
         std::swap (now, next);
     }
@@ -157,39 +182,474 @@ std::vector<double> track (const std::vector<Strum>& strums, double seconds, dou
     {
         const int at = i - place;
         beats.push_back (at / framesPerSecond);
-        k = cameFrom[(size_t) at][(size_t) k];
-        place = first[(size_t) k + 1] - first[(size_t) k] - 1;
+        k = cameFrom[(size_t) at * (size_t) tempos + (size_t) k];
+        place = shortest + k - 1;
         i = at - 1;
     }
     std::reverse (beats.begin(), beats.end());
-    return moveToStrums (beats, strums);
+    return { moveToStrums (beats, strums), *std::max_element (now.begin(), now.end()) };
 }
 
-/** The same count, started half a beat later. */
-std::vector<double> halfBeatLater (const std::vector<double>& beats)
+/** The best row of beats near this tempo. */
+Tracked trackAround (const std::vector<Strum>& strums, double seconds, double bpm)
 {
-    std::vector<double> out;
-    for (size_t i = 0; i + 1 < beats.size(); ++i)
-        out.push_back (0.5 * (beats[i] + beats[i + 1]));
+    Tracked best;
+    for (int step = -6; step <= 6; ++step)
+    {
+        const double off = 0.01 * step;
+        Tracked t = track (strums, seconds, bpm * std::exp (off));
+        t.score -= 0.5 * off * off / songWidth / songWidth;
+        if (t.score > best.score)
+            best = std::move (t);
+    }
+    return best;
+}
+
+/** The best rows of beats at any tempo, no two of them near each other, the likeliest first. */
+std::vector<Tracked> trackAnywhere (const std::vector<Strum>& strums, double seconds, size_t most)
+{
+    std::vector<std::pair<double, Tracked>> all;
+    for (double bpm = slowest; bpm <= fastest; bpm *= 1.02)
+    {
+        const double off = std::log (bpm / usualTempo) / usualWidth;
+        all.emplace_back (bpm, track (strums, seconds, bpm));
+        all.back().second.score -= 0.5 * off * off;
+    }
+    std::stable_sort (all.begin(), all.end(), [] (const auto& a, const auto& b) { return a.second.score > b.second.score; });
+
+    std::vector<Tracked> out;
+    std::vector<double> taken;
+    for (auto& [bpm, t] : all)
+        if (out.size() < most && std::none_of (taken.begin(), taken.end(), [bpm = bpm] (double other) { return std::abs (std::log (bpm / other)) < 0.1; }))
+        {
+            taken.push_back (bpm);
+            out.push_back (std::move (t));
+        }
+    return out;
+}
+
+/** What tells where the count starts, for every strum. Each kind adds up to the same over the take. */
+struct Clue
+{
+    enum { played, strength, bass, chord, harmony, kinds };     // chord changes over a short and over a long time
+};
+
+using Clues = std::array<double, Clue::kinds>;
+
+/** How loud each semitone of the guitar is, every 23 ms. */
+class Semitones
+{
+public:
+    static constexpr int lowest = 40, count = 49;           // MIDI notes, E2 to E6
+
+    explicit Semitones (const AudioData& audio) : step (0.0232)
+    {
+        const double rate = audio.sampleRate;
+        const int size = rate > 50000.0 ? 16384 : 8192;
+        Fft fft (size);
+        std::vector<float> window ((size_t) size), re ((size_t) size), im ((size_t) size), scratch (2 * (size_t) size);
+        for (int i = 0; i < size; ++i)
+            window[(size_t) i] = (float) (0.5 - 0.5 * std::cos (6.283185307 * i / size));
+
+        // Two steps go through one transform, as its real and its imaginary part.
+        const int steps = (int) (audio.frames / rate / step) + 1;
+        std::vector<std::array<double, count>> levels ((size_t) steps);
+        double loudest = 1.0e-12;
+        for (int n = 0; n < steps; n += 2)
+        {
+            const int start = (int) (n * step * rate) - size / 2, other = (int) ((n + 1) * step * rate) - size / 2;
+            for (int i = 0; i < size; ++i)
+            {
+                re[(size_t) i] = window[(size_t) i] * mono (audio, start + i);
+                im[(size_t) i] = window[(size_t) i] * mono (audio, other + i);
+            }
+            fft.forward (re.data(), im.data(), scratch.data());
+            for (int s = 0; s < count; ++s)
+            {
+                const double low = hertz (s - 0.5) * size / rate, high = hertz (s + 0.5) * size / rate;
+                double first = 0.0, second = 0.0;
+                for (int k = (int) low; k <= (int) high + 1; ++k)
+                {
+                    const double part = std::min (high, k + 0.5) - std::max (low, k - 0.5);
+                    if (part <= 0.0)
+                        continue;
+                    const double a = re[(size_t) k], b = im[(size_t) k], c = re[(size_t) (size - k)], d = im[(size_t) (size - k)];
+                    first += part * 0.25 * ((a + c) * (a + c) + (b - d) * (b - d));
+                    second += part * 0.25 * ((b + d) * (b + d) + (c - a) * (c - a));
+                }
+                levels[(size_t) n][(size_t) s] = std::sqrt (first);
+                loudest = std::max (loudest, std::sqrt (first));
+                if (n + 1 < steps)
+                {
+                    levels[(size_t) n + 1][(size_t) s] = std::sqrt (second);
+                    loudest = std::max (loudest, std::sqrt (second));
+                }
+            }
+        }
+
+        // Hearing is closer to a logarithm. Octaves are the same note.
+        for (const auto& level : levels)
+        {
+            std::array<double, 12> notes {};
+            for (int s = 0; s < count; ++s)
+                notes[(size_t) ((lowest + s) % 12)] += std::log1p (level[(size_t) s] / (0.003 * loudest));
+            rows.push_back (notes);
+        }
+    }
+
+    /** How different the notes are after this moment from those before it, 0 to 1. */
+    double changeAt (double seconds, double reach) const
+    {
+        const auto before = mean (seconds - reach, seconds - 0.06), after = mean (seconds + 0.08, seconds + reach + 0.08);
+        double both = 0.0, a = 0.0, b = 0.0;
+        for (size_t i = 0; i < 12; ++i)
+        {
+            both += before[i] * after[i];
+            a += before[i] * before[i];
+            b += after[i] * after[i];
+        }
+        return std::min (a, b) < quiet ? 0.0 : 1.0 - both / std::sqrt (a * b);
+    }
+
+private:
+    static constexpr double quiet = 4.0;        // before the first strum everything would be a change
+
+    static double hertz (double semitone) { return 440.0 * std::pow (2.0, (lowest + semitone - 69.0) / 12.0); }
+
+    static float mono (const AudioData& audio, int i) { return 0.5f * (audio.at (0, i) + audio.at (1, i)); }
+
+    std::array<double, 12> mean (double from, double to) const
+    {
+        const int end = std::clamp ((int) std::lround (to / step), 1, (int) rows.size());
+        const int start = std::clamp ((int) std::lround (from / step), 0, end - 1);
+        std::array<double, 12> sum {};
+        for (int n = start; n < end; ++n)
+            for (size_t i = 0; i < 12; ++i)
+                sum[i] += rows[(size_t) n][i] / (end - start);
+        return sum;
+    }
+
+    double step;
+    std::vector<std::array<double, 12>> rows;
+};
+
+std::vector<Clues> findClues (const AudioData& audio, const std::vector<Strum>& strums)
+{
+    const Semitones semitones (audio);
+    std::vector<Clues> out;
+    Clues sums {};
+    for (const Strum& s : strums)
+    {
+        out.push_back ({ 1.0, s.strength, s.bass, semitones.changeAt (s.seconds, 0.35), semitones.changeAt (s.seconds, 0.9) });
+        for (size_t kind = 0; kind < sums.size(); ++kind)
+            sums[kind] += out.back()[kind];
+    }
+    // Longer takes say more, but strums of one take repeat each other.
+    for (Clues& c : out)
+        for (size_t kind = 0; kind < sums.size(); ++kind)
+            c[kind] *= std::sqrt ((double) strums.size()) / (sums[kind] + 1.0e-9);
+    return out;
+}
+
+// ------------------------------------------------------------------ where the count starts
+
+constexpr int parts = 12;                       // of a beat: sixteenths and triplets both fall on them
+
+/** How much each clue speaks for a count that has it at these places. The numbers come from the adjusting takes of
+    GuitarSet (guitar/README.md). A chord changes where a bar begins or an eighth before, a bass note is on the beat, and
+    off the beat the hand is lighter. */
+struct Place
+{
+    double part;                // twelfths of a beat
+    bool inBar;                 // counted from the start of the bar, otherwise from every beat
+    double strength, bass, chord, harmony;
+};
+
+constexpr Place places[] = {
+    { 0.0,  false, -0.9,  1.1,  0.7,  0.4 },
+    { 3.0,  false, -0.4, -0.9, -1.0,  0.3 },
+    { 6.0,  false,  0.8,  0.0, -0.2, -0.4 },
+    { 8.5,  false,  0.0, -0.1,  1.0,  0.0 },
+    { 0.0,  true,  -3.1,  0.4,  1.1,  1.6 },
+    { -6.0, true,  -0.7, -0.2,  0.8,  2.1 },
+    { 24.0, true,   0.4,  0.1, -0.4, -1.1 } };  // the middle of a bar of four
+
+/** 1 at the place, 0 from two twelfths away on. */
+double nearness (double distance) noexcept
+{
+    distance = std::abs (distance);
+    return distance < 1.0 ? 1.0 - 0.4 * distance : distance < 2.0 ? 0.6 * (2.0 - distance) : 0.0;
+}
+
+/** The distance on a circle, from -around / 2 to around / 2. */
+double onCircle (double distance, double around) noexcept
+{
+    return distance - around * std::round (distance / around);
+}
+
+/** Which beat a moment is on, with its fraction. The first and last beat go on outside of the row. */
+double beatAt (const std::vector<double>& beats, double seconds)
+{
+    const size_t i = std::clamp<size_t> ((size_t) (std::upper_bound (beats.begin(), beats.end(), seconds) - beats.begin()), 1, beats.size() - 1);
+    return (double) (i - 1) + (seconds - beats[i - 1]) / (beats[i] - beats[i - 1]);
+}
+
+struct Heard
+{
+    double at;                  // in twelfths of a beat
+    Clues clues;
+};
+
+/** How well a bar of this length fits that starts here, in twelfths of a beat. */
+double fitOfBar (const std::vector<Heard>& strums, int beatsInBar, int start)
+{
+    double sum = 0.0;
+    for (const Heard& s : strums)
+        for (const Place& p : places)
+        {
+            if (p.part == 24.0 && beatsInBar != 4)
+                continue;
+            if (const double near = nearness (onCircle (s.at - start - p.part, p.inBar ? beatsInBar * parts : parts)); near > 0.0)
+                sum += near * (p.strength * s.clues[Clue::strength] + p.bass * s.clues[Clue::bass]
+                               + p.chord * s.clues[Clue::chord] + p.harmony * s.clues[Clue::harmony]);
+        }
+    return sum;
+}
+
+/** How much a take is like itself this many beats later: how hard and how low the strums are, and where chords change. */
+struct Likeness
+{
+    explicit Likeness (const std::vector<Heard>& strums)
+    {
+        for (const Heard& s : strums)
+        {
+            const int quarter = std::max (0, (int) std::floor (s.at * 4.0 / parts + 0.5));
+            if (rows.size() <= (size_t) quarter / 4)
+                rows.resize ((size_t) quarter / 4 + 1);
+            for (size_t kind = 0; kind < Clue::kinds; ++kind)
+                rows[(size_t) quarter / 4][(size_t) (quarter % 4)][kind] += s.clues[kind];
+        }
+
+        // Only what differs from the usual beat counts, each kind with the same weight.
+        for (size_t kind = 0; kind < Clue::kinds; ++kind)
+        {
+            double squares = 0.0;
+            for (size_t q = 0; q < 4; ++q)
+            {
+                double sum = 0.0;
+                for (const auto& row : rows)
+                    sum += row[q][kind];
+                for (auto& row : rows)
+                {
+                    row[q][kind] -= sum / (double) rows.size();
+                    squares += row[q][kind] * row[q][kind];
+                }
+            }
+            for (auto& row : rows)
+                for (auto& quarter : row)
+                    quarter[kind] /= std::sqrt (squares) + 1.0e-9;
+        }
+    }
+
+    double after (int beats, size_t firstKind, size_t lastKind) const
+    {
+        double both = 0.0, a = 0.0, b = 0.0;
+        for (size_t i = 0; i + (size_t) beats < rows.size(); ++i)
+            for (size_t q = 0; q < 4; ++q)
+                for (size_t kind = firstKind; kind <= lastKind; ++kind)
+                {
+                    const double x = rows[i][q][kind], y = rows[i + (size_t) beats][q][kind];
+                    both += x * y;
+                    a += x * x;
+                    b += y * y;
+                }
+        return (int) rows.size() > beats + 2 ? both / std::sqrt (a * b + 1.0e-12) : 0.0;
+    }
+
+    double ofBar (int beats) const
+    {
+        return 1.6 * after (beats, Clue::strength, Clue::bass) + 5.3 * after (2 * beats, Clue::strength, Clue::bass)
+             + 4.4 * after (beats, Clue::chord, Clue::harmony) + 10.5 * after (2 * beats, Clue::chord, Clue::harmony);
+    }
+
+    std::vector<std::array<Clues, 4>> rows;     // for every beat and quarter of a beat
+};
+
+/** Strums on the second third of a beat: three equal eighths, not a swung pair. */
+bool hasThreeEighths (const std::vector<Heard>& strums, int start)
+{
+    double sum = 0.0;
+    for (const Heard& s : strums)
+        sum += std::abs (onCircle (s.at - start - 4.0, parts)) < 1.0;
+    return sum > 0.15 * (double) strums.size();
+}
+
+int lengthOfBar (const Likeness& likeness, bool threeEighths)
+{
+    int best = 4;
+    double most = likeness.ofBar (4) + fourIsUsual;
+    for (const int beats : { 3, 5 })
+        if (const double x = likeness.ofBar (beats); x > most)
+        {
+            most = x;
+            best = beats;
+        }
+
+    // Two bars of 6/8 are like two others just as well, so four beats can't lose against two. But then the chords of
+    // two beats already come back.
+    const double two = likeness.after (2, Clue::chord, Clue::harmony), four = likeness.after (4, Clue::chord, Clue::harmony);
+    return best == 4 && two > 0.25 && two > 0.6 * four && threeEighths ? 2 : best;
+}
+
+struct Count
+{
+    std::vector<Reading> readings;
+    double fit = 0.0;           // how well a bar of four fits on these beats, to compare one tempo with another
+};
+
+/** Four different places for the count on the same row of beats, the likeliest first. */
+Count placeCount (const std::vector<double>& row, double seconds, const std::vector<Strum>& strums, const std::vector<Clues>& clues)
+{
+    std::vector<Heard> heard;
+    for (size_t i = 0; i < strums.size(); ++i)
+        heard.push_back ({ parts * beatAt (row, strums[i].seconds), clues[i] });
+
+    auto fitsOfBar = [&heard] (int beatsInBar)
+    {
+        std::vector<double> out;
+        for (int start = 0; start < beatsInBar * parts; ++start)
+            out.push_back (fitOfBar (heard, beatsInBar, start));
+        return out;
+    };
+
+    // First as if in bars of four, to know the beat. Then the length of the bar, and the count once more.
+    const Likeness likeness (heard);
+    std::vector<double> fits = fitsOfBar (4);
+    const auto four = std::max_element (fits.begin(), fits.end());
+    Count out;
+    out.fit = 4.0 * *four + likeness.ofBar (4);
+    const int beatsInBar = lengthOfBar (likeness, hasThreeEighths (heard, (int) (four - fits.begin()) % parts));
+    if (beatsInBar != 4)
+        fits = fitsOfBar (beatsInBar);
+
+    // Who trims a recording cuts it right before a beat, more often than between two.
+    if (strums.front().seconds < cutAt)
+        for (int start = 0; start < (int) fits.size(); ++start)
+            fits[(size_t) start] += trimmed * nearness (onCircle (heard.front().at - start, parts));
+
+    const double best = *std::max_element (fits.begin(), fits.end());
+    double all = 0.0;
+    for (double& f : fits)
+        all += f = std::exp (f - best);
+
+    for (int n = 0; n < 4; ++n)
+    {
+        const int start = (int) (std::max_element (fits.begin(), fits.end()) - fits.begin()), part = start % parts;
+
+        // A twelfth more or less is still the same beat.
+        double share = 0.0;
+        for (int i = 0; i < (int) fits.size(); ++i)
+            if (std::abs (onCircle (i - part, parts)) < 1.5)
+            {
+                share += fits[(size_t) i];
+                fits[(size_t) i] = -1.0;
+            }
+
+        Reading r;
+        r.beatsInBar = beatsInBar;
+        r.firstBar = start / parts;
+        for (int i = -1; i < (int) row.size(); ++i)         // the count can begin before the row and end after it
+        {
+            const size_t next = std::clamp<size_t> ((size_t) (i + 1), 1, row.size() - 1);
+            const double length = row[next] - row[next - 1], beat = (i < 0 ? row[0] - length : row[(size_t) i]) + length * part / parts;
+            if (beat < 0.0 || beat > seconds)
+                continue;
+            if (i < 0)
+                r.firstBar = (r.firstBar + 1) % beatsInBar;
+            r.beats.push_back (beat);
+        }
+        r.beats = moveToStrums (r.beats, strums);
+        r.sure = n == 0 && share > clearlyAhead * all;
+        out.readings.push_back (std::move (r));
+    }
+    return out;
+}
+
+/** Bars of four counted twice as fast. */
+Reading doubled (const Reading& r)
+{
+    Reading out { {}, 4, 2 * r.firstBar % 4, false };
+    for (size_t i = 0; i < r.beats.size(); ++i)
+    {
+        out.beats.push_back (r.beats[i]);
+        if (i + 1 < r.beats.size())
+            out.beats.push_back (0.5 * (r.beats[i] + r.beats[i + 1]));
+    }
+    return out;
+}
+
+/** And half as fast: only the first and the third beat of the bar. */
+Reading halved (const Reading& r)
+{
+    Reading out { {}, 4, r.firstBar / 2, false };
+    for (size_t i = (size_t) r.firstBar % 2; i < r.beats.size(); i += 2)
+        out.beats.push_back (r.beats[i]);
     return out;
 }
 
 } // namespace
 
-/*  The first version, as measured in guitar/README.md. It takes every bar for four beats long and the first beat for
-    the first of a bar, and it is always sure. */
+/*  1. Follow the tempo (track). That gives evenly spaced beats, but any part of a beat could be the one that counts.
+    2. Try the count at all twelfths of a beat and all beats of the bar (placeCount). Chord changes say the most.
+    3. The length of the bar is where the take is most like itself again (lengthOfBar).
+    The numbers behind it are in guitar/README.md. */
 std::vector<Reading> findBeats (const AudioData& audio, const std::vector<Strum>& strums, double songBpm)
 {
+    const std::vector<Reading> nothing { { {}, 4, 0, false } };
+    if (strums.size() < fewestStrums)
+        return nothing;
     const double seconds = audio.frames / audio.sampleRate;
+    const std::vector<Clues> clues = findClues (audio, strums);
 
-    std::vector<Reading> out (1);
-    out[0].beats = track (strums, seconds, songBpm);
-    if (const double bpm = out[0].bpm(); bpm > 0.0)
-        for (std::vector<double> beats : { halfBeatLater (out[0].beats), track (strums, seconds, 2.0 * bpm), track (strums, seconds, 0.5 * bpm) })
+    if (songBpm > 0.0)
+    {
+        const Tracked t = trackAround (strums, seconds, std::clamp (songBpm, 30.0, 300.0));
+        if (t.beats.size() < fewestBeats)
+            return nothing;
+        std::vector<Reading> out = placeCount (t.beats, seconds, strums, clues).readings;
+        if (out[0].beatsInBar == 4)
         {
-            out.emplace_back();
-            out.back().beats = std::move (beats);
+            out.push_back (doubled (out[0]));
+            out.push_back (halved (out[0]));
         }
+        return out;
+    }
+
+    // The strums alone fit many tempos nearly as well. Where bars can be heard in them, the tempo is right.
+    struct Candidate
+    {
+        double score;
+        Count count;
+    };
+    std::vector<Candidate> candidates;
+    for (const Tracked& t : trackAnywhere (strums, seconds, 12))
+        if (t.beats.size() >= fewestBeats)
+        {
+            candidates.push_back ({ t.score, placeCount (t.beats, seconds, strums, clues) });
+            candidates.back().score += candidates.back().count.fit;
+        }
+    if (candidates.empty())
+        return nothing;
+    std::stable_sort (candidates.begin(), candidates.end(), [] (const Candidate& a, const Candidate& b) { return a.score > b.score; });
+
+    // The first suggestion is the same tempo with another count, and then come other tempos.
+    std::vector<Reading> out { candidates[0].count.readings[0], candidates[0].count.readings[1] };
+    for (size_t i = 1; i < std::min<size_t> (3, candidates.size()); ++i)
+    {
+            out.push_back (candidates[i].count.readings[0]);
+        out.back().sure = false;
+    }
+    out[0].sure = out[0].sure && candidates.size() > 1 && candidates[0].score > candidates[1].score + tempoAhead;
     return out;
 }
 

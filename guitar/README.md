@@ -1,6 +1,6 @@
 # Finding the beat in recorded guitars
 
-This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, has a first version of finding the beats, and a test program that says how good they are.
+This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, the beats and the bars, and a test program says how well.
 
 ## The parts
 
@@ -86,10 +86,44 @@ The adjusting column of the gate is the same measurement on that set: `--adjusti
 - **The true times are about 8 ms late** compared with the sound in most GuitarSet takes. In the made-up takes, whose times are exact, 99 of 100 strums are found within 2 ms.
 - **`clearEnough` in `Strums.cpp` decides how many soft strums are found.** Higher means fewer false ones and more missed ones.
 
+## The beats now
+
+`findBeats` was rewritten on 2026-12-27 and passes Gate 1. Judging set, 34 rhythm takes, with the strums above:
+
+| | First version | Now |
+| --- | --- | --- |
+| `--gate`: right at once or with one of three suggestions, 28 needed | 24 | 33 |
+| `--gate`: right at once | not listed | 28 |
+| `--gate`: wrong without saying that it is unsure, at most 2 allowed | 10 | 0 |
+| `--gate`: length and start of the bar right | 3 | 24 |
+| As recorded, no tempo given | 13 | 25 |
+| As recorded, song tempo given | 17 | 29 |
+| Loosened, tempo drifting 3% | 12 | 21 |
+| Loosened, song tempo given | 15 | 27 |
+| Solos (35), no tempo given | 9 | 14 |
+
+In `--gate` it is sure about 24 takes, and all 24 are right at once. With other starting points (`--seed 1` to `3`) 28 or 29 are right at once and 33 with a click; one take that it was sure about needed the click. In the adjusting set 133 of 146 are right at once and 144 with a click; it is sure about 119, and 115 of these are right.
+
+How it works:
+
+1. **Tempo.** A row of evenly spaced beats is laid through the strums. It may follow a drift, but not wander far from the middle tempo of the take.
+2. **Count.** Any place within a beat could be the one that counts, so all twelfths of a beat and all beats of the bar are tried. What speaks for each is in the table `places` in `Beats.cpp`. Chord changes say the most, then bass and strength. The 28 numbers were fitted to the rhythm takes of the adjusting set. Numbers fitted without a song still find the beat in 131 of 146 takes, so they don't just know the songs.
+   A recording that begins right with a strum was trimmed to it, and people trim to a beat more often than between two. So that strum gets a small bonus. Of five takes from Eetu, two were half a beat off without it, and three have the same count either way. Eetu approved all five counts by ear. It rests on these five only.
+3. **Bar.** The bar is as long as the distance after which strums and chords repeat: 3, 4 or 5 beats, or 6/8.
+4. **Sure.** Only when the best count has more than 80% of the likelihood of all of them. Without a given tempo, that tempo also has to be clearly the best.
+
+What it can't do yet:
+
+- **Solos.** With the tempo given, 85 of 145 are right at once in the adjusting set, and 10 that no click repairs claim to be sure. It is made for rhythm guitar.
+- **Loosely played takes.** In the loosened adjusting takes, tempo given, 111 of 146 are right at once, and 11 that no click repairs claim to be sure.
+- **6/8 without its middle eighths** sounds like swing, and is taken for 4/4. In the made-up judging takes the bar is right in 3 of 6 in 6/8, and in all 6 in 3/4.
+- **5/4** is tried, but no recording in 5/4 has tested it.
+
 ## Good to know
 
 - **Every GuitarSet take starts on the first beat of a bar, exactly at 0 seconds.** Whoever counts bars from there is right without listening. So `--elsewhere` starts each take from another strum, after a short silence, and `--gate` always does that. The first version, which does count from there, has 13 of 34 bars right without it and 3 with it.
+- **`--table` doesn't start elsewhere**, so its takes begin on a beat and get the bonus for trimmed recordings. The counts in its four rhythm rows are the same without it. In `--gate` the bonus is never given.
 - **They were played to a click.** Only `--loose` has a tempo that changes, and it is made on purpose, so it says little about really loose playing.
-- **Two judging takes are played at 187 and 200 BPM**, and the first version tries no tempo above 185. It can't find those beats, whatever it hears.
+- **Two judging takes are played at 187 and 200 BPM**, and the first version tried no tempo above 185. Now 215 is the limit when no tempo is given.
 - **All of them are in 4/4.** Bars of three beats and 6/8 come only from the made-up takes. Given the tempo, the first version finds the beats in all 36 of these, but the bar is right in none of the 24 in 3/4 and 6/8, because it assumes four beats. They are there to test the bar, not the beat.
-- **Half a beat off counts as one click**, as do half and double tempo, when they are among the first three suggestions.
+- **Half a beat off counts as one click**, as do half and double tempo, when they are among the first three suggestions. With the song's tempo given, those three are other places for the count; double and half the tempo come after them and don't count for the gate.

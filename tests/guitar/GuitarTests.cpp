@@ -110,7 +110,7 @@ std::vector<Score> measure (const Source& source, const Options& options)
 
 struct Sum
 {
-    int takes = 0, right = 0, halfOff = 0, halfOrDouble = 0, wrong = 0, tight = 0, oneClick = 0, wrongButSure = 0, bars = 0;
+    int takes = 0, right = 0, halfOff = 0, halfOrDouble = 0, wrong = 0, tight = 0, oneClick = 0, wrongButSure = 0, sure = 0, sureAndRight = 0, bars = 0;
     int strums = 0, found = 0, split = 0, extra = 0;
 };
 
@@ -127,6 +127,8 @@ Sum add (const std::vector<Score>& scores)
         sum.tight += std::lround (s.after) < (long) tight;
         sum.oneClick += s.oneClick;
         sum.wrongButSure += s.sure && ! s.oneClick;
+        sum.sure += s.sure;
+        sum.sureAndRight += s.sure && s.beats == Beats::right;
         sum.bars += s.barRight;
         sum.strums += s.strums;
         sum.found += s.found;
@@ -154,6 +156,7 @@ void print (const char* name, const Sum& s)
     std::printf ("%s: %d takes\n", name, s.takes);
     std::printf ("  beats          %d right, %d half a beat off, %d at half or double tempo, %d wrong\n", s.right, s.halfOff, s.halfOrDouble, s.wrong);
     std::printf ("  with a click   %d right at once or with one of %d suggestions; %d of the others don't say that they are unsure\n", s.oneClick, suggestions, s.wrongButSure);
+    std::printf ("  sure           about %d, and %d of these are right at once\n", s.sure, s.sureAndRight);
     std::printf ("  bars           %d with the right length and start\n", s.bars);
     std::printf ("  strums         %d of %d found within 50 ms (%.0f%%), %d split, %d where there is none\n", s.found, s.strums, 100.0 * s.found / std::max (1, s.strums), s.split, s.extra);
     std::printf ("  tight          %d with the middle strum within %.0f ms after snapping\n", s.tight, tight);
@@ -342,6 +345,71 @@ void checkStrums()
     check (guitar::findStrums (silence).empty() && guitar::findStrums (AudioData {}).empty(), "none in silence, and none in nothing");
 }
 
+void checkBeats()
+{
+    std::puts ("The beat finder on the made-up takes, the tempo given");
+    std::vector<Take> takes = madeUpTakes (false);
+    for (Take& t : madeUpTakes (true))
+        takes.push_back (std::move (t));
+
+    Sum sum;
+    int inOrder = 0, sameOnTheRight = 0, offBy = 0;
+    for (const Take& take : takes)
+    {
+        const double bpm = 60.0 / take.beatLength();
+        const std::vector<guitar::Strum> strums = guitar::findStrums (take.audio);
+        const std::vector<guitar::Reading> readings = guitar::findBeats (take.audio, strums, bpm);
+        const Score s = score (take, strums, readings);
+        sum.right += s.beats == Beats::right;
+        sum.oneClick += s.oneClick;
+        inOrder += std::all_of (readings.begin(), readings.end(), [&] (const guitar::Reading& r)
+        {
+            return r.firstBar >= 0 && r.firstBar < r.beatsInBar && r.beats.front() >= -0.07 && r.beats.back() <= take.seconds() + 0.07
+                   && std::adjacent_find (r.beats.begin(), r.beats.end(), [] (double a, double b) { return b <= a + 0.05; }) == r.beats.end();
+        });
+
+        // Played 3% slower than the song.
+        offBy += score (take, strums, guitar::findBeats (take.audio, strums, 1.03 * bpm)).oneClick;
+
+        AudioData right;
+        right.sampleRate = take.audio.sampleRate;
+        right.channels = 2;
+        right.frames = take.audio.frames;
+        right.pcmFloat.assign ((size_t) right.frames * 2, 0.0f);
+        for (int i = 0; i < right.frames; ++i)
+            right.pcmFloat[(size_t) i * 2 + 1] = take.audio.at (0, i);
+        const guitar::Reading other = guitar::findBeats (right, strums, bpm).front();
+        sameOnTheRight += other.firstBar == readings.front().firstBar && other.beats == readings.front().beats;
+    }
+    const int all = (int) takes.size();
+    auto of = [all] (int n) { return std::to_string (n) + " of " + std::to_string (all) + " takes: "; };
+    check (sum.right >= all - 3, of (sum.right) + "the beats are right at once");
+    check (sum.oneClick == all, of (sum.oneClick) + "or with a click");
+    check (offBy == all, of (offBy) + "also when the song is 3% faster than the take");
+    check (inOrder == all, of (inOrder) + "the beats are in order and inside the take");
+    check (sameOnTheRight == all, of (sameOnTheRight) + "the same on one side of a stereo recording");
+
+    // What nobody can count must not end in a crash, and never in being sure.
+    int unsure = 0, tried = 0;
+    for (const double length : { 0.0, 0.3, 1.5, 4.0 })
+        for (const int strums : { 0, 1, 9, 40 })
+            for (const double bpm : { 0.0, 3.0, 40.0, 120.0, 900.0 })
+            {
+                AudioData silence;
+                silence.frames = (int) (length * silence.sampleRate);
+                silence.pcmFloat.assign ((size_t) silence.frames, 0.0f);
+                std::vector<guitar::Strum> list;
+                Gauss random (7);
+                for (int i = 0; i < strums; ++i)
+                    list.push_back ({ length * random.uniform(), 1.0, 0.0 });
+                std::sort (list.begin(), list.end(), [] (const guitar::Strum& a, const guitar::Strum& b) { return a.seconds < b.seconds; });
+                const std::vector<guitar::Reading> readings = guitar::findBeats (silence, list, bpm);
+                ++tried;
+                unsure += ! readings.empty() && ! readings.front().sure;
+            }
+    check (unsure == tried, std::to_string (unsure) + " of " + std::to_string (tried) + " empty, short and senseless takes are unsure");
+}
+
 } // namespace
 
 int main (int count, char** arguments)
@@ -350,6 +418,7 @@ int main (int count, char** arguments)
     {
         checkMeasuring();
         checkStrums();
+        checkBeats();
         std::printf ("%s: %d failed\n", failures == 0 ? "All good" : "NOT GOOD", failures);
         return failures;
     }
