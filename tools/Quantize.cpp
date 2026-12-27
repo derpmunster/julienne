@@ -8,7 +8,8 @@
 
     Every take is written three times, as played, at 50% and at 100% of both
     timing and loudness, and all three have the same steady click under them.
-    A fourth file is the one at 100% without the click, to hear the guitar alone.
+    A fourth file is at 100% with the extreme setting, and the last two are both
+    at 100% without the click, to hear the guitar alone.
     --bpm is the song's tempo. Without it the take keeps its own.
     --suggestion takes another reading of the beat, as a click in the window
     would: 0 is the likeliest one, 1 the next.
@@ -96,10 +97,12 @@ int main (int count, char** arguments)
                 power += 0.5 * (audio.at (0, n) * audio.at (0, n) + audio.at (1, n) * audio.at (1, n)) / audio.frames;
             const float quieter = (float) std::min (1.0, std::pow (10.0, -22.0 / 20.0) / std::sqrt (power));
             const guitar::Splicer splicer (audio, correction);
-            struct Version { double part; bool click; const char* ending; };
-            for (const auto& [part, click, ending] : { Version { 0.0, true, "-1-before.wav" }, { 0.5, true, "-2-half.wav" }, { 1.0, true, "-3-full.wav" }, { 1.0, false, "-4-full-without-click.wav" } })
+            const guitar::Stretcher stretcher (audio, correction);
+            struct Version { double part; bool extreme, click; const char* ending; };
+            for (const auto& [part, extreme, click, ending] : { Version { 0.0, false, true, "-1-before.wav" }, { 0.5, false, true, "-2-half.wav" }, { 1.0, false, true, "-3-full.wav" }, { 1.0, true, true, "-4-extreme.wav" },
+                                                              { 1.0, false, false, "-5-full-without-click.wav" }, { 1.0, true, false, "-6-extreme-without-click.wav" } })
             {
-                const AudioData result = part > 0.0 ? guitar::render (audio, splicer.plan (part, part)) : audio;
+                const AudioData result = part <= 0.0 ? audio : extreme ? stretcher.render (part, part) : guitar::render (audio, splicer.plan (part, part));
                 std::vector<float> sides[2];
                 for (int c = 0; c < 2; ++c)
                 {

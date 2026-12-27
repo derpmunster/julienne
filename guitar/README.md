@@ -10,7 +10,7 @@ This is the beginning of a quantizer for guitars that were recorded without a cl
 | `Beats.h` | `findBeats` turns the list into readings of the take, the likeliest first: the beats, the length and start of the bar, and whether it is sure |
 | `Correction.h` | `findCorrection` finds the places that the player keeps coming back to, and says for every strum where it belongs and how much louder or softer it should be |
 | `Corrected.h` | `Splicer` listens to the recording once. Its `plan` says for any timing and loudness from 0 to 100% which part of the recording plays when, and `render` makes the sound of a plan |
-| `../tools/Quantize.cpp` | `julienne_quantize`, writes a take as played, at 50% and at 100%, with the same click under all three, and at 100% without it |
+| `../tools/Quantize.cpp` | `julienne_quantize`, writes a take as played, at 50% and at 100%, with the same click under all three, at 100% with the extreme setting, and both of the last without it |
 | `../tests/guitar/` | The test program, `julienne_guitar_tests` |
 
 Strums and beats have only the list in common, so they can be worked on at the same time. `--true-strums` gives the beat finder a perfect list. What the three numbers mean exactly is written in `Strums.h`; whoever changes that has to tell the other side.
@@ -148,7 +148,7 @@ Song tempo given, takes whose beat is right. The numbers are how far the true st
 
 ## The sound now
 
-Nothing is stretched. The result is the recording itself, which jumps back a little where a gap has to become longer and ahead where it has to become shorter. `Splicer` looks for the places where a jump is heard the least:
+Up to 100% nothing is stretched, only the extreme setting does that. The result is the recording itself, which jumps back a little where a gap has to become longer and ahead where it has to become shorter. `Splicer` looks for the places where a jump is heard the least:
 
 - **In the ringing**, where it matches itself. Every distance is tried, with crossfades from 10 to 60 ms, and short ones between unlike sounds count as bad, because they sound like a stroke of their own.
 - **Right before the next strum**, whose attack hides the jump. The louder the attack, the more it hides.
@@ -172,6 +172,16 @@ Nothing is stretched. The result is the recording itself, which jumps back a lit
 On another round of loosened judging takes, the first version and this one side by side: 15 new clicks became 1, 104 strokes that come twice became 82, and 246 joins with a dip became 90.
 
 These numbers find defects, but they don't say how it sounds. Listening costs about 30 ms of computing for a second of recording, a new plan about 10 ms for a whole short take.
+
+## The extreme setting
+
+For when the player's own pattern isn't tight enough. The same analysis has a second goal for every strum, `grid` and `gridGain` in `Correction.h`, so it can be switched on without a new one:
+
+- **Every strum goes exactly onto the grid**, also the ones that usually come late on purpose, and those without a clear place, which go to the nearest sixteenth or triplet. Only what is much softer than a strum right next to it, or would land on another one, stays with its neighbour.
+- **Every strum gets as loud as its place usually is**, by at most 9 dB. With fewer than four strums at a place, the whole take decides. What is more than 12 dB softer is a muted string and stays one.
+- **Julienne's own stretcher fills the time between the strums** (`Stretcher`), as it does for slices. The attacks are still the recording's own, sample by sample, and a gap that keeps its length isn't touched at all.
+
+The stretcher only gets the strums as hits. It starts afresh at each hit, and at the weak ones that `findHits` also lists that measures as a click: 56 in the five takes from Eetu, and 5 without those hits.
 
 ## Good to know
 

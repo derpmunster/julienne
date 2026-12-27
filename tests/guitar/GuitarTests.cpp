@@ -550,11 +550,17 @@ void checkCorrection()
     check (known.moves.size() == list.size() && worst < 0.004, "two strums 40 and 35 ms off come back, and the late off-beats stay late (" + std::to_string (1000.0 * worst) + " ms)");
     check (known.moves.size() == list.size() && known.moves[41].place < 0 && scratch < 0.001, "a scratch has no place and goes along with its strum");
     check (std::abs (known.bpm - 120.0) < 1.0e-9, "the tempo is 120");
+    double offGrid = 0.0;
+    for (size_t i = 0; i < known.moves.size(); ++i)
+        if (i != 41)
+            offGrid = std::max (offGrid, std::abs (known.moves[i].grid - known.firstBar - 0.5 * beat * ((int) i - (i > 41 ? 1 : 0))));
+    check (known.moves.size() == list.size() && offGrid < 1.0e-6, "with the extreme setting every one of them is exactly on the grid, the late off-beats too");
+    check (known.moves.size() == list.size() && std::abs (known.moves[41].grid - known.moves[40].grid - 0.070) < 1.0e-6, "and the scratch still goes along with its strum");
 
     std::puts ("The correction on the made-up takes, played loosely");
     std::vector<Take> takes = madeUpTakes (false);
     std::vector<double> half, most, slipsBefore, slipsAfter, touched;
-    int right = 0, inOrder = 0, asPlayed = 0, asCorrected = 0, clicks = 0, changed = 0, twice = 0, strokes = 0;
+    int right = 0, inOrder = 0, asPlayed = 0, asCorrected = 0, clicks = 0, changed = 0, twice = 0, strokes = 0, asPlayedToo = 0, onGrid = 0, offTheGrid = 0, stretchClicks = 0;
     bool tidy = true;
     std::mutex guard;
     forEveryTake ((int) takes.size(), [&] (int index)
@@ -569,10 +575,13 @@ void checkCorrection()
         const guitar::Splicer splicer (take.audio, correction);
         const AudioData same = guitar::corrected (take.audio, correction, 0.0, 0.0), full = guitar::render (take.audio, splicer.plan (1.0, 1.0));
         const std::vector<guitar::Strum> again = guitar::findStrums (full);
+        const guitar::Stretcher stretcher (take.audio, correction);
+        const AudioData still = stretcher.render (0.0, 0.0), extreme = stretcher.render (1.0, 1.0);
 
         const std::lock_guard lock (guard);
         inOrder += std::is_sorted (correction.moves.begin(), correction.moves.end(), [] (const guitar::Move& a, const guitar::Move& b) { return a.to < b.to; });
         asPlayed += same.pcmFloat == take.audio.pcmFloat;
+        asPlayedToo += still.pcmFloat == take.audio.pcmFloat;
         if (! s.beatRight || ! s.understood)
             return;
         ++right;
@@ -592,6 +601,27 @@ void checkCorrection()
             off.push_back (nearest);
         }
         asCorrected += partOf (off, 0.9) < 0.005;
+
+        // The extreme setting: the recording's own attack, at the very sample.
+        const double rate = take.audio.sampleRate;
+        for (size_t m = 0; m < correction.moves.size(); ++m)
+        {
+            const guitar::Move& move = correction.moves[m];
+            if (m > 0 && move.from - correction.moves[m - 1].from < 0.031)
+                continue;                                                   // one that goes along with another
+            const int from = (int) std::lround (move.from * rate), to = (int) std::lround (move.grid * rate);
+            double both = 0.0, one = 1.0e-20, other = 1.0e-20;
+            for (int n = 0; n < (int) (0.02 * rate); ++n)
+            {
+                const double a = take.audio.at (0, from + n), b = extreme.at (0, to + n);
+                both += a * b;
+                one += a * a;
+                other += b * b;
+            }
+            ++onGrid;
+            offTheGrid += both < 0.999 * std::sqrt (one * other) - 1.0e-9;
+        }
+        stretchClicks += std::max (0, (int) clicksIn (extreme).size() - (int) clicksIn (take.audio).size());
 
         for (const double timing : { 1.0, 0.6, 0.25 })
         {
@@ -624,6 +654,10 @@ void checkCorrection()
     check (changed == 0, std::to_string (changed) + " of " + std::to_string (strokes) + " strums begin differently than in the recording");
     check (twice <= strokes / 100, std::to_string (twice) + " of " + std::to_string (strokes) + " strums are followed by a stroke that nobody played");
     check (tidy, "no crossfade reaches into the next one or out of the recording");
+
+    check (asPlayedToo == all, of (asPlayedToo, all) + "the extreme setting at 0% gives the recording back as well, sample by sample");
+    check (offTheGrid <= onGrid / 200, std::to_string (offTheGrid) + " of " + std::to_string (onGrid) + " strums aren't exactly on the grid with their own attack at 100%");
+    check (stretchClicks <= right / 4, std::to_string (stretchClicks) + " clicks more than in the recordings");
 
     // Does the click counter hear what it should?
     AudioData cut = takes[0].audio;

@@ -9,11 +9,17 @@
     further on to make it shorter. Where that happens is chosen by how much of it
     would be heard: best where the ringing matches itself, or right before an
     attack that hides it.
+
+    Only the extreme setting is different. It moves strums so far that Julienne's
+    own stretcher fills the time between them, as it does for slices. The attacks
+    still come from the recording.
   ==============================================================================
 */
 #pragma once
 
 #include "Correction.h"
+
+#include "../engine/SliceVoice.h"
 
 namespace julienne::guitar
 {
@@ -81,7 +87,6 @@ private:
     Small shrink() const;
     double heard (long at, long back, long fade) const;
     void findChoices (Piece&, double longer) const;
-    Join join (long at, long before, long shift, long fade) const;
 
     const AudioData& audio;                 // has to outlive this
     Correction correction;
@@ -93,7 +98,21 @@ private:
 /** The sound of a plan. */
 AudioData render (const AudioData&, const Plan&);
 
+/** The extreme setting: every strum on the grid and evenly loud. It prepares the recording once, as Julienne does with a loop. */
+class Stretcher
+{
+public:
+    Stretcher (const AudioData&, const Correction&);
+
+    /** timing and loudness go from 0, as played, to 1, exactly on the grid and even. */
+    AudioData render (double timing, double loudness) const;
+
+private:
+    Correction correction;
+    Sample sample;
+};
+
 /** All of it at once. Both at 0 give the recording back. */
-AudioData corrected (const AudioData&, const Correction&, double timing, double loudness);
+AudioData corrected (const AudioData&, const Correction&, double timing, double loudness, bool extreme = false);
 
 } // namespace julienne::guitar

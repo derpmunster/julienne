@@ -9,6 +9,10 @@
     comes a little late stays late. What has no clear place, such as a fill, a
     muted stroke or a scratch, goes along with the strums around it.
 
+    The extreme setting is for when that isn't tight enough. There the strict grid
+    is the goal: every strum goes onto it, and all strums of a place get equally
+    loud.
+
     The take is analyzed once. How strongly it is corrected is decided
     afterwards, when the result is used.
   ==============================================================================
@@ -36,7 +40,11 @@ struct Move
     double gain = 0.0;          // dB, what brings it to its usual loudness, at 100%
     int place = -1;             // in Correction::places. -1 = it has no clear place and follows the others
 
+    double grid = 0.0;          // seconds and dB, the same for the extreme setting
+    double gridGain = 0.0;
+
     double at (double timing) const noexcept { return from + timing * (to - from); }
+    double onGrid (double timing) const noexcept { return from + timing * (grid - from); }
 };
 
 struct Correction
@@ -46,7 +54,7 @@ struct Correction
     double beatsInBar = 4.0;
     std::vector<Place> places;
     std::vector<Move> moves;        // one for every strum, in time order. Empty when the take is not understood
-    bool loudness = false;          // false: the bars are too different to tell what is too loud, so every gain is 0
+    bool loudness = false;          // false: the bars are too different to tell what is too loud, so every gain is 0. gridGain is always there
 };
 
 /** songBpm = the tempo that the take has to fit, 0 for its own. Whether to trust a reading that isn't sure is up to
