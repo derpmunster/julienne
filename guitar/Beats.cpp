@@ -29,6 +29,8 @@ constexpr double spread = 5.2;                  // frames a strum may lie off it
 constexpr size_t fewestStrums = 8, fewestBeats = 8;
 constexpr double clearlyAhead = 0.8;            // share of the best place for the count, to be sure of it
 constexpr double tempoAhead = 8.0;              // what the best tempo has to be better by, to be sure of it
+constexpr double cutAt = 0.02;                  // seconds: a strum this early means that the recording was trimmed to it
+constexpr double trimmed = 1.0;                 // what that says for a beat on this strum, as a logarithm
 constexpr double fourIsUsual = 2.0;             // what another length of the bar has to be better by
 
 /** How likely a strum is at each place within a beat of this length, as a logarithm. */
@@ -529,6 +531,11 @@ Count placeCount (const std::vector<double>& row, double seconds, const std::vec
     const int beatsInBar = lengthOfBar (likeness, hasThreeEighths (heard, (int) (four - fits.begin()) % parts));
     if (beatsInBar != 4)
         fits = fitsOfBar (beatsInBar);
+
+    // Who trims a recording cuts it right before a beat, more often than between two.
+    if (strums.front().seconds < cutAt)
+        for (int start = 0; start < (int) fits.size(); ++start)
+            fits[(size_t) start] += trimmed * nearness (onCircle (heard.front().at - start, parts));
 
     const double best = *std::max_element (fits.begin(), fits.end());
     double all = 0.0;
