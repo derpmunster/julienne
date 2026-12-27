@@ -63,6 +63,91 @@ double difference (double lowAlike, double highAlike, double lowPower, double hi
     return (low * (1.0 - lowAlike) + high * (1.0 - highAlike)) / (low + high + 1.0e-12);
 }
 
+/** Something to play: sample n of the result is sample n + shift of the sound. */
+struct Side
+{
+    const AudioData& audio;
+    long shift;
+
+    float at (int channel, long n) const noexcept { return audio.at (channel, (int) (n + shift)); }
+};
+
+constexpr double settling = 0.004;          // seconds that the filters need before a crossfade
+
+/** Measures at full rate how alike two sounds are during a crossfade from one to the other. */
+Join compare (const Side& before, const Side& after, long at, long fade)
+{
+    Join out { at, fade, after.shift };
+    const double rate = before.audio.sampleRate;
+    Lowpass lowA (splitHz, rate), lowB (splitHz, rate);
+    double low = 0.0, high = 0.0, la2 = 1.0e-12, lb2 = 1.0e-12, ha2 = 1.0e-12, hb2 = 1.0e-12;
+    for (long n = at - std::lround (settling * rate); n < at + fade; ++n)
+    {
+        const double a = before.at (0, n) + before.at (1, n), b = after.at (0, n) + after.at (1, n);
+        const double la = lowA (a), lb = lowB (b), ha = a - la, hb = b - lb;
+        if (n < at)
+            continue;
+        low += la * lb;
+        high += ha * hb;
+        la2 += la * la;
+        lb2 += lb * lb;
+        ha2 += ha * ha;
+        hb2 += hb * hb;
+    }
+    // Sides that cancel each other are only made up for in part.
+    out.low = (float) std::clamp (low / std::sqrt (la2 * lb2), -0.5, 1.0);
+    out.high = (float) std::clamp (high / std::sqrt (ha2 * hb2), -0.5, 1.0);
+    return out;
+}
+
+/** Low and high are faded on their own: what matches keeps its loudness, and so does what doesn't. */
+void crossfade (AudioData& out, const Side& before, const Side& after, const Join& j)
+{
+    const double rate = out.sampleRate;
+    for (int c = 0; c < out.channels; ++c)
+    {
+        Lowpass lowBefore (splitHz, rate), lowAfter (splitHz, rate);
+        for (long n = j.at - std::lround (settling * rate); n < j.at; ++n)
+        {
+            lowBefore (before.at (c, n));
+            lowAfter (after.at (c, n));
+        }
+        for (long k = 0; k < j.fade; ++k)
+        {
+            const long n = j.at + k;
+            const double a = before.at (c, n), b = after.at (c, n), lowA = lowBefore (a), lowB = lowAfter (b);
+            const double in = 0.5 - 0.5 * std::cos (pi * ((double) k + 0.5) / (double) j.fade), old = 1.0 - in;
+            auto steady = [&] (double alike) { return 1.0 / std::sqrt (in * in + old * old + 2.0 * alike * in * old); };
+            out.pcmFloat[(size_t) n * (size_t) out.channels + (size_t) c] = (float) (steady (j.low) * (old * lowA + in * lowB) + steady (j.high) * (old * (a - lowA) + in * (b - lowB)));
+        }
+    }
+}
+
+void copy (AudioData& out, const Side& side, long from, long to)
+{
+    for (long n = from; n < to; ++n)
+        for (int c = 0; c < out.channels; ++c)
+            out.pcmFloat[(size_t) n * (size_t) out.channels + (size_t) c] = side.at (c, n);
+}
+
+void level (AudioData& audio, const std::vector<Level>& levels)
+{
+    const double glide = std::round (leveling * audio.sampleRate);
+    double before = 1.0;
+    for (size_t i = 0; i < levels.size(); ++i)
+    {
+        const Level& l = levels[i];
+        const long end = i + 1 < levels.size() ? levels[i + 1].at : audio.frames;
+        for (long n = std::max (0l, l.at); n < end; ++n)
+        {
+            const double in = 0.5 - 0.5 * std::cos (pi * std::min (1.0, (double) (n - l.at) / glide));
+            for (int c = 0; c < audio.channels; ++c)
+                audio.pcmFloat[(size_t) n * (size_t) audio.channels + (size_t) c] *= (float) (before + in * (l.gain - before));
+        }
+        before = l.gain;
+    }
+}
+
 } // namespace
 
 Splicer::Small Splicer::shrink() const
@@ -285,32 +370,6 @@ Splicer::Splicer (const AudioData& audioToUse, const Correction& correctionToUse
     strumOf.push_back (strum);
 }
 
-/** Measures at full rate how alike the two sides are. before and shift = result to recording, on the old and the new side. */
-Join Splicer::join (long at, long before, long shift, long fade) const
-{
-    Join out { at, fade, shift };
-    const double rate = audio.sampleRate;
-    Lowpass lowA (splitHz, rate), lowB (splitHz, rate);
-    double low = 0.0, high = 0.0, la2 = 1.0e-12, lb2 = 1.0e-12, ha2 = 1.0e-12, hb2 = 1.0e-12;
-    for (long n = at - std::lround (0.004 * rate); n < at + fade; ++n)
-    {
-        const double a = audio.at (0, (int) (n + before)) + audio.at (1, (int) (n + before)), b = audio.at (0, (int) (n + shift)) + audio.at (1, (int) (n + shift));
-        const double la = lowA (a), lb = lowB (b), ha = a - la, hb = b - lb;
-        if (n < at)
-            continue;
-        low += la * lb;
-        high += ha * hb;
-        la2 += la * la;
-        lb2 += lb * lb;
-        ha2 += ha * ha;
-        hb2 += hb * hb;
-    }
-    // Sides that cancel each other are only made up for in part.
-    out.low = (float) std::clamp (low / std::sqrt (la2 * lb2), -0.5, 1.0);
-    out.high = (float) std::clamp (high / std::sqrt (ha2 * hb2), -0.5, 1.0);
-    return out;
-}
-
 Plan Splicer::plan (double timing, double loudness) const
 {
     const double rate = audio.sampleRate;
@@ -380,7 +439,7 @@ Plan Splicer::plan (double timing, double loudness) const
             Join chosen;
             double alike = -9.0;
             for (long back = c.back - coarse * small.step + 1; back < c.back + coarse * small.step; ++back)
-                if (const Join j = join (c.at - shift, shift, shift - back, c.fade); j.low + 2.0 * j.high > alike)
+                if (const Join j = compare ({ audio, shift }, { audio, shift - back }, c.at - shift, c.fade); j.low + 2.0 * j.high > alike)
                 {
                     alike = j.low + 2.0 * j.high;
                     chosen = j;
@@ -393,7 +452,7 @@ Plan Splicer::plan (double timing, double loudness) const
         if (best.rest > 0)
         {
             const long at = piece.end - best.fade - (shift + best.rest);
-            out.joins.push_back (join (at, shift, shift + best.rest, best.fade));
+            out.joins.push_back (compare ({ audio, shift }, { audio, shift + best.rest }, at, best.fade));
             shift += best.rest;
         }
     }
@@ -412,61 +471,159 @@ Plan Splicer::plan (double timing, double loudness) const
 
 AudioData render (const AudioData& audio, const Plan& plan)
 {
-    const double rate = audio.sampleRate;
     AudioData out;
-    out.sampleRate = rate;
+    out.sampleRate = audio.sampleRate;
     out.channels = audio.channels;
     out.frames = (int) plan.frames;
     out.pcmFloat.resize ((size_t) out.frames * (size_t) out.channels);
-
-    const long settle = std::lround (0.004 * rate), glide = std::lround (leveling * rate);
-    for (int c = 0; c < out.channels; ++c)
+    long n = 0, shift = 0;
+    for (const Join& j : plan.joins)
     {
-        auto put = [&] (long n, double x) { out.pcmFloat[(size_t) n * (size_t) out.channels + (size_t) c] = (float) x; };
-        long n = 0, shift = 0;
-        for (const Join& j : plan.joins)
-        {
-            for (; n < j.at; ++n)
-                put (n, audio.at (c, (int) (n + shift)));
-            // Low and high are faded on their own: what matches keeps its loudness, and so does what doesn't.
-            Lowpass before (splitHz, rate), after (splitHz, rate);
-            for (long k = -settle; k < 0; ++k)
-            {
-                before (audio.at (c, (int) (j.at + k + shift)));
-                after (audio.at (c, (int) (j.at + k + j.shift)));
-            }
-            for (long k = 0; k < j.fade; ++k, ++n)
-            {
-                const double a = audio.at (c, (int) (n + shift)), b = audio.at (c, (int) (n + j.shift)), lowA = before (a), lowB = after (b);
-                const double in = 0.5 - 0.5 * std::cos (pi * ((double) k + 0.5) / (double) j.fade), old = 1.0 - in;
-                auto steady = [&] (double alike) { return 1.0 / std::sqrt (in * in + old * old + 2.0 * alike * in * old); };
-                put (n, steady (j.low) * (old * lowA + in * lowB) + steady (j.high) * (old * (a - lowA) + in * (b - lowB)));
-            }
-            shift = j.shift;
-        }
-        for (; n < plan.frames; ++n)
-            put (n, audio.at (c, (int) (n + shift)));
-
-        double level = 1.0;
-        for (size_t i = 0; i < plan.levels.size(); ++i)
-        {
-            const Level& l = plan.levels[i];
-            const long end = i + 1 < plan.levels.size() ? plan.levels[i + 1].at : plan.frames;
-            for (long k = std::max (0l, l.at); k < end; ++k)
-            {
-                const double part = std::min (1.0, (double) (k - l.at) / (double) glide), in = 0.5 - 0.5 * std::cos (pi * part);
-                out.pcmFloat[(size_t) k * (size_t) out.channels + (size_t) c] *= (float) (level + in * (l.gain - level));
-            }
-            level = l.gain;
-        }
+        copy (out, { audio, shift }, n, j.at);
+        crossfade (out, { audio, shift }, { audio, j.shift }, j);
+        n = j.at + j.fade;
+        shift = j.shift;
     }
+    copy (out, { audio, shift }, n, plan.frames);
+    level (out, plan.levels);
     return out;
 }
 
-AudioData corrected (const AudioData& audio, const Correction& correction, double timing, double loudness)
+namespace
 {
-    if (correction.moves.empty() || (timing <= 0.0 && (loudness <= 0.0 || ! correction.loudness)))
+
+/** The stretcher starts afresh at every hit. That is heard as a click where nothing is struck, so it only gets the strums,
+    whose beginnings come from the recording anyway. */
+std::vector<Hit> hitsOf (const AudioData& audio, const Correction& correction)
+{
+    std::vector<Hit> out;
+    for (const Move& m : correction.moves)
+        out.push_back ({ (int) std::lround (m.from * audio.sampleRate), 1.0f });
+    return out;
+}
+
+} // namespace
+
+Stretcher::Stretcher (const AudioData& audio, const Correction& correctionToUse)
+    : correction (correctionToUse), sample (AudioData (audio), hitsOf (audio, correctionToUse))
+{
+}
+
+AudioData Stretcher::render (double timing, double loudness) const
+{
+    const AudioData& audio = sample.audio;
+    const double rate = audio.sampleRate;
+
+    // Which strum comes when.
+    struct Strum { long from, to; };
+    std::vector<Strum> strums { { 0, 0 } };
+    std::vector<Level> levels;
+    const long least = std::lround (shortest * rate);
+    for (const Move& m : correction.moves)
+    {
+        const long from = std::lround (m.from * rate), to = std::lround (m.onGrid (timing) * rate);
+        if (from >= audio.frames || (strums.size() > 1 && from < strums.back().from + least))
+            continue;                                       // too close to another one, so it goes along
+        if (strums.size() == 1 && from < least)
+            strums.back() = { from, std::max (0l, to) };    // there is nothing before it that could be stretched
+        else
+            strums.push_back ({ from, std::max (to, strums.back().to + least) });
+        if (loudness > 0.0)
+            levels.push_back ({ strums.back().to - std::lround (leveling * rate), (float) std::pow (10.0, loudness * m.gridGain / 20.0) });
+    }
+    const long end = strums.back().to + audio.frames - strums.back().from;
+
+    // First everything as the stretcher plays it. What follows a strum keeps its speed for a while.
+    const long keeps = std::lround (0.05 * rate);
+    std::vector<float> left ((size_t) end), right (left);
+    {
+        SliceVoice voice;
+        TonalWorkspace workspace;
+        voice.prepare (rate);
+        voice.start (sample, (int) strums.front().from, audio.frames, false);
+        for (size_t i = 0; i < strums.size(); ++i)
+        {
+            const bool last = i + 1 == strums.size();
+            const long at = strums[i].to, length = (last ? end : strums[i + 1].to) - at, source = (last ? audio.frames : strums[i + 1].from) - strums[i].from;
+            const long kept = last ? length : std::min ({ keeps, length * 9 / 20, source * 9 / 20 });
+            const double speed = last ? 1.0 : (double) (source - kept) / (double) (length - kept);
+            for (long n = 0; n < length;)
+            {
+                const long next = std::min (n + 64, n < kept ? kept : length);
+                voice.add (left.data() + at + n, right.data() + at + n, (int) (next - n), n < kept ? 1.0 : speed, 1.0, workspace);
+                n = next;
+            }
+        }
+    }
+    AudioData stretched;
+    stretched.sampleRate = rate;
+    stretched.channels = audio.channels;
+    stretched.frames = (int) end;
+    for (size_t n = 0; n < left.size(); ++n)
+    {
+        stretched.pcmFloat.push_back (left[n]);
+        if (stretched.channels == 2)
+            stretched.pcmFloat.push_back (right[n]);
+    }
+
+    // Then every attack from the recording itself, and all the rest of a piece that keeps its length.
+    AudioData out = stretched;
+    const long into = std::lround (0.007 * rate), before = std::lround (early * rate), slow = std::lround (0.020 * rate);
+    long done = 0;                          // until here the result is finished
+    bool playing = false;                   // the recording, and not the stretcher
+    long shift = 0;
+    for (size_t i = 0; i < strums.size(); ++i)
+    {
+        const bool last = i + 1 == strums.size();
+        const Side attack { audio, strums[i].from - strums[i].to }, fill { stretched, 0 };
+        const long begin = std::max (done, strums[i].to - before - into), fade = strums[i].to - before - begin;
+        if (playing && shift == attack.shift)
+            ;                               // it just goes on
+        else if (fade > 0)
+        {
+            const Side was = playing ? Side { audio, shift } : fill;
+            if (playing)
+                copy (out, was, done, begin);
+            crossfade (out, was, attack, compare (was, attack, begin, fade));
+            done = begin + fade;
+        }
+        playing = true;
+        shift = attack.shift;
+
+        const long stop = last ? end : strums[i + 1].to - before - into;
+        if (last || strums[i + 1].from - strums[i + 1].to == shift)
+        {
+            copy (out, attack, done, stop);
+            done = std::max (done, stop);
+            continue;
+        }
+        // Back to the stretcher, at the moment when both are most alike.
+        Join best;
+        double alike = -9.0;
+        const long first = strums[i].to + std::lround (0.024 * rate), latest = std::min (strums[i].to + keeps, stop - slow);
+        for (long at = first; at <= latest; at += std::lround (0.002 * rate))
+            if (const Join j = compare (attack, fill, at, slow); j.low + 2.0 * j.high > alike)
+            {
+                alike = j.low + 2.0 * j.high;
+                best = j;
+            }
+        if (alike < -8.0)
+            continue;                       // no time for that, so the recording plays up to the next attack
+        copy (out, attack, done, best.at);
+        crossfade (out, attack, fill, best);
+        done = best.at + best.fade;
+        playing = false;
+    }
+    level (out, levels);
+    return out;
+}
+
+AudioData corrected (const AudioData& audio, const Correction& correction, double timing, double loudness, bool extreme)
+{
+    if (correction.moves.empty() || (timing <= 0.0 && (loudness <= 0.0 || ! (extreme || correction.loudness))))
         return audio;
+    if (extreme)
+        return Stretcher (audio, correction).render (timing, loudness);
     return render (audio, Splicer (audio, correction).plan (timing, loudness));
 }
 

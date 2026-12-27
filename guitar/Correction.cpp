@@ -458,6 +458,94 @@ void correctLoudness (const AudioData& audio, const Take& take, Correction& out)
     }
 }
 
+/** Every strum onto the strict grid, also those without a clear place. */
+void findGrid (const Take& take, const Fit& fit, double beat, Correction& out)
+{
+    // Any place that such a player could have meant, not only those that come back.
+    std::vector<double> written = fit.written;
+    const bool triplets = std::any_of (written.begin(), written.end(), [] (double w) { return std::abs (4.0 * w - std::round (4.0 * w)) > 0.01; });
+    for (const double w : triplets ? std::vector<double> { 1.0 / 3.0, 2.0 / 3.0 } : std::vector<double> { 0.25, 0.5, 0.75 })
+        if (std::none_of (written.begin(), written.end(), [w] (double x) { return std::abs (x - w) < 0.01; }))
+            written.push_back (w);
+    written.push_back (1.0);
+
+    const size_t strums = take.at.size();
+    std::vector<double> taken;                  // beats
+    std::vector<char> placed (strums, 0);
+    for (size_t i = 0; i < strums; ++i)
+        if (out.moves[i].place >= 0)
+        {
+            const int place = inBar (fit.slot[i], fit.parts);
+            taken.push_back ((fit.slot[i] - place) / fit.parts + fit.written[(size_t) place]);
+            out.moves[i].grid = out.firstBar + taken.back() * beat;
+            placed[i] = 1;
+        }
+
+    // The louder ones choose first.
+    std::vector<size_t> order;
+    for (size_t i = 0; i < strums; ++i)
+        if (! placed[i])
+            order.push_back (i);
+    std::stable_sort (order.begin(), order.end(), [&] (size_t a, size_t b) { return take.strums[a].strength > take.strums[b].strength; });
+    for (const size_t i : order)
+    {
+        // Where it is after the usual correction, since that has the tempo straightened out.
+        const double at = (out.moves[i].to - out.firstBar) / beat, whole = std::floor (at);
+        double nearest = 1.0e9;
+        for (const double w : written)
+            if (std::abs (whole + w - at) < std::abs (nearest - at))
+                nearest = whole + w;
+        // Two sounds can't be in one place. The softer one, a scratch or a flam, stays with the strum next to it.
+        // So does what is much softer than a strum right next to it.
+        const double grid = out.firstBar + nearest * beat;
+        bool free = std::none_of (taken.begin(), taken.end(), [&] (double t) { return std::abs (t - nearest) < 0.01; });
+        for (size_t j = 0; j < strums && free; ++j)
+            free = ! placed[j] || ((j < i) == (out.moves[j].grid < grid)
+                                   && (std::abs (take.strums[j].seconds - take.strums[i].seconds) > 0.09 || take.strums[i].strength > 0.5 * take.strums[j].strength));
+        if (free)
+        {
+            taken.push_back (nearest);
+            out.moves[i].grid = grid;
+            placed[i] = 1;
+        }
+    }
+    for (size_t i = 0; i < strums; ++i)
+    {
+        if (placed[i])
+            continue;
+        size_t with = i;
+        for (size_t j = 0; j < strums; ++j)
+            if (placed[j] && (with == i || std::abs (take.at[j] - take.at[i]) < std::abs (take.at[with] - take.at[i])))
+                with = j;
+        out.moves[i].grid = out.moves[i].from + out.moves[with].grid - out.moves[with].from;
+    }
+}
+
+/** Every strum as loud as its place usually is, or as the take, where too few strums say how loud that is. */
+void findEvenLoudness (const AudioData& audio, const Take& take, Correction& out)
+{
+    constexpr double most = 9.0;            // dB, the largest correction
+    constexpr double other = 12.0;          // dB softer is a muted string or a scratch, and stays one
+    const std::vector<double> levels = measureLevels (audio, take.strums);
+    std::vector<double> all;
+    std::vector<std::vector<double>> perPlace (out.places.size());
+    for (size_t i = 0; i < levels.size(); ++i)
+        if (const int place = out.moves[i].place; place >= 0)
+        {
+            all.push_back (levels[i]);
+            perPlace[(size_t) place].push_back (levels[i]);
+        }
+    const double usual = middleOf (all);
+    for (size_t i = 0; i < levels.size(); ++i)
+    {
+        const int place = out.moves[i].place;
+        const double wanted = place >= 0 && perPlace[(size_t) place].size() >= 4 ? middleOf (perPlace[(size_t) place]) : usual;
+        // Without a place it is only held down, never raised.
+        if (const double gain = wanted - levels[i]; gain < other && (gain < 0.0 || place >= 0))
+            out.moves[i].gridGain = std::clamp (gain, -most, most);
+    }
+}
+
 } // namespace
 
 Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm)
@@ -507,7 +595,8 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
     std::vector<int> placeOf ((size_t) slots, -1);
     for (size_t i = 0; i < strums.size(); ++i)
     {
-        Move move { strums[i].seconds, 0.0, 0.0, -1 };
+        Move move;
+        move.from = strums[i].seconds;
         if (fit.belongs[i] >= clear)
         {
             const int slot = inBar (fit.slot[i], slots), place = slot % fit.parts;
@@ -555,16 +644,20 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
         m.to = m.from + (1.0 - part) * (a->to - a->from) + part * (b->to - b->from);
     }
 
+    findGrid (take, fit, beat, out);
+
     // Nothing may overtake, and nothing starts before the recording does.
     constexpr double least = 0.03;
-    double last = -least;
+    double last = -least, lastOnGrid = -least;
     for (size_t i = 0; i < out.moves.size(); ++i)
     {
         const double gap = i == 0 ? least : std::min (least, out.moves[i].from - out.moves[i - 1].from);
         last = out.moves[i].to = std::max (out.moves[i].to, last + gap);
+        lastOnGrid = out.moves[i].grid = std::max (out.moves[i].grid, lastOnGrid + gap);
     }
 
     correctLoudness (audio, take, out);
+    findEvenLoudness (audio, take, out);
     return out;
 }
 
