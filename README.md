@@ -77,7 +77,7 @@ It adds no latency, and allocates, locks and reads nothing while it plays.
 | `engine/` | Plain C++20 without JUCE. `SliceVoice` plays a slice, `HitDetector` finds hits, `Layers` splits a loop, `ShortSounds` tells kicks and plucks from held notes, `TonalPlayer` and `NoisePlayer` stretch the layers. `Loop` holds the slices, `TempoGuess` finds the tempo, `Instrument` turns notes into voices |
 | `app/` | Reading files in the background and saving projects |
 | `ui/` | The window |
-| `guitar/` | The beginning of a quantizer for recorded guitars, not part of the plugin: finding strums and beats. [What it can do so far](guitar/README.md) |
+| `guitar/` | The beginning of a quantizer for recorded guitars, not part of the plugin: finding strums and beats, and correcting them. [What it can do so far](guitar/README.md) |
 | `fl/` | The FL Studio wrapper |
 | `tests/` | What all of this promises, measured |
 | `tools/` | The command line tool above, and one that draws the window into a picture |

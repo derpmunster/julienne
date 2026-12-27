@@ -1,6 +1,6 @@
 # Finding the beat in recorded guitars
 
-This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, the beats and the bars, and a test program says how well.
+This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, the beats and the bars, corrects the timing and the loudness of the strums, and a test program says how well.
 
 ## The parts
 
@@ -8,6 +8,9 @@ This is the beginning of a quantizer for guitars that were recorded without a cl
 | --- | --- |
 | `Strums.h` | **The shared list.** One `Strum` has its time in seconds, its strength and its bass. `findStrums` makes the list from a recording |
 | `Beats.h` | `findBeats` turns the list into readings of the take, the likeliest first: the beats, the length and start of the bar, and whether it is sure |
+| `Correction.h` | `findCorrection` finds the places that the player keeps coming back to, and says for every strum where it belongs and how much louder or softer it should be |
+| `Corrected.h` | `corrected` makes the sound, with timing and loudness each from 0 to 100%. It needs no new analysis |
+| `../tools/Quantize.cpp` | `julienne_quantize`, writes a take as played, at 50% and at 100%, with the same click under all three |
 | `../tests/guitar/` | The test program, `julienne_guitar_tests` |
 
 Strums and beats have only the list in common, so they can be worked on at the same time. `--true-strums` gives the beat finder a perfect list. What the three numbers mean exactly is written in `Strums.h`; whoever changes that has to tell the other side.
@@ -23,6 +26,7 @@ build/julienne_guitar_tests                                 checks the measuring
 build/julienne_guitar_tests made-up                         3/4, 6/8 and 4/4, made from scratch
 build/julienne_guitar_tests guitarset --tempo --takes       real guitarists, a line for every take
 build/julienne_guitar_tests guitarset --gate                good enough to go on?
+build/julienne_guitar_tests guitarset --tempo --correct     how close the corrected strums come to the player's pattern
 ```
 
 `tests/guitar/GuitarTests.cpp` lists all options.
@@ -118,6 +122,28 @@ What it can't do yet:
 - **Loosely played takes.** In the loosened adjusting takes, tempo given, 111 of 146 are right at once, and 11 that no click repairs claim to be sure.
 - **6/8 without its middle eighths** sounds like swing, and is taken for 4/4. In the made-up judging takes the bar is right in 3 of 6 in 6/8, and in all 6 in 3/4.
 - **5/4** is tried, but no recording in 5/4 has tested it.
+
+## The correction now
+
+The goal is the player's own pattern, not a strict grid. `findCorrection` works in these steps:
+
+1. **Places.** It divides the beat into the fewest places that explain the strums, and learns how late the player usually is at each of them.
+2. **Tempo.** It follows the player slowly, over about three beats to either side. Whatever is faster than that is a strum out of time. The corrected take has a steady tempo, and one within 0.5% of a whole number becomes that number.
+3. **Unclear strums.** A strum has no place when it is more than 50 ms from the nearest one, when it is probably a scratch next to a real strum, or when two strums claim the same place equally. It then moves along with its neighbours.
+4. **Loudness.** A strum is compared with the others at the same place of the bar. This is only done when these usually differ by less than 2 dB, because otherwise nothing tells a mistake from an accent. Up to 1 dB stays, and more than 7 dB is taken for another kind of stroke.
+
+Song tempo given, takes whose beat is right. The numbers are how far the true strums are from the player's pattern, in the middle and for 90% of them. The pattern is taken from the true times and not from what the correction believes.
+
+| | Takes | As played | Corrected | Goal |
+| --- | --- | --- | --- | --- |
+| Judging, as recorded | 30 | 10 / 29 ms | 7 / 27 ms | 10 / 30 ms |
+| Judging, loosened | 26 | 38 / 79 ms | 9 / 46 ms | 10 / 30 ms |
+| Adjusting, as recorded | 133 | 11 / 32 ms | 7 / 29 ms | 10 / 30 ms |
+| Adjusting, loosened | 115 | 38 / 83 ms | 8 / 45 ms | 10 / 30 ms |
+
+- **As recorded says little.** Those takes were played to a click and nearly reach the goal before anything is done. In 5 of the 30 the middle strum gets more than 1 ms worse.
+- **Loosened, one strum in ten is still 45 ms or more off.** Every strum is thrown off by about 20 ms there, on top of the player's own unevenness. Perfect strums don't change that (5 / 44 ms), and neither does claiming nearly every strum for a place (9 / 39 ms), which goes against leaving unclear notes alone.
+- **Loudness** was tested by making one strum in five 3 to 6 dB louder or softer. In the 4 judging takes that repeat enough, these strums go from 4.6 to 1.7 dB off, and 90% of the others change by less than 2.4 dB. The other 26 takes are not leveled at all.
 
 ## Good to know
 
