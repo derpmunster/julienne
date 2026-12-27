@@ -1,10 +1,6 @@
 # Finding the beat in recorded guitars
 
-<<<<<<< HEAD
 This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, the beats and the bars, and a test program says how well.
-=======
-This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, has a first version of finding the beats, and a test program that says how good they are.
->>>>>>> origin/main
 
 ## The parts
 
@@ -90,7 +86,6 @@ The adjusting column of the gate is the same measurement on that set: `--adjusti
 - **The true times are about 8 ms late** compared with the sound in most GuitarSet takes. In the made-up takes, whose times are exact, 99 of 100 strums are found within 2 ms.
 - **`clearEnough` in `Strums.cpp` decides how many soft strums are found.** Higher means fewer false ones and more missed ones.
 
-<<<<<<< HEAD
 ## The beats now
 
 `findBeats` was rewritten on 2026-12-27 and passes Gate 1. Judging set, 34 rhythm takes, with the strums above:
@@ -123,8 +118,6 @@ What it can't do yet:
 - **6/8 without its middle eighths** sounds like swing, and is taken for 4/4. In the made-up judging takes the bar is right in 3 of 6 in 6/8, and in all 6 in 3/4.
 - **5/4** is tried, but no recording in 5/4 has tested it.
 
-=======
->>>>>>> origin/main
 ## Good to know
 
 - **Every GuitarSet take starts on the first beat of a bar, exactly at 0 seconds.** Whoever counts bars from there is right without listening. So `--elsewhere` starts each take from another strum, after a short silence, and `--gate` always does that. The first version, which does count from there, has 13 of 34 bars right without it and 3 with it.
