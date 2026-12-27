@@ -1,0 +1,108 @@
+/*
+  ==============================================================================
+    Julienne - Quantize.cpp
+
+    Corrects recorded guitars from the command line, for listening tests:
+
+      julienne_quantize [--bpm N] <folder for the results> <take.wav> ...
+
+    Every take is written three times, as played, at 50% and at 100% of both
+    timing and loudness, and all three have the same steady click under them.
+    --bpm is the song's tempo. Without it the take keeps its own.
+  ==============================================================================
+*/
+#include "Wav.h"
+
+#include "../guitar/Corrected.h"
+
+#include <filesystem>
+
+using namespace julienne;
+
+namespace
+{
+
+void addClick (std::vector<float>& sound, double rate, double first, double beat, double level)
+{
+    for (double at = first - std::floor (first / beat) * beat; at * rate < (double) sound.size(); at += beat)
+        for (int k = 0; k < (int) (0.04 * rate); ++k)
+            if (const size_t i = (size_t) std::lround (at * rate) + (size_t) k; i < sound.size())
+                sound[i] += (float) (level * std::sin (6.2832 * 1800.0 * k / rate) * std::exp (-k / (0.007 * rate)));
+}
+
+} // namespace
+
+int main (int count, char** arguments)
+{
+    std::string folder;
+    double bpm = 0.0;
+    int takes = 0;
+    try
+    {
+        for (int i = 1; i < count; ++i)
+        {
+            const std::string argument = arguments[i];
+            if (argument == "--bpm" && i + 1 < count)
+            {
+                bpm = std::stod (arguments[++i]);
+                continue;
+            }
+            if (folder.empty())
+            {
+                folder = argument;
+                std::filesystem::create_directories (folder);
+                continue;
+            }
+
+            ++takes;
+            const AudioData audio = tools::readWav (argument);
+            const std::vector<guitar::Strum> strums = guitar::findStrums (audio);
+            const guitar::Reading reading = guitar::findBeats (audio, strums, bpm).front();
+            const guitar::Correction correction = guitar::findCorrection (audio, strums, reading, bpm);
+            const std::string name = std::filesystem::path (argument).stem().string();
+            if (correction.moves.empty())
+            {
+                std::printf ("%s: not understood, so it stays as it is\n", name.c_str());
+                continue;
+            }
+
+            std::vector<double> off;
+            int leveled = 0;
+            for (const guitar::Move& m : correction.moves)
+            {
+                if (m.place >= 0)
+                    off.push_back (1000.0 * std::abs (m.to - m.from));
+                leveled += m.gain != 0.0;
+            }
+            std::sort (off.begin(), off.end());
+            std::printf ("%s: %.2f BPM, %d beats in a bar%s. %d strums, %d of them have a place. These move by %.0f ms in the middle, 90%% by less than %.0f, at most %.0f. %d are leveled%s\n",
+                         name.c_str(), correction.bpm, (int) correction.beatsInBar, reading.sure ? "" : " (not sure)", (int) strums.size(), (int) off.size(),
+                         off[off.size() / 2], off[off.size() * 9 / 10], off.back(), leveled, correction.loudness ? "" : ": the bars differ too much");
+
+            const double beat = 60.0 / correction.bpm;
+            float loudest = 0.0f;
+            for (int n = 0; n < audio.frames; ++n)
+                loudest = std::max ({ loudest, std::abs (audio.at (0, n)), std::abs (audio.at (1, n)) });
+            for (const auto& [part, ending] : { std::pair (0.0, "-1-before.wav"), std::pair (0.5, "-2-half.wav"), std::pair (1.0, "-3-full.wav") })
+            {
+                const AudioData result = guitar::corrected (audio, correction, part, part);
+                std::vector<float> sides[2];
+                for (int c = 0; c < 2; ++c)
+                {
+                    for (int n = 0; n < result.frames; ++n)
+                        sides[c].push_back (0.7f * result.at (c, n));
+                    addClick (sides[c], result.sampleRate, correction.firstBar, beat, 0.3 * std::min (0.7f, loudest));
+                }
+                tools::writeWav ((std::filesystem::path (folder) / (name + ending)).string(), sides[0], sides[1], (int) result.sampleRate);
+            }
+        }
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf (stderr, "%s\n", e.what());
+        return 1;
+    }
+    if (takes == 0)
+        std::puts ("julienne_quantize [--bpm N] <folder for the results> <take.wav> ...");
+    return takes == 0 ? 1 : 0;
+}

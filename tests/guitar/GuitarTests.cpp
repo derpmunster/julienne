@@ -19,9 +19,11 @@
     --takes         a line for every take
     --write FOLDER  writes the takes as they were heard, as WAV
     --gate          the judging set with the song's tempo known, each take starting elsewhere: is the beat good enough to go on?
+    --correct       how close the corrected strums come to the player's own pattern, and slipped loudness to what it was
     --table         the table of the first version again, and the numbers now next to it (judging set)
   ==============================================================================
 */
+#include "CorrectionScore.h"
 #include "GuitarSet.h"
 #include "MadeUp.h"
 #include "Score.h"
@@ -41,7 +43,7 @@ namespace
 struct Options
 {
     std::string from;
-    bool judging = false, solos = false, tempo = false, loose = false, elsewhere = false, trueStrums = false, takes = false, table = false, gate = false;
+    bool judging = false, solos = false, tempo = false, loose = false, elsewhere = false, trueStrums = false, takes = false, table = false, gate = false, correct = false;
     unsigned seed = 0;
     std::string write;
 };
@@ -72,25 +74,18 @@ void write (const Take& take, const std::string& folder)
     tools::writeWav ((std::filesystem::path (folder) / (take.name + ".wav")).string(), sound, sound, (int) take.audio.sampleRate);
 }
 
-std::vector<Score> measure (const Source& source, const Options& options)
+/** Does the work for every take, on all processors. */
+void forEveryTake (int count, const std::function<void (int)>& each)
 {
-    std::vector<Score> out ((size_t) source.count);
     std::atomic<int> next { 0 };
     std::mutex guard;
     std::string problem;
     auto work = [&]
     {
-        for (int i; (i = next++) < source.count;)
+        for (int i; (i = next++) < count;)
             try
             {
-                const Take take = prepare (source.read (i), i, options);
-                std::vector<double> starts;
-                for (const TrueStrum& s : take.strums)
-                    starts.push_back (s.seconds);
-                const std::vector<guitar::Strum> strums = options.trueStrums ? guitar::measureStrums (take.audio, starts) : guitar::findStrums (take.audio);
-                out[(size_t) i] = score (take, strums, guitar::findBeats (take.audio, strums, options.tempo ? 60.0 / take.beatLength() : 0.0));
-                if (! options.write.empty())
-                    write (take, options.write);
+                each (i);
             }
             catch (const std::exception& e)
             {
@@ -105,7 +100,79 @@ std::vector<Score> measure (const Source& source, const Options& options)
         t.join();
     if (! problem.empty())
         throw std::runtime_error (problem);
+}
+
+std::vector<guitar::Strum> strumsOf (const Take& take, const Options& options)
+{
+    std::vector<double> starts;
+    for (const TrueStrum& s : take.strums)
+        starts.push_back (s.seconds);
+    return options.trueStrums ? guitar::measureStrums (take.audio, starts) : guitar::findStrums (take.audio);
+}
+
+std::vector<Score> measure (const Source& source, const Options& options)
+{
+    std::vector<Score> out ((size_t) source.count);
+    forEveryTake (source.count, [&] (int i)
+    {
+        const Take take = prepare (source.read (i), i, options);
+        const std::vector<guitar::Strum> strums = strumsOf (take, options);
+        out[(size_t) i] = score (take, strums, guitar::findBeats (take.audio, strums, options.tempo ? 60.0 / take.beatLength() : 0.0));
+        if (! options.write.empty())
+            write (take, options.write);
+    });
     return out;
+}
+
+/** The goal before anyone listens: half of the strums within 10 ms of the player's own pattern and 90% within 30 ms,
+    in takes whose beat is right. */
+void measureCorrection (const Source& source, const Options& options)
+{
+    std::vector<CorrectionScore> scores ((size_t) source.count);
+    forEveryTake (source.count, [&] (int i)
+    {
+        Take played = prepare (source.read (i), i, [&] { Options o = options; o.loose = o.elsewhere = false; return o; }());
+        Take take = prepare (played, i, options);
+        const std::vector<double> slips = unsettle (take, 40 + (unsigned) i + 1000 * options.seed);
+        const std::vector<guitar::Strum> strums = strumsOf (take, options);
+        const guitar::Reading reading = guitar::findBeats (take.audio, strums, options.tempo ? 60.0 / take.beatLength() : 0.0).front();
+        scores[(size_t) i] = scoreCorrection (played, take, reading, guitar::findCorrection (take.audio, strums, reading), slips);
+    });
+
+    std::vector<double> before, after, slipsBefore, slipsAfter, touched;
+    int right = 0, understood = 0, good = 0, worse = 0, loudness = 0, clear = 0, found = 0;
+    for (const CorrectionScore& s : scores)
+    {
+        const double half = partOf (s.after, 0.5), most = partOf (s.after, 0.9);
+        if (options.takes)
+            std::printf ("  %-24s %-11s %-9s middle %3.0f ms off, 90%% %3.0f, then %3.0f and %3.0f  %d of %d strums have a place%s\n", s.name.c_str(), s.beatRight ? "beat right" : "beat wrong",
+                         s.understood ? "" : "untouched", partOf (s.before, 0.5), partOf (s.before, 0.9), half, most, s.clear, s.strums, s.loudness ? ", loudness" : "");
+        if (! s.beatRight)
+            continue;
+        ++right;
+        if (! s.understood)
+            continue;
+        ++understood;
+        good += half <= 10.0 && most <= 30.0;
+        worse += half > partOf (s.before, 0.5) + 1.0;
+        clear += s.clear;
+        found += s.strums;
+        before.insert (before.end(), s.before.begin(), s.before.end());
+        after.insert (after.end(), s.after.begin(), s.after.end());
+        if (! s.loudness)
+            continue;
+        ++loudness;
+        slipsBefore.insert (slipsBefore.end(), s.slipsBefore.begin(), s.slipsBefore.end());
+        slipsAfter.insert (slipsAfter.end(), s.slipsAfter.begin(), s.slipsAfter.end());
+        touched.insert (touched.end(), s.touched.begin(), s.touched.end());
+    }
+    std::printf ("%d takes, the beat is right in %d, and %d of these are corrected\n", source.count, right, understood);
+    std::printf ("  timing     middle strum %.0f ms from the player's pattern, 90%% within %.0f; corrected %.1f and %.1f (goal: 10 and 30)\n",
+                 partOf (before, 0.5), partOf (before, 0.9), partOf (after, 0.5), partOf (after, 0.9));
+    std::printf ("  takes      %d reach the goal on their own, %d have a worse middle strum than before\n", good, worse);
+    std::printf ("  places     %d of %d found strums have one, the others follow\n", clear, found);
+    std::printf ("  loudness   judged in %d takes; strums that slipped are %.1f dB off in the middle, then %.1f; the others are changed by %.1f, 90%% by less than %.1f\n",
+                 loudness, partOf (slipsBefore, 0.5), partOf (slipsAfter, 0.5), partOf (touched, 0.5), partOf (touched, 0.9));
 }
 
 struct Sum
@@ -410,6 +477,118 @@ void checkBeats()
     check (unsure == tried, std::to_string (unsure) + " of " + std::to_string (tried) + " empty, short and senseless takes are unsure");
 }
 
+void checkCorrection()
+{
+    std::puts ("The correction, on a list of strums where every mistake is known");
+    // Eight bars of eighths at 120. Every off-beat is 20 ms late, because that is how this player plays.
+    constexpr double beat = 0.5, late = 0.020;
+    AudioData silence;
+    silence.frames = (int) (17.0 * silence.sampleRate);
+    silence.pcmFloat.assign ((size_t) silence.frames, 0.0f);
+    guitar::Reading reading;
+    for (int i = 0; i <= 32; ++i)
+        reading.beats.push_back (0.3 + beat * i);
+    std::vector<guitar::Strum> list;
+    for (int i = 0; i < 64; ++i)
+        list.push_back ({ 0.3 + 0.5 * beat * i + (i % 2 == 1 ? late : 0.0), i % 2 == 0 ? 1.0 : 0.7, 0.0 });
+    list[20].seconds += 0.040;
+    list[33].seconds -= 0.035;
+    list.insert (list.begin() + 41, { list[40].seconds + 0.070, 0.3, 0.0 });        // a scratch right after a strum
+    const guitar::Correction known = guitar::findCorrection (silence, list, reading);
+    double worst = 0.0, scratch = 1.0;
+    for (size_t i = 0; i < known.moves.size(); ++i)
+    {
+        const int eighth = (int) i - (i > 41 ? 1 : 0);
+        const double to = known.moves[i].to - known.moves[0].to;
+        if (i == 41)
+            scratch = std::abs (to - (known.moves[40].to - known.moves[0].to) - 0.070);
+        else
+            worst = std::max (worst, std::abs (to - 0.5 * beat * eighth - (eighth % 2 == 1 ? late : 0.0)));
+    }
+    check (known.moves.size() == list.size() && worst < 0.004, "two strums 40 and 35 ms off come back, and the late off-beats stay late (" + std::to_string (1000.0 * worst) + " ms)");
+    check (known.moves.size() == list.size() && known.moves[41].place < 0 && scratch < 0.001, "a scratch has no place and goes along with its strum");
+    check (std::abs (known.bpm - 120.0) < 1.0e-9, "the tempo is 120");
+
+    std::puts ("The correction on the made-up takes, played loosely");
+    std::vector<Take> takes = madeUpTakes (false);
+    std::vector<double> half, most, slipsBefore, slipsAfter, touched;
+    int right = 0, inOrder = 0, asPlayed = 0, asCorrected = 0, clicks = 0;
+    std::mutex guard;
+    forEveryTake ((int) takes.size(), [&] (int index)
+    {
+        const size_t i = (size_t) index;
+        Take take = loosen (takes[i], 0.015, 0.02, (unsigned) i + 1);
+        const std::vector<double> slips = unsettle (take, (unsigned) i + 60);
+        const std::vector<guitar::Strum> strums = guitar::findStrums (take.audio);
+        const guitar::Reading found = guitar::findBeats (take.audio, strums, 60.0 / take.beatLength()).front();
+        const guitar::Correction correction = guitar::findCorrection (take.audio, strums, found);
+        const CorrectionScore s = scoreCorrection (takes[i], take, found, correction, slips);
+        const AudioData same = guitar::corrected (take.audio, correction, 0.0, 0.0), full = guitar::corrected (take.audio, correction, 1.0, 1.0);
+        const std::vector<guitar::Strum> again = guitar::findStrums (full);
+
+        const std::lock_guard lock (guard);
+        inOrder += std::is_sorted (correction.moves.begin(), correction.moves.end(), [] (const guitar::Move& a, const guitar::Move& b) { return a.to < b.to; });
+        asPlayed += same.pcmFloat == take.audio.pcmFloat;
+        if (! s.beatRight || ! s.understood)
+            return;
+        ++right;
+        half.push_back (partOf (s.after, 0.5));
+        most.push_back (partOf (s.after, 0.9));
+        slipsBefore.insert (slipsBefore.end(), s.slipsBefore.begin(), s.slipsBefore.end());
+        slipsAfter.insert (slipsAfter.end(), s.slipsAfter.begin(), s.slipsAfter.end());
+        touched.insert (touched.end(), s.touched.begin(), s.touched.end());
+
+        // The sound has to be where the list says.
+        std::vector<double> off;
+        for (const guitar::Move& m : correction.moves)
+        {
+            double nearest = 1.0;
+            for (const guitar::Strum& a : again)
+                nearest = std::min (nearest, std::abs (a.seconds - m.to));
+            off.push_back (nearest);
+        }
+        asCorrected += partOf (off, 0.9) < 0.005;
+        auto sharpest = [] (const AudioData& a)
+        {
+            float out = 0.0f;
+            for (int n = 2; n < a.frames; ++n)
+                out = std::max (out, std::abs (a.at (0, n) - 2.0f * a.at (0, n - 1) + a.at (0, n - 2)));
+            return out;
+        };
+        clicks += sharpest (full) > 2.0f * sharpest (take.audio);           // 6 dB is the most that a strum gets louder
+    });
+    const int all = (int) takes.size();
+    auto of = [] (int n, int count) { return std::to_string (n) + " of " + std::to_string (count) + " takes: "; };
+    check (right >= all - 3, of (right, all) + "the beat is right and the take is corrected");
+    check (partOf (half, 1.0) <= 10.0 && partOf (most, 1.0) <= 30.0, "in each of them half of the strums are within 10 ms of the pattern and 90% within 30 (at worst " + std::to_string (partOf (half, 1.0)) + " and " + std::to_string (partOf (most, 1.0)) + ")");
+    check (partOf (slipsAfter, 0.5) < 0.5 * partOf (slipsBefore, 0.5), "strums that slipped in loudness: " + std::to_string (partOf (slipsBefore, 0.5)) + " dB off, then " + std::to_string (partOf (slipsAfter, 0.5)));
+    check (partOf (touched, 0.5) < 0.5, "the others are left alone (" + std::to_string (partOf (touched, 0.5)) + " dB in the middle)");
+    check (inOrder == all, of (inOrder, all) + "no strum overtakes another");
+    check (asPlayed == all, of (asPlayed, all) + "with both at 0% the recording comes back, sample by sample");
+    check (asCorrected == right, of (asCorrected, right) + "at 100% the strums sound where they belong");
+    check (clicks == 0, of (clicks, right) + "a click where there was none");
+
+    int survived = 0, tried = 0;
+    Gauss random (3);
+    for (const int count : { 0, 1, 7, 8, 40, 200 })
+        for (const int beats : { 0, 1, 4, 30 })
+        {
+            guitar::Reading senseless;
+            for (int i = 0; i < beats; ++i)
+                senseless.beats.push_back (0.5 * i);
+            std::vector<guitar::Strum> strums;
+            for (int i = 0; i < count; ++i)
+                strums.push_back ({ 17.0 * random.uniform(), random.uniform(), 0.0 });
+            std::sort (strums.begin(), strums.end(), [] (const guitar::Strum& a, const guitar::Strum& b) { return a.seconds < b.seconds; });
+            const guitar::Correction c = guitar::findCorrection (silence, strums, senseless);
+            const AudioData sound = guitar::corrected (silence, c, 1.0, 1.0);
+            ++tried;
+            survived += (c.moves.empty() || c.moves.size() == strums.size()) && sound.frames > 0 && sound.frames < 2 * silence.frames
+                        && std::all_of (c.moves.begin(), c.moves.end(), [] (const guitar::Move& m) { return std::isfinite (m.to) && std::isfinite (m.gain) && m.to >= 0.0; });
+        }
+    check (survived == tried, std::to_string (survived) + " of " + std::to_string (tried) + " senseless takes don't end in nonsense");
+}
+
 } // namespace
 
 int main (int count, char** arguments)
@@ -419,6 +598,7 @@ int main (int count, char** arguments)
         checkMeasuring();
         checkStrums();
         checkBeats();
+        checkCorrection();
         std::printf ("%s: %d failed\n", failures == 0 ? "All good" : "NOT GOOD", failures);
         return failures;
     }
@@ -443,6 +623,7 @@ int main (int count, char** arguments)
             else if (a == "--elsewhere")    options.elsewhere = true;
             else if (a == "--true-strums")  options.trueStrums = true;
             else if (a == "--takes")        options.takes = true;
+            else if (a == "--correct")      options.correct = true;
             else if (a == "--table")        options.table = true;
             else if (a == "--gate")         options.gate = options.judging = options.tempo = options.elsewhere = true;
             else if (a == "--seed")         options.seed = (unsigned) std::stoul (value());
@@ -459,6 +640,11 @@ int main (int count, char** arguments)
             Source source;
             source.count = (int) takes.size();
             source.read = [&takes] (int i) { return takes[(size_t) i]; };
+            if (options.correct)
+            {
+                measureCorrection (source, options);
+                return 0;
+            }
             const std::vector<Score> scores = measure (source, options);
             if (options.takes)
                 printTakes (scores);
@@ -475,6 +661,11 @@ int main (int count, char** arguments)
         if (options.table)
         {
             printTable (set, options);
+            return 0;
+        }
+        if (options.correct)
+        {
+            measureCorrection (realTakes (set, options), options);
             return 0;
         }
         const std::vector<Score> scores = measure (realTakes (set, options), options);

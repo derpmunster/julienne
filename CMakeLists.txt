@@ -45,6 +45,8 @@ endif()
 # ------------------------------------------------------------------ recorded guitars: strums and beats. No part of the plugin yet
 add_library (julienne_guitar STATIC
     guitar/Beats.cpp
+    guitar/Corrected.cpp
+    guitar/Correction.cpp
     guitar/Strums.cpp)
 target_link_libraries (julienne_guitar PUBLIC julienne_engine)
 if (MSVC)
@@ -77,9 +79,11 @@ if (JULIENNE_TESTS)
     add_test (NAME guitar COMMAND julienne_guitar_tests)
 endif()
 
-# ------------------------------------------------------------------ command line tool for listening tests
+# ------------------------------------------------------------------ command line tools for listening tests
 add_executable (julienne_stretch tools/Stretch.cpp)
 target_link_libraries (julienne_stretch PRIVATE julienne_engine)
+add_executable (julienne_quantize tools/Quantize.cpp)
+target_link_libraries (julienne_quantize PRIVATE julienne_guitar)
 
 # ------------------------------------------------------------------ loading, saving and the window: JUCE
 if (JULIENNE_PLUGIN)
