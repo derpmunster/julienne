@@ -108,7 +108,7 @@ How it works:
 
 1. **Tempo.** A row of evenly spaced beats is laid through the strums. It may follow a drift, but not wander far from the middle tempo of the take.
 2. **Count.** Any place within a beat could be the one that counts, so all twelfths of a beat and all beats of the bar are tried. What speaks for each is in the table `places` in `Beats.cpp`. Chord changes say the most, then bass and strength. The 28 numbers were fitted to the rhythm takes of the adjusting set. Numbers fitted without a song still find the beat in 131 of 146 takes, so they don't just know the songs.
-   A recording that begins right with a strum was trimmed to it, and people trim to a beat more often than between two. So that strum gets a small bonus. One of Eetu's takes needed it, and the count of the other four agrees with it. It rests on these five takes only.
+   A recording that begins right with a strum was trimmed to it, and people trim to a beat more often than between two. So that strum gets a small bonus. Of five takes from Eetu, one was half a beat off without it, three have the same count either way, and in one the count moves and has yet to be judged by ear. It rests on these five only.
 3. **Bar.** The bar is as long as the distance after which strums and chords repeat: 3, 4 or 5 beats, or 6/8.
 4. **Sure.** Only when the best count has more than 80% of the likelihood of all of them. Without a given tempo, that tempo also has to be clearly the best.
 
