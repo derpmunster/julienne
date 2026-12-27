@@ -259,6 +259,32 @@ void TonalPlayer::fade (float* gains) const noexcept
         gains[k] *= gain;
 }
 
+/** Right at a hit this layer jumps from one segment to the next, and the noise layer holds the opposite jump. The two
+    only cancel out when both are read in the same way: the recording's own samples first, then between them. */
+void TonalPlayer::readAcross (double source, const Kernel& kernel, float& left, float& right) const noexcept
+{
+    const int at = (int) std::floor (source);
+    const float* outer = kernel.at (source - at);
+    left = right = 0.0f;
+
+    for (int k = 0; k < Kernel::points; ++k)
+    {
+        const int i = at - Kernel::before + k;
+        if (i < 0)
+            continue;
+
+        const TonalLayer::Segment& s = i < segment->start ? segment[-1] : *segment;
+        const float* inner = layer->kernel->at ((double) (i % layer->step) / layer->step);
+        float l[Kernel::points], r[Kernel::points];
+        layer->copy (s, i / layer->step - Kernel::before, Kernel::points, l, r);
+        for (int j = 0; j < Kernel::points; ++j)
+        {
+            left += outer[k] * inner[j] * l[j];
+            right += outer[k] * inner[j] * r[j];
+        }
+    }
+}
+
 void TonalPlayer::render (float* left, float* right, int n, const Clock& clock, float gain, float gainStep) noexcept
 {
     const double step = clock.step / layer->step;
@@ -272,6 +298,14 @@ void TonalPlayer::render (float* left, float* right, int n, const Clock& clock, 
         const int from = at - Kernel::before;
         const float *x = l, *y = r;
         float a, b;
+
+        if (verbatim && segment != layer->segments.data() && std::abs (stream * layer->step - segment->start) <= Kernel::points / 2)
+        {
+            readAcross (stream * layer->step, Kernel::forSpeed (clock.step), a, b);
+            left[i] += a * gain;
+            right[i] += b * gain;
+            continue;
+        }
 
         if (verbatim)
         {

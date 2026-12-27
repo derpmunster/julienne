@@ -181,7 +181,7 @@ For when the player's own pattern isn't tight enough. The same analysis has a se
 - **Every strum gets as loud as its place usually is**, by at most 9 dB. With fewer than four strums at a place, the whole take decides. What is more than 12 dB softer is a muted string and stays one.
 - **Julienne's own stretcher fills the time between the strums** (`Stretcher`), as it does for slices. The attacks are still the recording's own, sample by sample, and a gap that keeps its length isn't touched at all.
 
-The stretcher only gets the strums as hits. It starts afresh at each hit, and at the weak ones that `findHits` also lists that measures as a click: 56 in the five takes from Eetu, and 5 without those hits.
+The stretcher only gets the strums as hits: it starts afresh at each one, and at the weak ones that `findHits` also lists there is nothing to start. That also used to click, until the stretcher itself was fixed.
 
 ## Good to know
 

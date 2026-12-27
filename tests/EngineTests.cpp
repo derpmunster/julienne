@@ -517,6 +517,44 @@ void testClicks()
     const double shake = loudestClick (shaken.left, 4000, shaken.left.size(), 44100.0), bend = loudestClick (bent.left, 4000, bent.left.size(), 44100.0);
     check (shake < -55.0 && bend < -55.0, "no clicks while the tempo jumps 20 times a second (%.0f dB) or swings (%.0f dB; recording %.0f)", shake, bend, before);
 
+    // A take on a guitar has hits where hardly anything begins. The layers and their loudness jump there, and none of
+    // that may be heard: it may not get sharper around such a hit than the recording is.
+    std::vector<Part> strums;
+    std::vector<Hit> soft;
+    for (int i = 0; i < 6; ++i)
+    {
+        strums.push_back ({ i * 1.0, 'q', 1.0f, i % 2 * 5.0, 1.0 });
+        soft.push_back ({ (int) (i * 44100.0), 1.0f });
+        for (int k = 1; k < 8; ++k)
+        {
+            strums.push_back ({ i + k * 0.12, 'v', 0.05f, k * 2.0 });
+            soft.push_back ({ (int) ((i + k * 0.12) * 44100.0), 0.1f });
+        }
+    }
+    const Sample guitar (mix (strums, 6.0, 44100.0, 1, false, true), soft);
+    for (double tempo : { 0.77, 0.95, 1.25 })
+        for (double pitch : { 1.0, 1.1225 })
+        {
+            const Take take = play (guitar, 5.8 / tempo, 44100.0, constant (tempo), pitch);
+            auto sharpest = [] (auto at, int from, int to)
+            {
+                double most = 0.0;
+                for (int i = from; i < to; ++i)
+                    most = std::max (most, std::abs ((double) at (i) - 3.0 * at (i - 1) + 3.0 * at (i - 2) - at (i - 3)));
+                return most;
+            };
+            double worst = 0.0;
+            for (const Hit& h : soft)
+            {
+                const int when = (int) take.when (h.position);
+                if (h.strength == 1.0f || when < 1000)
+                    continue;
+                const double was = sharpest ([&] (int i) { return guitar.audio.at (0, i); }, h.position - 500, h.position + 500);
+                worst = std::max (worst, sharpest ([&] (int i) { return take.left[(size_t) i]; }, when - 20, when + 20) / was);
+            }
+            check (worst < 2.0, "no clicks at hits where hardly anything begins, at %.2fx and %.2f times the pitch: %.1f times as sharp as recorded", tempo, pitch, worst);
+        }
+
     // Nothing of the next hit may be heard before it. Every hit here comes out of silence.
     std::vector<Part> dry;
     for (int i = 0; i < 8; ++i)
