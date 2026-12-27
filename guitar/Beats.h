@@ -28,7 +28,9 @@ struct Reading
     }
 };
 
-/** songBpm = the tempo of the project, 0 when there is none to go by. Never empty, but a reading can be without beats. */
+/** songBpm = the tempo of the project, 0 when there is none to go by. Never empty, but a reading can be without beats.
+    With the song's tempo, the first three suggestions are other places for the count, and then come double and half the
+    tempo (in bars of four). Without it, they are one other count and two other tempos. Only the first can be sure. */
 std::vector<Reading> findBeats (const AudioData&, const std::vector<Strum>&, double songBpm);
 
 } // namespace julienne::guitar
