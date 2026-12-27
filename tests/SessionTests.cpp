@@ -139,7 +139,8 @@ void testProjects()
         }
         a.setSlices (13);
         a.setPunch (0.25f);
-        a.setTails (Tails::strong);
+        a.setTails (0.37f);
+        a.setPitch (-5);
         a.setAttack (Session::allSlices, 0.02f);
         a.setDecay (1, 0.3f);
         a.setDecayCurve (1, -0.37f);
@@ -153,7 +154,7 @@ void testProjects()
 
         Session b;
         const bool opened = b.restore (state.getData(), state.getSize()) && b.loop() != nullptr;
-        check (opened && same (*a.loop(), *b.loop()) && juce::exactlyEqual (b.instrument.getPunch(), 0.25f) && b.instrument.getTails() == Tails::strong && b.name() == a.name(),
+        check (opened && same (*a.loop(), *b.loop()) && juce::exactlyEqual (b.instrument.getPunch(), 0.25f) && juce::exactlyEqual (b.instrument.getTails(), 0.37f) && b.instrument.getPitch() == -5 && b.name() == a.name(),
                "%d bit: a project opens exactly as it was saved, without the file (%d KB)", bits, (int) state.getSize() / 1024);
 
         juce::MemoryBlock again;
@@ -202,6 +203,9 @@ void testOldProjects()
     {
         auto tree = juce::ValueTree::readFromData (static_cast<const char*> (state.getData()) + 16, state.getSize() - 16);
         tree.removeProperty ("found", nullptr);
+        tree.removeProperty ("tailAmount", nullptr);
+        tree.removeProperty ("pitch", nullptr);
+        tree.setProperty ("tails", 1, nullptr);                         // medium
         if (section >= 0.0)
         {
             tree.removeProperty ("slices", nullptr);
@@ -227,7 +231,8 @@ void testOldProjects()
         juce::MemoryBlock again;
         b->save (again);
         const auto c = std::make_unique<Session>();
-        check (kept && c->restore (again.getData(), again.getSize()) && same (*b->loop(), *c->loop()), "an older project keeps its %d slices, also when it is saved again", (int) cuts.size());
+        kept = kept && juce::exactlyEqual (b->instrument.getTails(), Tails::medium) && b->instrument.getPitch() == 0;
+        check (kept && c->restore (again.getData(), again.getSize()) && same (*b->loop(), *c->loop()), "an older project keeps its %d slices and its tails, also when it is saved again", (int) cuts.size());
     }
 }
 
@@ -385,7 +390,9 @@ void testCuts()
     check (s.name() == "other.wav", "and redone");
     s.setTails (Tails::strong);
     s.undo();
-    check (s.instrument.getTails() == Tails::soft, "and so can Tails");
+    s.setPitch (7);
+    s.undo();
+    check (s.instrument.getTails() <= 0.0f && s.instrument.getPitch() == 0, "and so can Tails and Pitch");
 
     // Random changes, all the way back and forth.
     std::mt19937 r (7);

@@ -328,6 +328,31 @@ void testShapes()
     const auto sample = drumLoop (1, 120.0);
     const auto loop = makeLoop (sample, 88200, 120.0, 4);
 
+    {   // The loop's pitch does what bending the note does, also when it changes while the note sounds.
+        auto bent = [&] (bool byLoop)
+        {
+            Instrument i;
+            i.setSampleRate (44100.0);
+            i.setTempo (100.0);
+            i.setLoop (loop);
+            const int note = i.noteOn (wholeLoopKey, {}, true);
+            Output o (44100);
+            int at = 0;
+            for (const int semitones : { 0, 7, -12, 3 })
+            {
+                if (byLoop)
+                    i.setPitch (semitones);
+                else
+                    i.setLevels (note, { 1.0f, 1.0f, 100.0f * (float) semitones });
+                render (i, o, at, at + 11025);
+                at += 11025;
+            }
+            return o;
+        };
+        const Output loops = bent (true), notes = bent (false);
+        check (loops.left == notes.left && loops.level (33000, 44000) > 0.0, "Pitch moves the whole loop, also while it plays");
+    }
+
     // One slice alone, from the start of its note.
     auto play = [&] (int slice, double bpm, int frames, int block = 256)
     {
@@ -652,7 +677,7 @@ void testBudget()
     time (10);
     check (allocations == before, "no memory is allocated by notes, playing or a new sample rate (%ld allocations)", allocations - before);
     check (busy < 5.0, "eight stretched loops take %.1f%% of one core here (limit 5)", busy);
-    check (sizeof (Instrument) < 1200000, "the instrument itself takes %d KB", (int) (sizeof (Instrument) / 1024));
+    check (sizeof (Instrument) < 400000, "the instrument itself takes %d KB", (int) (sizeof (Instrument) / 1024));
 }
 
 //==============================================================================

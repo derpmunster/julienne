@@ -56,7 +56,8 @@ public:
     int addCut (int frame, int reach);                  // returns the new slice, or -1 if there is no room
     void removeCut (int slice);
     void setPunch (float);
-    void setTails (Tails);
+    void setTails (float);
+    void setPitch (int semitones);                  // belongs to the loop: another one starts at 0
 
     /** Which slices a change is for. */
     struct Slices
@@ -117,7 +118,8 @@ private:
         Shape standard;
         std::map<int, Shape> shapes;
         float punch = 1.0f;
-        Tails tails = Tails::soft;
+        float tails = 0.0f;
+        int pitch = 0;
     };
     Moment now() const;
     /** Call before a change. The same change to the same slices again, in one drag or right after, is one step. */

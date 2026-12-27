@@ -36,7 +36,7 @@ using namespace julienne;
 constexpr int flScale = 65536;                      // FL's integer parameter range (FromMIDI_Max)
 constexpr std::int32_t maxStateBytes = 64 << 20;
 constexpr int longest = 512;                        // samples at a time
-enum { paramPunch, paramTails, paramCount };        // projects remember these numbers: only ever add at the end
+enum { paramPunch, paramTails, paramPitch, paramCount };        // projects remember these numbers: only ever add at the end
 
 /** FL's text buffers are 8-bit and 256 bytes long. */
 void copyText (const juce::String& s, char* dest) { s.copyToUTF8 (dest, 256); }
@@ -210,8 +210,10 @@ public:
             // The window sees it by itself.
             if (index == paramPunch)
                 session.instrument.setPunch ((float) value / (float) flScale);
+            else if (index == paramTails)
+                session.instrument.setTails ((float) value / (float) flScale);
             else
-                session.instrument.setTails (tailsAt (value));
+                session.instrument.setPitch (pitchAt (value));
             reported[index] = valueOf (index);
         }
         else if ((flags & REC_GetValue) != 0)
@@ -382,6 +384,7 @@ private:
         tools.setDumpsByItself = [this] (bool on) { settings.setDumpsByItself (on); };
         tools.punchMenu = [this] (juce::Component& owner) { showMenu (paramPunch, owner); };
         tools.tailsMenu = [this] (juce::Component& owner) { showMenu (paramTails, owner); };
+        tools.pitchMenu = [this] (juce::Component& owner) { showMenu (paramPitch, owner); };
 
         window = std::make_unique<Window> (session, std::move (tools));
         window->setTopLeftPosition (0, 0);
@@ -422,22 +425,24 @@ private:
     }
 
     //==============================================================================
-    static constexpr const char* paramNames[] { "Punch", "Tails" };
+    static constexpr const char* paramNames[] { "Punch", "Tails", "Pitch" };
     static bool isParam (int index) { return index >= 0 && index < paramCount; }
 
-    /** The three settings sit at the bottom, the middle and the top of an automation clip. */
-    static Tails tailsAt (int value) { return (Tails) juce::jlimit (0, 2, juce::roundToInt (value * 2.0 / flScale)); }
+    /** The recorded pitch is in the middle of an automation clip. */
+    static int pitchAt (int value) { return juce::roundToInt (value * 2.0 * Instrument::furthestPitch / flScale) - Instrument::furthestPitch; }
 
     int valueOf (int param) const
     {
-        return param == paramPunch ? juce::roundToInt (session.instrument.getPunch() * (float) flScale)
-                                   : (int) session.instrument.getTails() * (flScale / 2);
+        const Instrument& i = session.instrument;
+        return juce::roundToInt (flScale * (param == paramPunch ? i.getPunch() : param == paramTails ? i.getTails()
+                                                                : (float) (i.getPitch() + Instrument::furthestPitch) / (2.0f * Instrument::furthestPitch)));
     }
 
     static juce::String textOf (int param, int value)
     {
-        static constexpr const char* names[] { "Soft", "Medium", "Strong" };
-        return param == paramPunch ? juce::String (juce::roundToInt (value * 100.0 / flScale)) + " %" : juce::String (names[(int) tailsAt (value)]);
+        if (param == paramPitch)
+            return (pitchAt (value) > 0 ? "+" : "") + juce::String (pitchAt (value)) + " semitones";
+        return juce::String (juce::roundToInt (value * 100.0 / flScale)) + " %";
     }
 
     /** The names of the keys follow the slices. FL may ask for them from the mixer, hence the copy. */
@@ -482,7 +487,7 @@ private:
     std::array<Heard, Instrument::slots> heard {};  // the mixer's
     float left[longest] = {}, right[longest] = {};
     int ticksPerBeat = 96;
-    std::atomic<int> reported[paramCount] { flScale, 0 }, sliceCount { 0 };
+    std::atomic<int> reported[paramCount] { flScale, 0, flScale / 2 }, sliceCount { 0 };
 
     std::unique_ptr<Window> window;
 };

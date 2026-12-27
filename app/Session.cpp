@@ -86,6 +86,7 @@ void Session::handleAsyncUpdate()
     cuts.clear();
     standard = {};                                          // another loop starts clean
     shapes.clear();
+    instrument.setPitch (0);
     use (std::make_shared<const LoopFile> (std::move (*result)), bpm);
     edited();
     if (onLoaded)
@@ -215,12 +216,21 @@ void Session::setPunch (float amount)
     edited();
 }
 
-void Session::setTails (Tails choice)
+void Session::setTails (float amount)
 {
-    if (choice == instrument.getTails())
+    if (juce::exactlyEqual (amount, instrument.getTails()))
         return;
     remember ("tails");
-    instrument.setTails (choice);
+    instrument.setTails (amount);
+    edited();
+}
+
+void Session::setPitch (int semitones)
+{
+    if (semitones == instrument.getPitch())
+        return;
+    remember ("pitch");
+    instrument.setPitch (semitones);
     edited();
 }
 
@@ -320,7 +330,7 @@ void Session::removeCut (int slice)
 Session::Moment Session::now() const
 {
     const auto l = loop();
-    return { file, l != nullptr ? l->bpm : 0.0, count, cuts, standard, shapes, instrument.getPunch(), instrument.getTails() };
+    return { file, l != nullptr ? l->bpm : 0.0, count, cuts, standard, shapes, instrument.getPunch(), instrument.getTails(), instrument.getPitch() };
 }
 
 void Session::hold (bool on)
@@ -373,6 +383,7 @@ void Session::travel (std::vector<Moment>& from, std::vector<Moment>& to)
     shapes = there.shapes;
     instrument.setPunch (there.punch);
     instrument.setTails (there.tails);
+    instrument.setPitch (there.pitch);
     if (there.file->sample == nullptr)
     {
         file = there.file;
@@ -499,7 +510,8 @@ void Session::save (juce::MemoryBlock& out) const
 {
     juce::ValueTree t ("Julienne");
     t.setProperty ("punch", instrument.getPunch(), nullptr);
-    t.setProperty ("tails", (int) instrument.getTails(), nullptr);
+    t.setProperty ("tailAmount", instrument.getTails(), nullptr);
+    t.setProperty ("pitch", instrument.getPitch(), nullptr);
     t.setProperty ("slices", count, nullptr);
     auto listed = [] (const std::vector<int>& places)
     {
@@ -567,8 +579,10 @@ bool Session::restore (const void* data, size_t size)
         return x >= 0.0f && x <= 1.0f ? x : otherwise;   // also when it's no number at all
     };
     instrument.setPunch (amount ("punch", 1.0f));
-    const int tails = t.getProperty ("tails", 0);
-    instrument.setTails (tails >= 0 && tails <= 2 ? (Tails) tails : Tails::soft);
+    const int tails = t.getProperty ("tails", 0);        // before 0.0.10: soft, medium or strong
+    instrument.setTails (amount ("tailAmount", tails == 1 ? Tails::medium : tails == 2 ? Tails::strong : Tails::soft));
+    const int pitch = t.getProperty ("pitch", 0);
+    instrument.setPitch (std::abs (pitch) <= Instrument::furthestPitch ? pitch : 0);
     const int slices = t.getProperty ("slices", standardSlices);
     count = slices >= fewestSlices && slices <= mostAskedFor ? slices : standardSlices;
 

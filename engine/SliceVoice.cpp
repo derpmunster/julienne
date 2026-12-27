@@ -11,6 +11,8 @@ void SliceVoice::prepare (double rate)
     // clear of the sound before the hit.
     fade = std::clamp ((int) std::lround (0.0027 * rate), block, longestFade);
     ringOut = std::clamp ((int) std::lround (ringTime * rate), fade, longestRing);
+    pastLeft.resize (longestRing);       // all of it the first time, so another rate takes no new memory
+    pastRight.resize (longestRing);
     bass.prepare (TonalLayer::bassFft);
     body.prepare (TonalLayer::largestFft);
     sample = nullptr;
@@ -31,8 +33,8 @@ void SliceVoice::start (const Sample& s, int from, int to, bool repeats) noexcep
     last = std::clamp (to, first + 1, s.audio.frames);
     repeating = repeats;
     stopping = ending = ringing = false;
-    std::fill (pastLeft, pastLeft + ringOut, 0.0f);
-    std::fill (pastRight, pastRight + ringOut, 0.0f);
+    std::fill (pastLeft.begin(), pastLeft.end(), 0.0f);
+    std::fill (pastRight.begin(), pastRight.end(), 0.0f);
     pastAt = 0;
     tailAt = tailEnd = 0;
     fresh = true;
@@ -126,7 +128,7 @@ void SliceVoice::begin (double position, double attack, double stretch, int ramp
     }
 
     const bool was = washes || flows, special = punch > 0.0f && sample->layers.wash;
-    flows = special && tails == Tails::soft;
+    flows = special && tails <= 0.0f;
     washes = special && ! flows;
     if (flows)
     {
@@ -171,7 +173,7 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
             endLeft = (int) (wait + longestWait * outputRate) + handover;
             return;
         }
-        if (tails == Tails::soft && punch > 0.0f)
+        if (tails <= 0.0f && punch > 0.0f)
         {
             musical -= wraps ? last - first : 0;
             anchor = wraps ? firstAnchor() : later;
@@ -185,8 +187,8 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
         ending = ringing = true;
         endLeft = endLength = ringOut;
         const int latest = (pastAt + ringOut - 1) % ringOut;
-        ringLeft = pastLeft[latest];
-        ringRight = pastRight[latest];
+        ringLeft = pastLeft[(size_t) latest];
+        ringRight = pastRight[(size_t) latest];
         return;
     }
 
@@ -316,15 +318,15 @@ void SliceVoice::renderBlock (float* left, float* right, int n, const Clock& clo
         for (int i = 0; i < n; ++i)
         {
             const int back = (pastAt + 2 * ringOut - 2 - (endLength - endLeft + i)) % ringOut;
-            l[i] = 2.0f * ringLeft - pastLeft[back];
-            r[i] = 2.0f * ringRight - pastRight[back];
+            l[i] = 2.0f * ringLeft - pastLeft[(size_t) back];
+            r[i] = 2.0f * ringRight - pastRight[(size_t) back];
         }
         fadeOut (left, right, l, r, n);
         return;
     }
 
     const double slower = clock.step / clock.rate;
-    const bool layered = ! washes && ! flows, decays = (tails != Tails::soft && slower > 1.000001) || ! decay.isOpen();
+    const bool layered = ! washes && ! flows, decays = (tails > 0.0f && slower > 1.000001) || ! decay.isOpen();
     const bool bassAsRecorded = layered && bass.plan (n, clock, space);
     const bool bodyAsRecorded = layered && body.plan (n, clock, space);
     const bool noiseAsRecorded = layered && noise.plan (n, clock);
@@ -379,8 +381,8 @@ void SliceVoice::renderBlock (float* left, float* right, int n, const Clock& clo
 
     for (int i = 0; i < n; ++i)
     {
-        pastLeft[pastAt] = l[i];
-        pastRight[pastAt] = r[i];
+        pastLeft[(size_t) pastAt] = l[i];
+        pastRight[(size_t) pastAt] = r[i];
         if (++pastAt == ringOut)
             pastAt = 0;
     }
@@ -426,7 +428,7 @@ void SliceVoice::playBed (float* left, float* right, int n, const Clock& clock, 
 
 bool SliceVoice::follow (const SliceVoice& before, TonalWorkspace& space) noexcept
 {
-    if (sample == nullptr || before.sample != sample || ! before.flows || before.whole || tails != Tails::soft || punch <= 0.0f)
+    if (sample == nullptr || before.sample != sample || ! before.flows || before.whole || tails > 0.0f || punch <= 0.0f)
         return false;
     if (std::abs (before.musical - before.last) > longestWait * sample->audio.sampleRate || ! bed.follow (before.bed, first, space))
         return false;                        // it was cut off, or left to ring

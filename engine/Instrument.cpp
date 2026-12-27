@@ -127,7 +127,7 @@ void Instrument::begin (Slot& s, const Loop* l) noexcept
     }
     s.plays = l;
     s.voice.setPunch (slice.reversed != nullptr ? 0.0f : punch.load());
-    s.voice.setTails (slice.reversed != nullptr ? Tails::soft : tails.load());
+    s.voice.setTails (slice.reversed != nullptr ? 0.0f : tails.load());
     if (const Reversed* r = slice.reversed)
     {
         s.voice.start (r->sample, r->start, r->start + slice.end - slice.start, false);
@@ -257,7 +257,7 @@ void Instrument::renderSlot (Slot& s, const Loop* now, float* left, float* right
 
     // A corrected BPM is heard at once, also by the notes that are playing.
     const double tempo = songBpm / (sameSound ? now->bpm : own.bpm);
-    const float cents = std::clamp (s.cents.load(), -2400.0f, 2400.0f);
+    const float cents = std::clamp (s.cents.load() + 100.0f * (float) pitch.load(), -2400.0f, 2400.0f);
 
     float l[chunk] = {}, r[chunk] = {};
     if (s.reversed != nullptr)

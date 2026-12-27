@@ -64,8 +64,8 @@ public:
         gap after it grows; at 0 it is stretched like everything else. Counts from the next hit. */
     void setPunch (float amount) noexcept { punch = std::clamp (amount, 0.0f, 1.0f); }
 
-    /** What becomes of the ringing between the hits in a slower song. Soft: it stays. */
-    void setTails (Tails wanted) noexcept { tails = wanted; }
+    /** What becomes of the ringing between the hits in a slower song, 0..1. At 0 it stays, at 1 it is nearly gone before the next hit. */
+    void setTails (float amount) noexcept { tails = std::clamp (amount, 0.0f, 1.0f); }
 
     /** Right after start(), when this slice comes straight after another one that has just been played: a wash then
         goes on as one sound, as if both were one slice. */
@@ -116,7 +116,7 @@ private:
     int first = 0, last = 0;                  // the slice, in source samples
     bool repeating = false, fresh = false;
     float punch = 1.0f;
-    Tails tails = Tails::soft;
+    float tails = 0.0f;
     TailDecay decay;
     double struck = 0.0;                      // when the latest hit began, in musical time
 
@@ -145,7 +145,7 @@ private:
     // After the end of a slice comes the next hit, so there is nothing to fade out over. The sound of the last moment,
     // turned around, goes on from it without a bend.
     int ringOut = 662;                        // output samples
-    float pastLeft[longestRing] = {}, pastRight[longestRing] = {};      // what has been played, before any fade-out
+    std::vector<float> pastLeft, pastRight;   // what has been played, before any fade-out
     int pastAt = 0;
     bool ringing = false;
     float ringLeft = 0.0f, ringRight = 0.0f;            // where it left off

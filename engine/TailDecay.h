@@ -16,8 +16,11 @@
 namespace julienne
 {
 
-/** Projects remember these numbers. */
-enum class Tails : int { soft, medium, strong };
+/** How far tails are turned down, from 0 to 1. These three were all there was before 0.0.10. */
+struct Tails
+{
+    static constexpr float soft = 0.0f, medium = 0.5f, strong = 1.0f;
+};
 
 class TailDecay
 {
@@ -29,15 +32,15 @@ public:
 
     /** way: how far it is to the next hit at the end of these n samples, 0..1. slower: 1 = as fast as the loop.
         moved: how much sound they are, in milliseconds. */
-    void process (float* left, float* right, int n, Tails tails, double way, double slower, double moved, double sampleRate) noexcept
+    void process (float* left, float* right, int n, float tails, double way, double slower, double moved, double sampleRate) noexcept
     {
-        struct Amount { double from, decibels, octaves; };
-        static constexpr Amount amounts[] { { 1.0, 0.0, 0.0 }, { 0.40, 9.0, 3.0 }, { 0.25, 15.0, 4.5 } };
-        const Amount& a = amounts[(int) tails];
+        // Up to the middle it falls further, and from there on also sooner.
+        const double lower = std::min (1.0, 2.0 * tails), upper = std::max (0.0, 2.0 * tails - 1.0);
+        struct { double from, decibels, octaves; } const a { 0.40 - 0.15 * upper, 9.0 * lower + 6.0 * upper, 3.0 * lower + 1.5 * upper };
 
         // From 30% slower on it is all there. In dB it falls in a nearly straight line, and the low-pass in octaves from 16 kHz.
         const double share = std::clamp ((slower - 1.0) / 0.3, 0.0, 1.0);
-        const double fallen = way > a.from ? share * std::pow ((std::min (way, 1.0) - a.from) / (1.0 - a.from), 1.2) : 0.0;
+        const double fallen = tails > 0.0f && way > a.from ? share * std::pow ((std::min (way, 1.0) - a.from) / (1.0 - a.from), 1.2) : 0.0;
         if (fallen <= 0.0 && isOpen())
             return;
 

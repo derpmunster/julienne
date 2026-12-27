@@ -57,7 +57,7 @@ struct Take
 
 using Tempo = std::function<double (double seconds)>;       // song tempo / loop tempo
 
-Take play (const Sample& sample, double seconds, double outputRate, const Tempo& tempo, double pitch = 1.0, int block = 128, float punch = 1.0f, Tails tails = Tails::soft)
+Take play (const Sample& sample, double seconds, double outputRate, const Tempo& tempo, double pitch = 1.0, int block = 128, float punch = 1.0f, float tails = Tails::soft)
 {
     Take take;
     take.block = block;
@@ -891,7 +891,7 @@ void testDecay()
     const double rate = sample.audio.sampleRate;
 
     const Take soft = play (sample, 7.9 / 0.766, rate, constant (0.766));
-    for (Tails tails : { Tails::medium, Tails::strong })
+    for (float tails : { Tails::medium, Tails::strong })
     {
         const char* name = tails == Tails::medium ? "medium" : "strong";
         const Take same = play (sample, 7.0, rate, constant (1.0), 1.0, 128, 1.0f, tails), fast = play (sample, 5.0, rate, constant (1.3), 1.0, 128, 1.0f, tails);
@@ -1297,7 +1297,7 @@ void testBudget()
 
     // The same for a loop that is one long wash, with its slices taking turns.
     const Sample wash (bigRoom (true, 48000.0, 2));
-    for (Tails tails : { Tails::soft, Tails::strong })
+    for (float tails : { Tails::soft, Tails::strong })
     {
         const long now = allocations;
         for (size_t i = 0; i < voices.size(); ++i)
@@ -1318,7 +1318,7 @@ void testBudget()
     const long count = allocations;
     SliceVoice extra;
     extra.prepare (48000.0);
-    check (allocations - count < 32 && bytes < 16384, "a voice is %d bytes and %ld buffers, made once", (int) bytes, allocations - count);
+    check (allocations - count < 32 && bytes < 4096, "a voice is %d bytes and %ld buffers, made once", (int) bytes, allocations - count);
 }
 
 //==============================================================================
