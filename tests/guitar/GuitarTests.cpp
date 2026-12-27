@@ -289,16 +289,57 @@ void checkMeasuring()
     check (extra == all, of (extra) + "a strum where nothing is played is an extra one");
     check (inTime == all, of (inTime) + "snapped to the true beats, the middle strum is within 5 ms");
     check (moved == all, of (moved) + "starting elsewhere, sound and truth still belong together");
+}
 
-    std::puts ("The first strum finder on them");
+/** On clean takes the strum finder has no excuse. */
+void checkStrums()
+{
+    std::puts ("The strum finder on the made-up takes");
+    std::vector<Take> takes = madeUpTakes (false);
+    for (Take& t : madeUpTakes (true))
+        takes.push_back (std::move (t));
+
     Sum sum;
+    std::vector<double> off;
+    int sameInStereo = 0;
     for (const Take& take : takes)
     {
-        const Score s = score (take, guitar::findStrums (take.audio), only (truthOf (take)));
+        const std::vector<guitar::Strum> strums = guitar::findStrums (take.audio);
+        const Score s = score (take, strums, only (truthOf (take)));
         sum.strums += s.strums;
         sum.found += s.found;
+        sum.split += s.split;
+        sum.extra += s.extra;
+        for (const TrueStrum& t : take.strums)
+        {
+            double nearest = 1.0;
+            for (const guitar::Strum& found : strums)
+                nearest = std::min (nearest, std::abs (found.seconds - t.seconds));
+            off.push_back (1000.0 * nearest);
+        }
+
+        // Twice as loud and only on the left: nothing about the playing has changed.
+        AudioData left;
+        left.sampleRate = take.audio.sampleRate;
+        left.channels = 2;
+        left.frames = take.audio.frames;
+        left.pcmFloat.assign ((size_t) left.frames * 2, 0.0f);
+        for (int i = 0; i < left.frames; ++i)
+            left.pcmFloat[(size_t) i * 2] = 2.0f * take.audio.at (0, i);
+        sameInStereo += guitar::findStrums (left).size() == strums.size();
     }
-    check (sum.found > 0.8 * sum.strums, std::to_string (sum.found) + " of " + std::to_string (sum.strums) + " strums found, so the strings sound where the truth says");
+    std::sort (off.begin(), off.end());
+    const double nearlyAll = off[off.size() * 99 / 100];
+    check (sum.found >= 0.99 * sum.strums, std::to_string (sum.found) + " of " + std::to_string (sum.strums) + " strums found, the soft ones between ringing strings too");
+    check (sum.split == 0, std::to_string (sum.split) + " split");
+    check (sum.extra <= 0.01 * sum.strums, std::to_string (sum.extra) + " where there is none");
+    check (nearlyAll < 5.0, "99 of 100 begin within 5 ms of the truth (" + std::to_string (nearlyAll) + ")");
+    check (sameInStereo == (int) takes.size(), std::to_string (sameInStereo) + " takes have as many strums on one side of a stereo recording");
+
+    AudioData silence;
+    silence.frames = 100000;
+    silence.pcmFloat.assign (100000, 0.0f);
+    check (guitar::findStrums (silence).empty() && guitar::findStrums (AudioData {}).empty(), "none in silence, and none in nothing");
 }
 
 } // namespace
@@ -308,6 +349,7 @@ int main (int count, char** arguments)
     if (count < 2)
     {
         checkMeasuring();
+        checkStrums();
         std::printf ("%s: %d failed\n", failures == 0 ? "All good" : "NOT GOOD", failures);
         return failures;
     }
