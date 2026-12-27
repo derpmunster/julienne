@@ -15,6 +15,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 
@@ -47,7 +48,7 @@ class Json
 public:
     explicit Json (const std::string& all) : text (all) {}
 
-    template <typename Function> void members (Function&& each)
+    void members (const std::function<void (const std::string&)>& each)
     {
         list ('{', '}', [&]
         {
@@ -60,7 +61,7 @@ public:
         });
     }
 
-    template <typename Function> void items (Function&& each) { list ('[', ']', each); }
+    void items (const std::function<void()>& each) { list ('[', ']', each); }
 
     std::string string()
     {
@@ -121,7 +122,7 @@ private:
         ++at;
     }
 
-    template <typename Function> void list (char open, char close, Function&& each)
+    void list (char open, char close, const std::function<void()>& each)
     {
         expect (open);
         if (next() == close)

@@ -162,7 +162,10 @@ void print (const char* name, const Sum& s)
 Source realTakes (const GuitarSet& set, const Options& options)
 {
     const std::vector<std::string> names = set.names (options.judging, options.solos);
-    return { (int) names.size(), [&set, names] (int i) { return set.read (names[(size_t) i]); } };
+    Source out;
+    out.count = (int) names.size();
+    out.read = [&set, names] (int i) { return set.read (names[(size_t) i]); };
+    return out;
 }
 
 /** What the first version reached on 2026-12-27, on the judging set. */
@@ -203,10 +206,23 @@ void check (bool ok, const std::string& what)
     failures += ok ? 0 : 1;
 }
 
+guitar::Reading truthOf (const Take& take)
+{
+    guitar::Reading out;
+    out.beats = take.beats;
+    out.beatsInBar = take.beatsInBar;
+    out.firstBar = take.firstBar;
+    return out;
+}
+
+std::vector<guitar::Reading> only (const guitar::Reading& reading) { return std::vector<guitar::Reading> (1, reading); }
+
 void checkMeasuring()
 {
     std::puts ("Verdicts");
-    const std::vector<double> truth = [] { std::vector<double> b; for (int i = 0; i < 60; ++i) b.push_back (0.3 + 0.5 * i); return b; }();
+    std::vector<double> truth;
+    for (int i = 0; i < 60; ++i)
+        truth.push_back (0.3 + 0.5 * i);
     auto changed = [&] (double start, double factor)
     {
         std::vector<double> out;
@@ -234,8 +250,8 @@ void checkMeasuring()
         for (const TrueStrum& s : take.strums)
             starts.push_back (s.seconds);
         std::vector<guitar::Strum> strums = guitar::measureStrums (take.audio, starts);
-        guitar::Reading perfect { take.beats, take.beatsInBar, take.firstBar, true };
-        const Score s = score (take, strums, { perfect });
+        guitar::Reading perfect = truthOf (take);
+        const Score s = score (take, strums, only (perfect));
         right += s.beats == Beats::right;
         bars += s.barRight;
         inTime += s.after < 5.0;
@@ -246,14 +262,14 @@ void checkMeasuring()
             strums.insert (strums.begin() + (std::ptrdiff_t) n + 1, { strums[n].seconds + 0.030, 1.0, 0.0 });
         strums.push_back ({ take.seconds() - 0.1, 1.0, 0.0 });
         perfect.firstBar = (perfect.firstBar + 1) % take.beatsInBar;
-        const Score worse = score (take, strums, { perfect });
+        const Score worse = score (take, strums, only (perfect));
         split += worse.split == worse.strums;
         extra += worse.extra == 1;
         wrongBars += ! worse.barRight;
 
         // The truth has to move along with the sound.
         const Take other = startElsewhere (take, (unsigned) i);
-        const Score cut = score (other, guitar::measureStrums (other.audio, { 1.0 }), { { other.beats, other.beatsInBar, other.firstBar, true } });
+        const Score cut = score (other, guitar::measureStrums (other.audio, { 1.0 }), only (truthOf (other)));
         const double lead = other.strums.front().seconds;
         double before = 0.0, after = 0.0;
         for (int n = 0; n < 1000; ++n)
@@ -278,7 +294,7 @@ void checkMeasuring()
     Sum sum;
     for (const Take& take : takes)
     {
-        const Score s = score (take, guitar::findStrums (take.audio), { { take.beats, take.beatsInBar, take.firstBar, true } });
+        const Score s = score (take, guitar::findStrums (take.audio), only (truthOf (take)));
         sum.strums += s.strums;
         sum.found += s.found;
     }
@@ -302,7 +318,12 @@ int main (int count, char** arguments)
         for (int i = 1; i < count; ++i)
         {
             const std::string a = arguments[i];
-            auto value = [&] { return i + 1 < count ? std::string (arguments[++i]) : throw std::runtime_error (a + " needs a value"); };
+            auto value = [&]() -> std::string
+            {
+                if (i + 1 >= count)
+                    throw std::runtime_error (a + " needs a value");
+                return arguments[++i];
+            };
             if (a == "--judging")           options.judging = true;
             else if (a == "--adjusting")    options.judging = false;
             else if (a == "--solos")        options.solos = true;
@@ -324,7 +345,10 @@ int main (int count, char** arguments)
         if (options.from == "made-up")
         {
             const std::vector<Take> takes = madeUpTakes (options.judging);
-            const std::vector<Score> scores = measure ({ (int) takes.size(), [&takes] (int i) { return takes[(size_t) i]; } }, options);
+            Source source;
+            source.count = (int) takes.size();
+            source.read = [&takes] (int i) { return takes[(size_t) i]; };
+            const std::vector<Score> scores = measure (source, options);
             if (options.takes)
                 printTakes (scores);
             for (const char* signature : { "3-4", "6-8", "4-4" })
