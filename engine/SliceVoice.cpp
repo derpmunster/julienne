@@ -10,6 +10,7 @@ void SliceVoice::prepare (double rate)
     // Long enough that a low note turns into the next one without a click, short enough to stay
     // clear of the sound before the hit.
     fade = std::clamp ((int) std::lround (0.0027 * rate), block, longestFade);
+    ringOut = std::clamp ((int) std::lround (ringTime * rate), fade, longestRing);
     bass.prepare (TonalLayer::bassFft);
     body.prepare (TonalLayer::largestFft);
     sample = nullptr;
@@ -29,8 +30,10 @@ void SliceVoice::start (const Sample& s, int from, int to, bool repeats) noexcep
     first = std::clamp (from, 0, s.audio.frames - 1);
     last = std::clamp (to, first + 1, s.audio.frames);
     repeating = repeats;
-    stopping = ending = false;
-    stopGain = 1.0f;
+    stopping = ending = ringing = false;
+    std::fill (pastLeft, pastLeft + ringOut, 0.0f);
+    std::fill (pastRight, pastRight + ringOut, 0.0f);
+    pastAt = 0;
     tailAt = tailEnd = 0;
     fresh = true;
     decay.open();
@@ -178,9 +181,12 @@ void SliceVoice::cross (Clock clock, TonalWorkspace& space) noexcept
 
     if (wraps && ! repeating)
     {
-        ending = true;
-        endLeft = ramp;
-        endLength = ramp;
+        // The last moment before the cut may already hold the start of the next hit, so it isn't played.
+        ending = ringing = true;
+        endLeft = endLength = ringOut;
+        const int latest = (pastAt + ringOut - 1) % ringOut;
+        ringLeft = pastLeft[latest];
+        ringRight = pastRight[latest];
         return;
     }
 
@@ -263,10 +269,12 @@ void SliceVoice::add (float* left, float* right, int n, double tempo, double pit
             musical = first;
 
         // The slice may begin in the middle of a ringing sound. A fade-in would soften the attack;
-        // instead the level it jumps to is taken out and let go of slowly.
+        // instead the level it jumps to is taken out and let go of slowly, just as the slice before it rings out.
         startLeft = sample->audio.at (0, first - 1);
         startRight = sample->audio.at (1, first - 1);
-        startAt = startLeft == 0.0f && startRight == 0.0f ? fade : 0;
+        startLength = ringOut;
+        startAt = startLeft == 0.0f && startRight == 0.0f ? startLength : 0;
+        gentle = startAt == 0 && riseAt (sample->audio, first) < clearRise;       // no attack to soften, nor one to hide a click
     }
 
     while (n > 0 && sample != nullptr)
@@ -303,6 +311,17 @@ void SliceVoice::add (float* left, float* right, int n, double tempo, double pit
 void SliceVoice::renderBlock (float* left, float* right, int n, const Clock& clock, TonalWorkspace& space) noexcept
 {
     float l[block] = {}, r[block] = {};
+    if (ringing)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const int back = (pastAt + 2 * ringOut - 2 - (endLength - endLeft + i)) % ringOut;
+            l[i] = 2.0f * ringLeft - pastLeft[back];
+            r[i] = 2.0f * ringRight - pastRight[back];
+        }
+        fadeOut (left, right, l, r, n);
+        return;
+    }
 
     const double slower = clock.step / clock.rate;
     const bool layered = ! washes && ! flows, decays = (tails != Tails::soft && slower > 1.000001) || ! decay.isOpen();
@@ -351,25 +370,42 @@ void SliceVoice::renderBlock (float* left, float* right, int n, const Clock& clo
         r[i] += tailRight[tailAt];
     }
 
-    for (int i = 0; i < n && startAt < fade; ++i, ++startAt)
+    for (int i = 0; i < n && startAt < startLength; ++i, ++startAt)
     {
-        const float x = 0.5f + 0.5f * std::cos (3.14159265f * (float) startAt / (float) fade);
-        l[i] -= startLeft * x;
-        r[i] -= startRight * x;
+        const float x = 0.5f + 0.5f * std::cos (3.14159265f * (float) startAt / (float) startLength);
+        l[i] -= (gentle ? l[i] : startLeft) * x;
+        r[i] -= (gentle ? r[i] : startRight) * x;
     }
 
     for (int i = 0; i < n; ++i)
     {
+        pastLeft[pastAt] = l[i];
+        pastRight[pastAt] = r[i];
+        if (++pastAt == ringOut)
+            pastAt = 0;
+    }
+    fadeOut (left, right, l, r, n);
+}
+
+/** Adds what was played to the output, with the end of the slice and of the note. */
+void SliceVoice::fadeOut (float* left, float* right, const float* l, const float* r, int n) noexcept
+{
+    auto soft = [] (int remaining, int length)              // 1 to 0, without a corner at either end
+    {
+        return 0.5f - 0.5f * std::cos (3.14159265f * (float) std::max (0, remaining) / (float) length);
+    };
+    for (int i = 0; i < n; ++i)
+    {
         float g = 1.0f;
         if (ending)
-            g = std::min (1.0f, (float) endLeft-- / (float) endLength);
+            g = soft (endLeft--, endLength);
         if (stopping)
-            g *= stopGain = std::max (0.0f, stopGain - 1.0f / (float) handover);
+            g *= soft (stopLeft--, stopLength);
         left[i] += l[i] * g;
         right[i] += r[i] * g;
     }
 
-    if ((ending && endLeft <= 0) || stopGain <= 0.0f)
+    if ((ending && endLeft <= 0) || (stopping && stopLeft <= 0))
         sample = nullptr;
 }
 
@@ -403,6 +439,8 @@ bool SliceVoice::follow (const SliceVoice& before, TonalWorkspace& space) noexce
     startLeft = b.high[at];
     startRight = b.high[at + (size_t) b.channels - 1];
     startAt = 0;
+    startLength = fade;
+    gentle = false;
     bassIn = bodyIn = noiseIn = {};
     return true;
 }

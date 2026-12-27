@@ -501,13 +501,17 @@ void Session::save (juce::MemoryBlock& out) const
     t.setProperty ("punch", instrument.getPunch(), nullptr);
     t.setProperty ("tails", (int) instrument.getTails(), nullptr);
     t.setProperty ("slices", count, nullptr);
-    if (! cuts.empty())
+    auto listed = [] (const std::vector<int>& places)
     {
         juce::StringArray list;
-        for (int c : cuts)
+        for (int c : places)
             list.add (juce::String (c));
-        t.setProperty ("cuts", list.joinIntoString (" "), nullptr);
-    }
+        return list.joinIntoString (" ");
+    };
+    if (! cuts.empty())
+        t.setProperty ("cuts", listed (cuts), nullptr);
+    else if (loop() != nullptr)                          // a later version may find others, and the notes need these
+        t.setProperty ("found", listed (cutsNow()), nullptr);
     if (standard != Shape())
         t.appendChild (toProject (standard, -1), nullptr);
     for (const auto& [at, s] : shapes)
@@ -592,20 +596,32 @@ bool Session::restore (const void* data, size_t size)
     if (next.sample != nullptr)
     {
         const int apart = (int) (closestCuts * next.sample->audio.sampleRate);
-        for (const juce::String& c : juce::StringArray::fromTokens (t["cuts"].toString(), " ", {}))
-            cuts.push_back (c.getIntValue());
-        bool usable = cuts.size() <= (size_t) mostSlices && (cuts.empty() || (cuts.front() == 0 && cuts.back() < next.sample->audio.frames));
-        for (size_t i = 1; i < cuts.size(); ++i)
-            usable = usable && cuts[i] - cuts[i - 1] >= apart;
-        if (! usable)
-            cuts.clear();
+        auto read = [&] (const char* key)
+        {
+            std::vector<int> places;
+            for (const juce::String& c : juce::StringArray::fromTokens (t[key].toString(), " ", {}))
+                places.push_back (c.getIntValue());
+            bool usable = places.size() <= (size_t) mostSlices && (places.empty() || (places.front() == 0 && places.back() < next.sample->audio.frames));
+            for (size_t i = 1; i < places.size(); ++i)
+                usable = usable && places[i] - places[i - 1] >= apart;
+            return usable ? places : std::vector<int>();
+        };
+        cuts = read ("cuts");
         if (cuts.empty() && ! t.hasProperty ("slices"))     // from before 0.0.8: the notes in the project need those cuts
         {
             const double saved = t.getProperty ("section", 0.0);
             const bool known = std::find (std::begin (oldSections), std::end (oldSections), saved) != std::end (oldSections);
             cuts = oldCuts (*next.sample, next.recorded, bpm, known ? saved : 0.0);
         }
+        std::vector<int> found;
+        if (cuts.empty())
+            found = t.hasProperty ("found") ? read ("found") : firstCuts (*next.sample, next.recorded, bpm, count);
         use (std::make_shared<const LoopFile> (std::move (next)), bpm);
+        if (! found.empty() && found != cutsNow())       // this version would cut elsewhere
+        {
+            cuts = std::move (found);
+            rebuild (bpm, true);
+        }
     }
     else
     {

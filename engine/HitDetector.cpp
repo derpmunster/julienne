@@ -240,4 +240,35 @@ std::vector<int> pickSlices (const std::vector<Hit>& hits, float sensitivity)
     return out;
 }
 
+double riseAt (const AudioData& audio, int position) noexcept
+{
+    const int ms = std::max (1, (int) (0.001 * audio.sampleRate));
+    struct Power { double whole = 1.0e-10, highs = 1.0e-10; };
+    auto measure = [&] (int from, int to)
+    {
+        Power p;
+        for (int c = 0; c < audio.channels; ++c)
+        {
+            float last = audio.at (c, from - 1);
+            for (int i = from; i < to; ++i)
+            {
+                const float x = audio.at (c, i), slope = x - last;
+                p.whole += (double) (x * x) / (to - from);
+                p.highs += (double) (slope * slope) / (to - from);
+                last = x;
+            }
+        }
+        return p;
+    };
+
+    const Power before = measure (position - 15 * ms, position - ms);
+    double most = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        const Power after = measure (position + i * 8 * ms, position + (i + 1) * 8 * ms);
+        most = std::max ({ most, after.whole / before.whole, after.highs / before.highs });
+    }
+    return 10.0 * std::log10 (most + 1.0e-10);
+}
+
 } // namespace julienne

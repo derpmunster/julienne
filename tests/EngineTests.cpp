@@ -1140,7 +1140,7 @@ void testSlices()
         while (last > 0 && l[last - 1] == 0.0f)
             --last;
         const double length = (to - from) / tempo;
-        check (std::abs ((double) last - length) < 3.0 && std::abs (active - length) < 64.0 && std::abs (l[last - 1]) < 0.01f,
+        check (last >= length && last < length + 700.0 && active < length + 700.0 && std::abs (l[last - 1]) < 0.01f,
                "one slice at %.1fx plays %.0f samples (its length is %.0f), fades out and frees its voice", tempo, (double) last, length);
     }
 
@@ -1155,6 +1155,38 @@ void testSlices()
     voice.add (l.data() + 22000, r.data() + 22000, 8000, 0.8, 1.0, space);
     const double click = loudestClick (l, 1000, l.size(), 44100.0);
     check (! voice.isActive() && click < -50.0, "starting and stopping in the middle of a chord doesn't click: %.0f dB", click);
+
+    // A long bass note is the hardest: nothing in it hides what happens at the ends. All of it is below 200 Hz.
+    AudioData bass;
+    bass.sampleRate = 44100.0;
+    bass.channels = 1;
+    bass.frames = 88200;
+    for (int i = 0; i < bass.frames; ++i)
+        bass.pcmFloat.push_back (0.8f * (float) std::sin (6.283185307 * 50.0 * i / 44100.0));
+    const Sample note (std::move (bass));
+    float loudest = 0.0f;
+    for (const bool letGo : { false, true })
+        for (int turn = 0; turn < 8; ++turn)                    // wherever in the wave it starts and ends
+        {
+            voice.start (note, 20000 + turn * 110, 40000 + turn * 47, false);
+            std::vector<float> a (30000), b (30000);
+            voice.add (a.data(), b.data(), 9000, 1.0, 1.0, space);
+            if (letGo)
+                voice.stop();
+            voice.add (a.data() + 9000, b.data() + 9000, 21000, 1.0, 1.0, space);
+            float low[3] = {};
+            for (float x : a)
+            {
+                for (float& y : low)                            // three times 6 dB per octave below 600 Hz
+                {
+                    y += 0.082f * (x - y);
+                    x -= y;
+                }
+                loudest = std::max (loudest, std::abs (x));
+            }
+        }
+    const double thud = 20.0 * std::log10 (loudest / 0.8f);
+    check (thud < -40.0, "a slice of a long bass note starts and ends without a click: %.0f dB", thud);
 }
 
 void testOddFiles()
@@ -1286,7 +1318,7 @@ void testBudget()
     const long count = allocations;
     SliceVoice extra;
     extra.prepare (48000.0);
-    check (allocations - count < 32 && bytes < 4096, "a voice is %d bytes and %ld buffers, made once", (int) bytes, allocations - count);
+    check (allocations - count < 32 && bytes < 16384, "a voice is %d bytes and %ld buffers, made once", (int) bytes, allocations - count);
 }
 
 //==============================================================================

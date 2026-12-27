@@ -107,6 +107,9 @@ std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample>, int recorded, dou
 constexpr double oldSections[] = { 8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.0 };
 std::vector<int> oldCuts (const Sample&, int recorded, double bpm, double section);
 
+/** The same for projects from 0.0.8, which also cut at hits that hardly stand out. */
+std::vector<int> firstCuts (const Sample&, int recorded, double bpm, int count);
+
 /** The slice, or the whole loop, on a key. start == end when there is none. */
 Slice onKey (const Loop&, int key) noexcept;
 

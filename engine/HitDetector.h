@@ -36,4 +36,10 @@ std::vector<Hit> findHits (const AudioData&);
 /** Where the hits are that stand out enough. sensitivity 0..1, from only the loudest to nearly all; the loop start is always a slice. */
 std::vector<int> pickSlices (const std::vector<Hit>&, float sensitivity);
 
+/** How much louder it gets at this place, in dB: in the whole sound or in its highs, whichever shows it better. */
+double riseAt (const AudioData&, int position) noexcept;
+
+/** Below this many dB a place is in the middle of a sound, and nothing is hit there that would hide a sudden start. */
+constexpr double clearRise = 6.0;
+
 } // namespace julienne

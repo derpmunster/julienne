@@ -160,7 +160,7 @@ void Instrument::carryOn (Slot& s, const Loop& l, const Slice& slice) noexcept
         if (before.end == slice.start || (before.end == latest.end && slice.start == earliest.start))
             if (s.voice.follow (other.voice, workspace))
             {
-                other.voice.stop();
+                other.voice.stop (true);
                 other.ending = true;
                 return;
             }
@@ -173,7 +173,7 @@ void Instrument::end (Slot& s) noexcept
     s.phase = Phase::Done;
 }
 
-/** Released notes make room by themselves within 3 ms, so only held ones count, and the oldest goes. */
+/** Released notes make room by themselves within 15 ms, so only held ones count, and the oldest goes. */
 void Instrument::stealVoices() noexcept
 {
     for (;;)

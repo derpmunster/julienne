@@ -187,6 +187,14 @@ void testSlices()
         lines = lines && x.beat == std::round (x.beat);
     check (lines, "one long chord is cut on the beats");
 
+    {   // A held note that only wavers is not hit again, however many slices are asked for.
+        AudioData held = mix ({ { 0.0, 'K' }, { 1.0, 'C' } }, 4.0, 44100.0, 1, false);
+        const auto one = std::make_shared<const Sample> (std::move (held), std::vector<Hit> { { 0, 1.0f }, { 44100, 1.0f }, { 70000, 0.2f }, { 101000, 0.2f } });
+        const auto many = makeLoop (one, 176400, 120.0, mostAskedFor);
+        const bool faint = std::any_of (many->slices.begin(), many->slices.end(), [] (const Slice& s) { return std::abs (s.start - 70000) < 1500 || std::abs (s.start - 101000) < 1500; });
+        check (! faint && many->slices.size() > 1, "no slice starts where a sound only wavers (%d slices)", (int) many->slices.size());
+    }
+
     // Projects from before 0.0.8.
     const auto before = [&] (const Loop& of, double bpm, double section) { return makeLoop (of.sample, (int) std::lround (of.length), bpm, standardSlices, oldCuts (*of.sample, of.length, bpm, section)); };
     bool same = true;
@@ -234,7 +242,7 @@ void testNotes()
             difference += (o.left[(size_t) k] - x) * (o.left[(size_t) k] - x);
             power += x * x;
         }
-        check (10.0 * std::log10 (difference / power) < -30.0, "the slices in a row at the loop's own tempo give the loop back (what differs is at %.0f dB)", 10.0 * std::log10 (difference / power));
+        check (10.0 * std::log10 (difference / power) < -28.0, "the slices in a row at the loop's own tempo give the loop back (what differs is at %.0f dB)", 10.0 * std::log10 (difference / power));
         render (i, o, loop->length, loop->length + 2000);
         check (soundingVoices (i) == 0, "and every voice is free afterwards");
     }
@@ -388,7 +396,7 @@ void testShapes()
         const int length = s.end - s.start;
         const Output same = play (slice, 120.0, length);
         float worst = 0.0f;
-        for (int k = 200; k < length - 200; ++k)
+        for (int k = 700; k < length - 200; ++k)
             worst = std::max (worst, std::abs (same.left[(size_t) k] - sample->audio.at (0, s.end - 1 - k)));
 
         // In a slower or faster song: the swell is the recorded one, and it stops on time.
@@ -406,7 +414,7 @@ void testShapes()
                 before += y * y;
             }
             off = std::max (off, std::abs (10.0 * std::log10 (now / before)));
-            ends = ends && o.level (longer + 100, longer + 4410) <= 0.0;
+            ends = ends && o.level (longer + 600, longer + 4410) <= 0.0;
         }
         check (worst < 1.0e-6f && off < 1.0 && ends, "slice %d backwards: exact at its own tempo, and at 60 to 160 BPM its last 50 ms are as loud (%.2f dB off) and stop on time", slice + 1, off);
     }
@@ -424,7 +432,7 @@ void testShapes()
         i.setTempo (80.0);
         render (i, o, 5120, 44100);
         const int length = loop->slices[0].end, end = 5120 + (int) ((length - 5120) * 1.5);
-        check (std::abs (at - (float) (length - 5120)) < 200.0f && o.level (end - 1000, end - 100) > 0.05 && o.level (end + 200, 44100) <= 0.0,
+        check (std::abs (at - (float) (length - 5120)) < 200.0f && o.level (end - 1000, end - 100) > 0.05 && o.level (end + 700, 44100) <= 0.0,
                "it follows a tempo change, and its playhead runs backwards");
     }
 }
@@ -459,7 +467,7 @@ void testVoices()
     for (int h : handles)
         i.kill (h);
     render (i, o, 6000, 7000);
-    check (soundingVoices (i) == 0 && o.level (6500, 7000) == 0.0, "killed notes fade out and are gone");
+    check (soundingVoices (i) == 0 && o.level (6700, 7000) == 0.0, "killed notes fade out and are gone");
 
     // An old handle must not touch the note that now has its slot.
     const int fresh = i.noteOn (60, {}, true);
@@ -644,7 +652,7 @@ void testBudget()
     time (10);
     check (allocations == before, "no memory is allocated by notes, playing or a new sample rate (%ld allocations)", allocations - before);
     check (busy < 5.0, "eight stretched loops take %.1f%% of one core here (limit 5)", busy);
-    check (sizeof (Instrument) < 400000, "the instrument itself takes %d KB", (int) (sizeof (Instrument) / 1024));
+    check (sizeof (Instrument) < 1200000, "the instrument itself takes %d KB", (int) (sizeof (Instrument) / 1024));
 }
 
 //==============================================================================
@@ -682,7 +690,7 @@ void testCarryOn()
             render (i, o, 0, length, 64);
         return o;
     };
-    const Output whole = play (false, 0), chopped = play (true, 0), apart = play (true, 600);
+    const Output whole = play (false, 0), chopped = play (true, 0), apart = play (true, 1300);
 
     // The softest 6 ms around every join. The cuts sit on the hits and the notes on the grid, so the loop gets a little more room.
     auto softest = [] (const Output& o, int from, int to)

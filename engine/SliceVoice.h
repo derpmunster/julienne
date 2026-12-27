@@ -52,7 +52,13 @@ public:
 
     /** from / to in source samples. A repeating voice returns to `from` in time, forever. */
     void start (const Sample&, int from, int to, bool repeats) noexcept;
-    void stop() noexcept { stopping = true; }
+    /** Lets go of the note. It rings out within some milliseconds; `handedOver`: faster, because another voice goes on with it. */
+    void stop (bool handedOver = false) noexcept
+    {
+        if (! stopping)
+            stopLeft = stopLength = handedOver ? handover : ringOut;
+        stopping = true;
+    }
 
     /** 0..1. At 1 a kick, a snare or a pluck keeps its recorded length in a slower song and only the
         gap after it grows; at 0 it is stretched like everything else. Counts from the next hit. */
@@ -77,8 +83,10 @@ public:
 private:
     static constexpr int longestFade = 256;
     static constexpr int block = 32;
+    static constexpr double ringTime = 0.015;       // seconds: a bass that stops within 3 ms clicks
+    static constexpr int longestRing = 1440;        // all of it up to 96 kHz
     static constexpr double longestWait = 0.045;    // seconds between two slices that sound as one
-    static constexpr int handover = 128;        // output samples in which a voice that was stopped fades out
+    static constexpr int handover = 128;        // output samples in which one voice fades out while another goes on with the same sound
 
     /** A fade-in that knows how much of it is left. */
     struct Ramp
@@ -99,6 +107,7 @@ private:
     void restartLayers (double position, double attack, double stretch, int ramp, bool all) noexcept;
     void begin (double position, double attack, double stretch, int ramp, bool all) noexcept;
     void renderBlock (float* left, float* right, int n, const Clock&, TonalWorkspace&) noexcept;
+    void fadeOut (float* left, float* right, const float* l, const float* r, int n) noexcept;
     void playRecording (float* left, float* right, int n, double step, float gain, float slope) noexcept;
 
     const Sample* sample = nullptr;
@@ -126,11 +135,20 @@ private:
     float tailLeft[longestFade] = {}, tailRight[longestFade] = {};      // the old sound under the start of a hit
     int tailAt = 0, tailEnd = 0;
     float startLeft = 0.0f, startRight = 0.0f;          // the level a slice starts from
-    int startAt = longestFade;
+    int startAt = 0, startLength = 0;
+    bool gentle = false;                                // it starts in the middle of a sound
 
     bool ending = false, stopping = false;
     int endLeft = 0, endLength = 1;
-    float stopGain = 1.0f;
+    int stopLeft = 0, stopLength = 1;
+
+    // After the end of a slice comes the next hit, so there is nothing to fade out over. The sound of the last moment,
+    // turned around, goes on from it without a bend.
+    int ringOut = 662;                        // output samples
+    float pastLeft[longestRing] = {}, pastRight[longestRing] = {};      // what has been played, before any fade-out
+    int pastAt = 0;
+    bool ringing = false;
+    float ringLeft = 0.0f, ringRight = 0.0f;            // where it left off
 };
 
 } // namespace julienne

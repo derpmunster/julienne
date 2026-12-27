@@ -354,6 +354,7 @@ void testEverything (const juce::File& file, float scale)
     check (first == 60 && glided && silence(), "the keys play, also when you slide over them");
     m.click (c5, shift);
     check (w.selected().slices == List { 0, 2 }, "Shift works there as well");
+    silence();                                  // the last note rings out for a moment
     const auto whole = m.in ("keys", 0.03f, 0.5f);
     m.move (whole);
     m.down (whole);

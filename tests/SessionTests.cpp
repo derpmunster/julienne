@@ -198,11 +198,15 @@ void testOldProjects()
     wait (*now);
     juce::MemoryBlock state;
     now->save (state);
-    for (const double section : { 1.0, 0.5, 0.0 })
+    for (const double section : { 1.0, 0.5, 0.0, -1.0 })            // -1: from 0.0.8, which saved a number but not where the cuts are
     {
         auto tree = juce::ValueTree::readFromData (static_cast<const char*> (state.getData()) + 16, state.getSize() - 16);
-        tree.removeProperty ("slices", nullptr);
-        tree.setProperty ("section", section, nullptr);
+        tree.removeProperty ("found", nullptr);
+        if (section >= 0.0)
+        {
+            tree.removeProperty ("slices", nullptr);
+            tree.setProperty ("section", section, nullptr);
+        }
         juce::MemoryOutputStream content;
         tree.writeToStream (content);
         juce::uint64 sum = 14695981039346656037u;
@@ -215,7 +219,8 @@ void testOldProjects()
 
         const auto b = std::make_unique<Session>();
         const bool opened = b->restore (old.getData(), old.getDataSize()) && b->loop() != nullptr;
-        const auto cuts = oldCuts (*now->loop()->sample, now->recordedFrames(), now->loop()->bpm, section);
+        const auto cuts = section >= 0.0 ? oldCuts (*now->loop()->sample, now->recordedFrames(), now->loop()->bpm, section)
+                                         : firstCuts (*now->loop()->sample, now->recordedFrames(), now->loop()->bpm, standardSlices);
         bool kept = opened && b->loop()->slices.size() == cuts.size();
         for (size_t i = 0; kept && i < cuts.size(); ++i)
             kept = b->loop()->slices[i].start == cuts[i];

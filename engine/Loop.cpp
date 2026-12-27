@@ -110,7 +110,7 @@ struct Place
 
 /** Hits that are played as one count as one, from where the first of them starts: a cut between them would leave a
     click at the end of the slice before. */
-std::vector<Place> placesIn (const Sample& sample, int length)
+std::vector<Place> placesIn (const Sample& sample, int length, bool alsoFaint)
 {
     const AudioData& audio = sample.audio;
     const double ms = 0.001 * audio.sampleRate;
@@ -132,20 +132,24 @@ std::vector<Place> placesIn (const Sample& sample, int length)
         last = hit;
     }
 
+    for (Place& p : out)
+        p.position = std::max (edge, beginningOf (audio, p.position));
+
+    // What hardly stands out from the sound around it is no place to start: it would sound like a cut in the middle.
+    if (! alsoFaint)
+        std::erase_if (out, [&] (const Place& p) { return riseAt (audio, p.position) < clearRise; });
+
     // Kicks and snares before hats, but a hat in the right place before a kick that has just been cut.
     for (Place& p : out)
-    {
-        p.position = std::max (edge, beginningOf (audio, p.position));
         p.weight = std::clamp (1.0 + 10.0 * std::log10 (p.weight / loudest + 1.0e-12) / 36.0, 0.35, 1.0);
-    }
     return out;
 }
 
 /** The best places for up to `count` slices, in time order. Each cut goes where it divides the loop best, so one slice
     more is one cut more: the others stay where they are. */
-std::vector<int> cutAtHits (const Sample& sample, int length, double framesPerBeat, int count)
+std::vector<int> cutAtHits (const Sample& sample, int length, double framesPerBeat, int count, bool alsoFaint = false)
 {
-    std::vector<Place> places = placesIn (sample, length);
+    std::vector<Place> places = placesIn (sample, length, alsoFaint);
     std::vector<int> cuts { 0 };
     auto place = [&] (std::vector<Place>& from)
     {
@@ -251,6 +255,13 @@ std::vector<int> oldCuts (const Sample& sample, int recorded, double bpm, double
     dropEdges (cuts, std::min (sample.audio.frames, (int) std::lround (beats * framesPerBeat)), sample.audio.sampleRate);
     keepStrongest (cuts, sample.hits);
     return cuts;
+}
+
+std::vector<int> firstCuts (const Sample& sample, int recorded, double bpm, int count)
+{
+    const double framesPerBeat = sample.audio.sampleRate * 60.0 / bpm;
+    const int length = std::min (sample.audio.frames, (int) std::lround (beatsIn (recorded, sample.audio.sampleRate, bpm) * framesPerBeat));
+    return cutAtHits (sample, length, framesPerBeat, std::clamp (count, 1, mostSlices), true);
 }
 
 std::shared_ptr<Loop> makeLoop (std::shared_ptr<const Sample> sample, int recorded, double bpm, int count, const std::vector<int>& own)
