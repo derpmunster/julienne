@@ -1,0 +1,75 @@
+# Finding the beat in recorded guitars
+
+This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it holds a first version of finding the strums and the beats, and a test program that says how good they are.
+
+## The parts
+
+| File | What it does |
+| --- | --- |
+| `Strums.h` | **The shared list.** One `Strum` has its time in seconds, its strength and its bass. `findStrums` makes the list from a recording |
+| `Beats.h` | `findBeats` turns the list into readings of the take, the likeliest first: the beats, the length and start of the bar, and whether it is sure |
+| `../tests/guitar/` | The test program, `julienne_guitar_tests` |
+
+Strums and beats have only the list in common, so they can be worked on at the same time. `--true-strums` gives the beat finder a perfect list. What the three numbers mean exactly is written in `Strums.h`; whoever changes that has to tell the other side.
+
+`findBeats` also gets the recording itself, for what the list doesn't say, such as chord changes.
+
+## Measure
+
+```
+cmake -S . -B build -DJULIENNE_PLUGIN=OFF
+cmake --build build --config Release
+build/julienne_guitar_tests                                 checks the measuring itself
+build/julienne_guitar_tests made-up                         3/4, 6/8 and 4/4, made from scratch
+build/julienne_guitar_tests guitarset --tempo --takes       real guitarists, a line for every take
+build/julienne_guitar_tests guitarset --gate                good enough to go on?
+```
+
+`tests/guitar/GuitarTests.cpp` lists all options.
+
+For the real guitarists, unpack `annotation.zip` and `audio_mono-mic.zip` of [GuitarSet](https://zenodo.org/records/3371780) (Xi et al., 2018, CC BY 4.0, 700 MB) into one folder outside of this repository. Recordings are never committed.
+
+## Two sets
+
+- **Adjusting** (the standard): 146 rhythm takes and 145 solos. Look at them, listen to them, tune on them.
+- **Judging** (`--judging`, `--gate`): 34 rhythm takes and 35 solos, listed in `tests/guitar/GuitarSet.h`. Use only their totals, and only when a round of work is done.
+
+No take is in both. But the same six guitarists play the same songs in both, so a new player in a new song can still be harder.
+
+The made-up takes are split in the same way, with other strumming patterns and tempos in each set.
+
+## Where the first version stands
+
+34 rhythm takes of the judging set, measured on 2026-12-27 (`--table`):
+
+| | Beats right | Half a beat off | Half or double tempo | Wrong | Tight |
+| --- | --- | --- | --- | --- | --- |
+| As recorded | 13 | 5 | 5 | 11 | 21 |
+| As recorded, song tempo given | 17 | 6 | 0 | 11 | 23 |
+| Loosened, tempo drifting 3% | 12 | 5 | 3 | 14 | 16 |
+| Loosened, song tempo given | 15 | 5 | 0 | 14 | 16 |
+
+- **Beats right:** more than 80% of the beats agree within 70 ms (F-measure).
+- **Tight:** the middle strum is within 12 ms of its place once every strum is pulled to the nearest sixteenth or triplet. A take can be tight with the count in the wrong place, so this is not a measure of the beat.
+- **Loosened** depends on random numbers, and a little on the stretcher that moves the strums: the prototype of 2026-12-26 had 17 tight in the third row. With three other seeds 13 were right each time, and 17 to 19 were tight.
+
+What else it says about the first version:
+
+| | Judging | Adjusting |
+| --- | --- | --- |
+| `--gate`: right at once or with one of three suggestions | 24 of 34, 28 needed | 123 of 146 |
+| `--gate`: wrong without saying that it is unsure | 10, at most 2 allowed | 23 |
+| Strums found within 50 ms, 90% wanted | 78% | 76% |
+| Found strums where there is none | 624 for 3,524 real ones | 2,870 for 15,203 |
+| Split strums, none wanted | 6 | 34 |
+| Beats right with the true strums, song tempo given | 20 of 34, instead of 17 | 96 of 146, the same as without |
+
+The adjusting column of the gate is the same measurement on that set: `--adjusting --tempo --elsewhere`.
+
+## Good to know
+
+- **Every GuitarSet take starts on the first beat of a bar, exactly at 0 seconds.** Whoever counts bars from there is right without listening. So `--elsewhere` starts each take from another strum, after a short silence, and `--gate` always does that. The first version, which does count from there, has 13 of 34 bars right without it and 3 with it.
+- **They were played to a click.** Only `--loose` has a tempo that changes, and it is made on purpose, so it says little about really loose playing.
+- **Two judging takes are played at 187 and 200 BPM**, and the first version tries no tempo above 185. It can't find those beats, whatever it hears.
+- **All of them are in 4/4.** Bars of three beats and 6/8 come only from the made-up takes. Given the tempo, the first version finds the beats in all 36 of these, but the bar is right in none of the 24 in 3/4 and 6/8, because it assumes four beats. They are there to test the bar, not the beat.
+- **Half a beat off counts as one click**, as do half and double tempo, when they are among the first three suggestions.

@@ -1,0 +1,384 @@
+/*
+  ==============================================================================
+    Julienne - GuitarTests.cpp
+
+    Measures how well the strums and the beats of guitar takes are found.
+
+      julienne_guitar_tests                      checks the measuring itself, in some seconds
+      julienne_guitar_tests made-up              the made-up takes in 3/4, 6/8 and 4/4
+      julienne_guitar_tests <GuitarSet folder>   real guitarists; see guitar/README.md
+
+    --adjusting     the takes to work with (this is the standard)
+    --judging       the takes that only tell how good it is. Don't look at them while adjusting
+    --solos         solos instead of rhythm guitar
+    --tempo         the song's tempo is known
+    --loose         played less evenly: every strum off by about 20 ms, the tempo drifting by 3%
+    --elsewhere     starts from another strum, not on the first beat of a bar
+    --true-strums   the beat finder gets the true strums, to see what it does with a perfect list
+    --seed N        other random numbers for --loose and --elsewhere
+    --takes         a line for every take
+    --write FOLDER  writes the takes as they were heard, as WAV
+    --gate          the judging set with the song's tempo known, each take starting elsewhere: is the beat good enough to go on?
+    --table         the table of the first version again, and the numbers now next to it (judging set)
+  ==============================================================================
+*/
+#include "GuitarSet.h"
+#include "MadeUp.h"
+#include "Score.h"
+
+#include <atomic>
+#include <cstdio>
+#include <functional>
+#include <mutex>
+#include <thread>
+
+using namespace julienne;
+using namespace julienne::tests;
+
+namespace
+{
+
+struct Options
+{
+    std::string from;
+    bool judging = false, solos = false, tempo = false, loose = false, elsewhere = false, trueStrums = false, takes = false, table = false, gate = false;
+    unsigned seed = 0;
+    std::string write;
+};
+
+struct Source
+{
+    int count = 0;
+    std::function<Take (int)> read;
+};
+
+Take prepare (Take take, int index, const Options& options)
+{
+    // The table was made with these seeds, so with others the loosened rows change a little.
+    const unsigned seed = 11 + 2 * (unsigned) (index % 6) + 1000 * options.seed;
+    if (options.loose)
+        take = loosen (std::move (take), 0.020, 0.03, seed);
+    if (options.elsewhere)
+        take = startElsewhere (std::move (take), 7000 + 1000 * options.seed + (unsigned) index);
+    return take;
+}
+
+void write (const Take& take, const std::string& folder)
+{
+    std::filesystem::create_directories (folder);
+    std::vector<float> sound ((size_t) take.audio.frames);
+    for (int i = 0; i < take.audio.frames; ++i)
+        sound[(size_t) i] = take.audio.at (0, i);
+    tools::writeWav ((std::filesystem::path (folder) / (take.name + ".wav")).string(), sound, sound, (int) take.audio.sampleRate);
+}
+
+std::vector<Score> measure (const Source& source, const Options& options)
+{
+    std::vector<Score> out ((size_t) source.count);
+    std::atomic<int> next { 0 };
+    std::mutex guard;
+    std::string problem;
+    auto work = [&]
+    {
+        for (int i; (i = next++) < source.count;)
+            try
+            {
+                const Take take = prepare (source.read (i), i, options);
+                std::vector<double> starts;
+                for (const TrueStrum& s : take.strums)
+                    starts.push_back (s.seconds);
+                const std::vector<guitar::Strum> strums = options.trueStrums ? guitar::measureStrums (take.audio, starts) : guitar::findStrums (take.audio);
+                out[(size_t) i] = score (take, strums, guitar::findBeats (take.audio, strums, options.tempo ? 60.0 / take.beatLength() : 0.0));
+                if (! options.write.empty())
+                    write (take, options.write);
+            }
+            catch (const std::exception& e)
+            {
+                const std::lock_guard lock (guard);
+                problem = e.what();
+            }
+    };
+    std::vector<std::thread> threads;
+    for (unsigned i = 0; i < std::max (1u, std::thread::hardware_concurrency()); ++i)
+        threads.emplace_back (work);
+    for (std::thread& t : threads)
+        t.join();
+    if (! problem.empty())
+        throw std::runtime_error (problem);
+    return out;
+}
+
+struct Sum
+{
+    int takes = 0, right = 0, halfOff = 0, halfOrDouble = 0, wrong = 0, tight = 0, oneClick = 0, wrongButSure = 0, bars = 0;
+    int strums = 0, found = 0, split = 0, extra = 0;
+};
+
+Sum add (const std::vector<Score>& scores)
+{
+    Sum sum;
+    for (const Score& s : scores)
+    {
+        ++sum.takes;
+        sum.right += s.beats == Beats::right;
+        sum.halfOff += s.beats == Beats::halfOff;
+        sum.halfOrDouble += s.beats == Beats::halfOrDouble;
+        sum.wrong += s.beats == Beats::wrong;
+        sum.tight += std::lround (s.after) < (long) tight;
+        sum.oneClick += s.oneClick;
+        sum.wrongButSure += s.sure && ! s.oneClick;
+        sum.bars += s.barRight;
+        sum.strums += s.strums;
+        sum.found += s.found;
+        sum.split += s.split;
+        sum.extra += s.extra;
+    }
+    return sum;
+}
+
+const char* nameOf (Beats b)
+{
+    return b == Beats::right ? "right" : b == Beats::halfOff ? "half a beat off" : b == Beats::halfOrDouble ? "half or double tempo" : "wrong";
+}
+
+void printTakes (const std::vector<Score>& scores)
+{
+    for (const Score& s : scores)
+        std::printf ("  %-24s %5.1f BPM, found %5.1f  %-20s %s%s%s  middle strum %3.0f ms off, then %.0f  strums %d of %d, %d split, %d extra\n",
+                     s.name.c_str(), s.trueBpm, s.bpm, nameOf (s.beats), s.oneClick ? "click " : "      ", s.barRight ? "bar " : "    ", s.sure ? "      " : "unsure",
+                     s.before, std::min (s.after, 9999.0), s.found, s.strums, s.split, s.extra);
+}
+
+void print (const char* name, const Sum& s)
+{
+    std::printf ("%s: %d takes\n", name, s.takes);
+    std::printf ("  beats          %d right, %d half a beat off, %d at half or double tempo, %d wrong\n", s.right, s.halfOff, s.halfOrDouble, s.wrong);
+    std::printf ("  with a click   %d right at once or with one of %d suggestions; %d of the others don't say that they are unsure\n", s.oneClick, suggestions, s.wrongButSure);
+    std::printf ("  bars           %d with the right length and start\n", s.bars);
+    std::printf ("  strums         %d of %d found within 50 ms (%.0f%%), %d split, %d where there is none\n", s.found, s.strums, 100.0 * s.found / std::max (1, s.strums), s.split, s.extra);
+    std::printf ("  tight          %d with the middle strum within %.0f ms after snapping\n", s.tight, tight);
+}
+
+Source realTakes (const GuitarSet& set, const Options& options)
+{
+    const std::vector<std::string> names = set.names (options.judging, options.solos);
+    Source out;
+    out.count = (int) names.size();
+    out.read = [&set, names] (int i) { return set.read (names[(size_t) i]); };
+    return out;
+}
+
+/** What the first version reached on 2026-12-27, on the judging set. */
+void printTable (const GuitarSet& set, Options options)
+{
+    struct Row { const char* name; bool solos, loose, tempo; int was[5]; };
+    constexpr Row rows[] = {
+        { "Rhythm, as recorded",              false, false, false, { 13, 5, 5, 11, 21 } },
+        { "Rhythm, as recorded, tempo given", false, false, true,  { 17, 6, 0, 11, 23 } },
+        { "Rhythm, loosened",                 false, true,  false, { 12, 5, 3, 14, 17 } },
+        { "Rhythm, loosened, tempo given",    false, true,  true,  { 15, 5, 0, 14, 16 } },
+        { "Solos, as recorded",               true,  false, false, {  9, 5, 3, 18, 19 } },
+    };
+    options.judging = true;
+    std::puts ("The first version in brackets.");
+    std::printf ("%-34s %12s %12s %12s %12s %12s\n", "", "right", "half off", "half/double", "wrong", "tight");
+    for (const Row& row : rows)
+    {
+        options.solos = row.solos;
+        options.loose = row.loose;
+        options.tempo = row.tempo;
+        const Sum s = add (measure (realTakes (set, options), options));
+        std::printf ("%-34s", row.name);
+        const int now[] = { s.right, s.halfOff, s.halfOrDouble, s.wrong, s.tight };
+        for (int i = 0; i < 5; ++i)
+            std::printf ("     %2d (%2d)", now[i], row.was[i]);
+        std::printf ("   of %d\n", s.takes);
+    }
+}
+
+// ------------------------------------------------------------------ is the measuring right?
+
+int failures = 0;
+
+void check (bool ok, const std::string& what)
+{
+    std::printf ("  %s  %s\n", ok ? "pass" : "FAIL", what.c_str());
+    failures += ok ? 0 : 1;
+}
+
+guitar::Reading truthOf (const Take& take)
+{
+    guitar::Reading out;
+    out.beats = take.beats;
+    out.beatsInBar = take.beatsInBar;
+    out.firstBar = take.firstBar;
+    return out;
+}
+
+std::vector<guitar::Reading> only (const guitar::Reading& reading) { return std::vector<guitar::Reading> (1, reading); }
+
+void checkMeasuring()
+{
+    std::puts ("Verdicts");
+    std::vector<double> truth;
+    for (int i = 0; i < 60; ++i)
+        truth.push_back (0.3 + 0.5 * i);
+    auto changed = [&] (double start, double factor)
+    {
+        std::vector<double> out;
+        for (double t = 0.3 + start; t < truth.back() + 0.01; t += 0.5 * factor)
+            out.push_back (t);
+        return out;
+    };
+    check (judge (changed (0.02, 1.0), truth) == Beats::right, "20 ms late is right");
+    check (judge (changed (0.25, 1.0), truth) == Beats::halfOff, "between the beats is half a beat off");
+    check (judge (changed (0.0, 0.5), truth) == Beats::halfOrDouble, "twice as many beats");
+    check (judge (changed (0.5, 2.0), truth) == Beats::halfOrDouble, "every second beat");
+    check (judge (changed (0.0, 1.1), truth) == Beats::wrong, "a tenth slower is wrong");
+    check (judge (changed (0.0, 1.5), truth) == Beats::wrong, "two beats for three is wrong");
+    check (judge ({}, truth) == Beats::wrong, "no beats at all is wrong");
+
+    std::puts ("Made-up takes, answered by someone who knows");
+    int right = 0, bars = 0, wrongBars = 0, split = 0, extra = 0, missed = 0, inTime = 0, moved = 0;
+    std::vector<Take> takes = madeUpTakes (false);
+    for (Take& t : madeUpTakes (true))
+        takes.push_back (std::move (t));
+    for (size_t i = 0; i < takes.size(); ++i)
+    {
+        const Take& take = takes[i];
+        std::vector<double> starts;
+        for (const TrueStrum& s : take.strums)
+            starts.push_back (s.seconds);
+        std::vector<guitar::Strum> strums = guitar::measureStrums (take.audio, starts);
+        guitar::Reading perfect = truthOf (take);
+        const Score s = score (take, strums, only (perfect));
+        right += s.beats == Beats::right;
+        bars += s.barRight;
+        inTime += s.after < 5.0;
+        missed += s.strums - s.found;
+
+        // Every strum a second time, 30 ms later, and one where nothing is.
+        for (size_t n = strums.size(); n-- > 0;)
+            strums.insert (strums.begin() + (std::ptrdiff_t) n + 1, { strums[n].seconds + 0.030, 1.0, 0.0 });
+        strums.push_back ({ take.seconds() - 0.1, 1.0, 0.0 });
+        perfect.firstBar = (perfect.firstBar + 1) % take.beatsInBar;
+        const Score worse = score (take, strums, only (perfect));
+        split += worse.split == worse.strums;
+        extra += worse.extra == 1;
+        wrongBars += ! worse.barRight;
+
+        // The truth has to move along with the sound.
+        const Take other = startElsewhere (take, (unsigned) i);
+        const Score cut = score (other, guitar::measureStrums (other.audio, { 1.0 }), only (truthOf (other)));
+        const double lead = other.strums.front().seconds;
+        double before = 0.0, after = 0.0;
+        for (int n = 0; n < 1000; ++n)
+        {
+            before = std::max (before, (double) std::abs (other.audio.at (0, (int) ((lead - 0.012) * other.audio.sampleRate) - n)));
+            after = std::max (after, (double) std::abs (other.audio.at (0, (int) (lead * other.audio.sampleRate) + n)));
+        }
+        moved += cut.barRight && cut.before < 25.0 && before == 0.0 && after > 0.01;
+    }
+    const int all = (int) takes.size();
+    auto of = [all] (int n) { return std::to_string (n) + " of " + std::to_string (all) + " takes: "; };
+    check (right == all, of (right) + "the true beats are right");
+    check (bars == all, of (bars) + "so are the bars");
+    check (wrongBars == all, of (wrongBars) + "one beat later the bars are wrong");
+    check (missed == 0, "the true strums are all found");
+    check (split == all, of (split) + "a strum found twice is a split one");
+    check (extra == all, of (extra) + "a strum where nothing is played is an extra one");
+    check (inTime == all, of (inTime) + "snapped to the true beats, the middle strum is within 5 ms");
+    check (moved == all, of (moved) + "starting elsewhere, sound and truth still belong together");
+
+    std::puts ("The first strum finder on them");
+    Sum sum;
+    for (const Take& take : takes)
+    {
+        const Score s = score (take, guitar::findStrums (take.audio), only (truthOf (take)));
+        sum.strums += s.strums;
+        sum.found += s.found;
+    }
+    check (sum.found > 0.8 * sum.strums, std::to_string (sum.found) + " of " + std::to_string (sum.strums) + " strums found, so the strings sound where the truth says");
+}
+
+} // namespace
+
+int main (int count, char** arguments)
+{
+    if (count < 2)
+    {
+        checkMeasuring();
+        std::printf ("%s: %d failed\n", failures == 0 ? "All good" : "NOT GOOD", failures);
+        return failures;
+    }
+
+    try
+    {
+        Options options;
+        for (int i = 1; i < count; ++i)
+        {
+            const std::string a = arguments[i];
+            auto value = [&]() -> std::string
+            {
+                if (i + 1 >= count)
+                    throw std::runtime_error (a + " needs a value");
+                return arguments[++i];
+            };
+            if (a == "--judging")           options.judging = true;
+            else if (a == "--adjusting")    options.judging = false;
+            else if (a == "--solos")        options.solos = true;
+            else if (a == "--tempo")        options.tempo = true;
+            else if (a == "--loose")        options.loose = true;
+            else if (a == "--elsewhere")    options.elsewhere = true;
+            else if (a == "--true-strums")  options.trueStrums = true;
+            else if (a == "--takes")        options.takes = true;
+            else if (a == "--table")        options.table = true;
+            else if (a == "--gate")         options.gate = options.judging = options.tempo = options.elsewhere = true;
+            else if (a == "--seed")         options.seed = (unsigned) std::stoul (value());
+            else if (a == "--write")        options.write = value();
+            else if (a.rfind ("--", 0) == 0 || ! options.from.empty())
+                throw std::runtime_error ("what is " + a + "?");
+            else
+                options.from = a;
+        }
+
+        if (options.from == "made-up")
+        {
+            const std::vector<Take> takes = madeUpTakes (options.judging);
+            Source source;
+            source.count = (int) takes.size();
+            source.read = [&takes] (int i) { return takes[(size_t) i]; };
+            const std::vector<Score> scores = measure (source, options);
+            if (options.takes)
+                printTakes (scores);
+            for (const char* signature : { "3-4", "6-8", "4-4" })
+            {
+                std::vector<Score> some;
+                std::copy_if (scores.begin(), scores.end(), std::back_inserter (some), [&] (const Score& s) { return s.name.rfind (signature, 0) == 0; });
+                print ((std::string ("Made up, ") + signature[0] + "/" + signature[2]).c_str(), add (some));
+            }
+            return 0;
+        }
+
+        const GuitarSet set (options.from);
+        if (options.table)
+        {
+            printTable (set, options);
+            return 0;
+        }
+        const std::vector<Score> scores = measure (realTakes (set, options), options);
+        if (options.takes)
+            printTakes (scores);
+        const Sum sum = add (scores);
+        print (options.solos ? "Solos" : "Rhythm", sum);
+        if (options.gate && ! options.solos)
+            std::printf ("Gate 1 is %s: it needs at least 28 right with a click, and at most 2 of the others that don't say they are unsure\n",
+                         sum.oneClick >= 28 && sum.wrongButSure <= 2 ? "passed" : "not passed");
+        return 0;
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf (stderr, "%s\n", e.what());
+        return 1;
+    }
+}
