@@ -4,11 +4,13 @@
 
     Corrects recorded guitars from the command line, for listening tests:
 
-      julienne_quantize [--bpm N] <folder for the results> <take.wav> ...
+      julienne_quantize [--bpm N] [--suggestion N] <folder for the results> <take.wav> ...
 
     Every take is written three times, as played, at 50% and at 100% of both
     timing and loudness, and all three have the same steady click under them.
     --bpm is the song's tempo. Without it the take keeps its own.
+    --suggestion takes another reading of the beat, as a click in the window
+    would: 0 is the likeliest one, 1 the next.
   ==============================================================================
 */
 #include "Wav.h"
@@ -36,6 +38,7 @@ int main (int count, char** arguments)
 {
     std::string folder;
     double bpm = 0.0;
+    size_t suggestion = 0;
     int takes = 0;
     try
     {
@@ -45,6 +48,11 @@ int main (int count, char** arguments)
             if (argument == "--bpm" && i + 1 < count)
             {
                 bpm = std::stod (arguments[++i]);
+                continue;
+            }
+            if (argument == "--suggestion" && i + 1 < count)
+            {
+                suggestion = std::stoul (arguments[++i]);
                 continue;
             }
             if (folder.empty())
@@ -57,7 +65,8 @@ int main (int count, char** arguments)
             ++takes;
             const AudioData audio = tools::readWav (argument);
             const std::vector<guitar::Strum> strums = guitar::findStrums (audio);
-            const guitar::Reading reading = guitar::findBeats (audio, strums, bpm).front();
+            const std::vector<guitar::Reading> readings = guitar::findBeats (audio, strums, bpm);
+            const guitar::Reading& reading = readings[std::min (suggestion, readings.size() - 1)];
             const guitar::Correction correction = guitar::findCorrection (audio, strums, reading, bpm);
             const std::string name = std::filesystem::path (argument).stem().string();
             if (correction.moves.empty())
@@ -103,6 +112,6 @@ int main (int count, char** arguments)
         return 1;
     }
     if (takes == 0)
-        std::puts ("julienne_quantize [--bpm N] <folder for the results> <take.wav> ...");
+        std::puts ("julienne_quantize [--bpm N] [--suggestion N] <folder for the results> <take.wav> ...");
     return takes == 0 ? 1 : 0;
 }
