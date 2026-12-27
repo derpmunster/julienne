@@ -8,6 +8,7 @@
 
     Every take is written three times, as played, at 50% and at 100% of both
     timing and loudness, and all three have the same steady click under them.
+    A fourth file is the one at 100% without the click, to hear the guitar alone.
     --bpm is the song's tempo. Without it the take keeps its own.
     --suggestion takes another reading of the beat, as a click in the window
     would: 0 is the likeliest one, 1 the next.
@@ -89,20 +90,23 @@ int main (int count, char** arguments)
                          off[off.size() / 2], off[off.size() * 9 / 10], off.back(), leveled, correction.loudness ? "" : ": the bars differ too much");
 
             const double beat = 60.0 / correction.bpm;
-            // The guitar is quiet enough for the click to be heard, and equally loud in all three.
+            // The guitar is quiet enough for the click to be heard, and equally loud in all of them.
             double power = 1.0e-12;
             for (int n = 0; n < audio.frames; ++n)
                 power += 0.5 * (audio.at (0, n) * audio.at (0, n) + audio.at (1, n) * audio.at (1, n)) / audio.frames;
             const float quieter = (float) std::min (1.0, std::pow (10.0, -22.0 / 20.0) / std::sqrt (power));
-            for (const auto& [part, ending] : { std::pair (0.0, "-1-before.wav"), std::pair (0.5, "-2-half.wav"), std::pair (1.0, "-3-full.wav") })
+            const guitar::Splicer splicer (audio, correction);
+            struct Version { double part; bool click; const char* ending; };
+            for (const auto& [part, click, ending] : { Version { 0.0, true, "-1-before.wav" }, { 0.5, true, "-2-half.wav" }, { 1.0, true, "-3-full.wav" }, { 1.0, false, "-4-full-without-click.wav" } })
             {
-                const AudioData result = guitar::corrected (audio, correction, part, part);
+                const AudioData result = part > 0.0 ? guitar::render (audio, splicer.plan (part, part)) : audio;
                 std::vector<float> sides[2];
                 for (int c = 0; c < 2; ++c)
                 {
                     for (int n = 0; n < result.frames; ++n)
                         sides[c].push_back (quieter * result.at (c, n));
-                    addClick (sides[c], result.sampleRate, correction.firstBar, beat, 0.55);
+                    if (click)
+                        addClick (sides[c], result.sampleRate, correction.firstBar, beat, 0.55);
                 }
                 tools::writeWav ((std::filesystem::path (folder) / (name + ending)).string(), sides[0], sides[1], (int) result.sampleRate);
             }
