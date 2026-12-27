@@ -29,7 +29,7 @@ void addClick (std::vector<float>& sound, double rate, double first, double beat
     for (double at = first - std::floor (first / beat) * beat; at * rate < (double) sound.size(); at += beat)
         for (int k = 0; k < (int) (0.04 * rate); ++k)
             if (const size_t i = (size_t) std::lround (at * rate) + (size_t) k; i < sound.size())
-                sound[i] += (float) (level * std::sin (6.2832 * 1800.0 * k / rate) * std::exp (-k / (0.007 * rate)));
+                sound[i] += (float) (level * std::sin (6.2832 * 2500.0 * k / rate) * std::exp (-k / (0.007 * rate)));
 }
 
 } // namespace
@@ -89,9 +89,11 @@ int main (int count, char** arguments)
                          off[off.size() / 2], off[off.size() * 9 / 10], off.back(), leveled, correction.loudness ? "" : ": the bars differ too much");
 
             const double beat = 60.0 / correction.bpm;
-            float loudest = 0.0f;
+            // The guitar is quiet enough for the click to be heard, and equally loud in all three.
+            double power = 1.0e-12;
             for (int n = 0; n < audio.frames; ++n)
-                loudest = std::max ({ loudest, std::abs (audio.at (0, n)), std::abs (audio.at (1, n)) });
+                power += 0.5 * (audio.at (0, n) * audio.at (0, n) + audio.at (1, n) * audio.at (1, n)) / audio.frames;
+            const float quieter = (float) std::min (1.0, std::pow (10.0, -22.0 / 20.0) / std::sqrt (power));
             for (const auto& [part, ending] : { std::pair (0.0, "-1-before.wav"), std::pair (0.5, "-2-half.wav"), std::pair (1.0, "-3-full.wav") })
             {
                 const AudioData result = guitar::corrected (audio, correction, part, part);
@@ -99,8 +101,8 @@ int main (int count, char** arguments)
                 for (int c = 0; c < 2; ++c)
                 {
                     for (int n = 0; n < result.frames; ++n)
-                        sides[c].push_back (0.7f * result.at (c, n));
-                    addClick (sides[c], result.sampleRate, correction.firstBar, beat, 0.3 * std::min (0.7f, loudest));
+                        sides[c].push_back (quieter * result.at (c, n));
+                    addClick (sides[c], result.sampleRate, correction.firstBar, beat, 0.55);
                 }
                 tools::writeWav ((std::filesystem::path (folder) / (name + ending)).string(), sides[0], sides[1], (int) result.sampleRate);
             }
