@@ -1,6 +1,6 @@
 # Finding the beat in recorded guitars
 
-This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it holds a first version of finding the strums and the beats, and a test program that says how good they are.
+This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, has a first version of finding the beats, and a test program that says how good they are.
 
 ## The parts
 
@@ -65,6 +65,26 @@ What else it says about the first version:
 | Beats right with the true strums, song tempo given | 20 of 34, instead of 17 | 96 of 146, the same as without |
 
 The adjusting column of the gate is the same measurement on that set: `--adjusting --tempo --elsewhere`.
+
+## The strums now
+
+`findStrums` was rewritten on 2026-12-27. It looks for new notes instead of sudden noise: how much is new in each quarter tone compared with 30 ms before, and how much of that is still there a moment later. Then it looks for the sample on which the first string begins. It was tuned on the rhythm takes of the adjusting set only.
+
+| | First version | Now |
+| --- | --- | --- |
+| Judging, rhythm: found within 50 ms | 78% | 93% (3,279 of 3,524) |
+| Judging, rhythm: split | 6 | 1 |
+| Judging, rhythm: where there is none | 624 | 675 |
+| Judging, solos: found within 50 ms | not measured | 96% (2,994 of 3,105) |
+| Adjusting, rhythm: found within 50 ms | 76% | 92% |
+| Adjusting, rhythm: split | 34 | 3 |
+| Adjusting, rhythm: where there is none | 2,870 | 2,976 |
+| Beats right, judging, as recorded / tempo given | 13 / 17 | 17 / 19 |
+| `--gate`: right at once or with one of three suggestions | 24 | 25 |
+
+- **"Where there is none" is too strict.** GuitarSet lists notes, not muted strokes. In the adjusting set 1,181 of the 2,976 extra strums are where no listed note sounds, and another 1,045 where a string is just being stopped. Many of these are probably real movements of the hand, but nobody has checked them by ear.
+- **The true times are about 8 ms late** compared with the sound in most GuitarSet takes. In the made-up takes, whose times are exact, 99 of 100 strums are found within 2 ms.
+- **`clearEnough` in `Strums.cpp` decides how many soft strums are found.** Higher means fewer false ones and more missed ones.
 
 ## Good to know
 
