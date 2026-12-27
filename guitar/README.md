@@ -9,8 +9,8 @@ This is the beginning of a quantizer for guitars that were recorded without a cl
 | `Strums.h` | **The shared list.** One `Strum` has its time in seconds, its strength and its bass. `findStrums` makes the list from a recording |
 | `Beats.h` | `findBeats` turns the list into readings of the take, the likeliest first: the beats, the length and start of the bar, and whether it is sure |
 | `Correction.h` | `findCorrection` finds the places that the player keeps coming back to, and says for every strum where it belongs and how much louder or softer it should be |
-| `Corrected.h` | `corrected` makes the sound, with timing and loudness each from 0 to 100%. It needs no new analysis |
-| `../tools/Quantize.cpp` | `julienne_quantize`, writes a take as played, at 50% and at 100%, with the same click under all three |
+| `Corrected.h` | `Splicer` listens to the recording once. Its `plan` says for any timing and loudness from 0 to 100% which part of the recording plays when, and `render` makes the sound of a plan |
+| `../tools/Quantize.cpp` | `julienne_quantize`, writes a take as played, at 50% and at 100%, with the same click under all three, and at 100% without it |
 | `../tests/guitar/` | The test program, `julienne_guitar_tests` |
 
 Strums and beats have only the list in common, so they can be worked on at the same time. `--true-strums` gives the beat finder a perfect list. What the three numbers mean exactly is written in `Strums.h`; whoever changes that has to tell the other side.
@@ -27,6 +27,7 @@ build/julienne_guitar_tests made-up                         3/4, 6/8 and 4/4, ma
 build/julienne_guitar_tests guitarset --tempo --takes       real guitarists, a line for every take
 build/julienne_guitar_tests guitarset --gate                good enough to go on?
 build/julienne_guitar_tests guitarset --tempo --correct     how close the corrected strums come to the player's pattern
+build/julienne_guitar_tests guitarset --tempo --sound       how clean the corrected takes sound: clicks, strokes that come twice, dips
 ```
 
 `tests/guitar/GuitarTests.cpp` lists all options.
@@ -144,6 +145,33 @@ Song tempo given, takes whose beat is right. The numbers are how far the true st
 - **As recorded says little.** Those takes were played to a click and nearly reach the goal before anything is done. In 5 of the 30 the middle strum gets more than 1 ms worse.
 - **Loosened, one strum in ten is still 45 ms or more off.** Every strum is thrown off by about 20 ms there, on top of the player's own unevenness. Perfect strums don't change that (5 / 44 ms), and neither does claiming nearly every strum for a place (9 / 39 ms), which goes against leaving unclear notes alone.
 - **Loudness** was tested by making one strum in five 3 to 6 dB louder or softer. In the 4 judging takes that repeat enough, these strums go from 4.6 to 1.7 dB off, and 90% of the others change by less than 2.4 dB. The other 26 takes are not leveled at all.
+
+## The sound now
+
+Nothing is stretched. The result is the recording itself, which jumps back a little where a gap has to become longer and ahead where it has to become shorter. `Splicer` looks for the places where a jump is heard the least:
+
+- **In the ringing**, where it matches itself. Every distance is tried, with crossfades from 10 to 60 ms, and short ones between unlike sounds count as bad, because they sound like a stroke of their own.
+- **Right before the next strum**, whose attack hides the jump. The louder the attack, the more it hides.
+- **Never across a stroke if there is another way.** A soft stroke, or the noise of a pick, would come twice or go missing.
+- **From 3 ms before a strum to 24 ms after it nothing is joined**, so every attack is the recording's own, sample by sample.
+- **Crossfades** keep lows and highs equally loud, each on its own, also where the two sides don't match.
+- **Without enough room** in a very short gap, the strum stays closer to where it was played. A strum within 1 ms of its place counts as there.
+
+`--sound` measures this. All takes at 100%, song tempo given:
+
+| Judging, 34 takes | As recorded | Loosened |
+| --- | --- | --- |
+| Strums / joins | 3,955 / 4,688 | 3,887 / 4,711 |
+| Clicks in the recordings / in the results | 182 / 174 | 320 / 305 |
+| Clicks that the recording doesn't have at that place | 0 | 2 |
+| Strums whose attack was changed | 0 | 0 |
+| Strokes that come twice, or that nobody played | 73 | 70 |
+| Strums more than 5 ms from their place, for lack of room | 14 | 26 |
+| Joins that dip or swell by more than 3 dB | 78 | 140 |
+
+On another round of loosened judging takes, the first version and this one side by side: 15 new clicks became 1, 104 strokes that come twice became 82, and 246 joins with a dip became 90.
+
+These numbers find defects, but they don't say how it sounds. Listening costs about 30 ms of computing for a second of recording, a new plan about 10 ms for a whole short take.
 
 ## Good to know
 
