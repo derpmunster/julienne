@@ -42,6 +42,17 @@ else()
     target_compile_options (julienne_engine PRIVATE -O3 -fno-math-errno -fno-trapping-math -fno-signed-zeros -fassociative-math -Wall -Wextra)
 endif()
 
+# ------------------------------------------------------------------ recorded guitars: strums and beats. No part of the plugin yet
+add_library (julienne_guitar STATIC
+    guitar/Beats.cpp
+    guitar/Strums.cpp)
+target_link_libraries (julienne_guitar PUBLIC julienne_engine)
+if (MSVC)
+    target_compile_options (julienne_guitar PRIVATE /W4)
+else()
+    target_compile_options (julienne_guitar PRIVATE -Wall -Wextra)
+endif()
+
 # ------------------------------------------------------------------ tests
 if (JULIENNE_TESTS)
     enable_testing()
@@ -59,6 +70,11 @@ if (JULIENNE_TESTS)
         add_test (NAME instrument_${group} COMMAND julienne_instrument_tests ${group})
     endforeach()
     set_tests_properties (instrument_budget PROPERTIES RUN_SERIAL ON)
+
+    # Without arguments it checks how it measures. With a folder of recordings it measures: see guitar/README.md.
+    add_executable (julienne_guitar_tests tests/guitar/GuitarTests.cpp)
+    target_link_libraries (julienne_guitar_tests PRIVATE julienne_guitar Threads::Threads)
+    add_test (NAME guitar COMMAND julienne_guitar_tests)
 endif()
 
 # ------------------------------------------------------------------ command line tool for listening tests
