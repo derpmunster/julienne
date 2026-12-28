@@ -13,6 +13,13 @@
 
 #include <ctime>
 
+#ifdef _WIN32
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
 using namespace julienne;
 using namespace julienne::tests;
 using tahdistin::Trace;
@@ -22,13 +29,25 @@ namespace
 
 void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 
-/** Percent of one core while a second goes by. */
+/** Seconds of CPU time that this process has used. On Windows clock() tells the time that has passed instead. */
+double cpuSeconds()
+{
+   #ifdef _WIN32
+    FILETIME created, ended, kernel, user;
+    GetProcessTimes (GetCurrentProcess(), &created, &ended, &kernel, &user);
+    auto seconds = [] (const FILETIME& t) { return 1.0e-7 * (double) (((juce::uint64) t.dwHighDateTime << 32) | t.dwLowDateTime); };
+    return seconds (kernel) + seconds (user);
+   #else
+    return (double) std::clock() / CLOCKS_PER_SEC;
+   #endif
+}
+
+/** Percent of one core. Three seconds, because Windows counts in steps of 16 ms. */
 double load()
 {
-    const auto began = std::clock();
-    const double from = juce::Time::getMillisecondCounterHiRes();
-    pump (1000);
-    return 100000.0 * (double) (std::clock() - began) / CLOCKS_PER_SEC / (juce::Time::getMillisecondCounterHiRes() - from);
+    const double began = cpuSeconds(), from = juce::Time::getMillisecondCounterHiRes();
+    pump (3000);
+    return 100000.0 * (cpuSeconds() - began) / (juce::Time::getMillisecondCounterHiRes() - from);
 }
 
 struct Mouse
@@ -119,7 +138,8 @@ int main()
 
     std::puts ("Empty");
     check (! mouse.find ("play").isEnabled() && ! mouse.find ("send").isEnabled() && ! mouse.find ("delete").isEnabled(), "nothing to press but Load and Record");
-    check (load() < 2.0, "and nothing to do");
+    const double idle = load();
+    check (idle < 2.0, "and nothing to do (" + juce::String (idle, 1) + "% of a core)");
     window.filesDropped ({ file.getFullPathName() }, 100, 100);
     settle();
     check (session.outcome() != nullptr && session.outcome()->sure && mouse.find ("send").isEnabled(), "a dropped take is there and counted");
@@ -257,7 +277,8 @@ int main()
     mouse.press ("undo");
     settle();
     check (session.cuts().length() == length, "the take before is not lost");
-    check (load() < 3.0, "then it rests again");
+    const double rests = load();
+    check (rests < 3.0, "then it rests again (" + juce::String (rests, 1) + "% of a core)");
 
     file.deleteFile();
     std::printf ("%d failed\n", failures);
