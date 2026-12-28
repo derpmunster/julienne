@@ -58,6 +58,9 @@ public:
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float position, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
 
+protected:
+    Look (juce::Typeface::Ptr regular, juce::Typeface::Ptr strong);     // the same controls with another type
+
 private:
     juce::Typeface::Ptr regular, strong;
 };

@@ -24,8 +24,12 @@ juce::Path nameMark (juce::Rectangle<float> area)
 }
 
 Look::Look()
-    : regular (juce::Typeface::createSystemTypefaceFor (fontdata::IBMPlexSansCondensedRegular_ttf, fontdata::IBMPlexSansCondensedRegular_ttfSize)),
-      strong (juce::Typeface::createSystemTypefaceFor (fontdata::IBMPlexSansCondensedSemiBold_ttf, fontdata::IBMPlexSansCondensedSemiBold_ttfSize))
+    : Look (juce::Typeface::createSystemTypefaceFor (fontdata::IBMPlexSansCondensedRegular_ttf, fontdata::IBMPlexSansCondensedRegular_ttfSize),
+            juce::Typeface::createSystemTypefaceFor (fontdata::IBMPlexSansCondensedSemiBold_ttf, fontdata::IBMPlexSansCondensedSemiBold_ttfSize))
+{
+}
+
+Look::Look (juce::Typeface::Ptr r, juce::Typeface::Ptr s) : regular (r), strong (s)
 {
     setColour (juce::ResizableWindow::backgroundColourId, colours::ground);
     setColour (juce::TextButton::buttonColourId, colours::field);

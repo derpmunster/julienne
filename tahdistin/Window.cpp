@@ -288,10 +288,11 @@ void Window::paint (juce::Graphics& g)
     // The case lies there, with its header on top.
     g.fillAll (ink::around);
     const auto whole = getLocalBounds().toFloat().reduced (8.0f);
-    juce::Path shape;
-    shape.addRoundedRectangle (whole.getX(), whole.getY(), whole.getWidth(), whole.getHeight(), 30.0f, 30.0f, true, true, true, true);
-    g.setColour (ink::titanium);
+    const juce::Path shape = can (whole);
+    g.setGradientFill (juce::ColourGradient::vertical (ink::titanium.brighter (0.25f), 88.0f, ink::titanium.darker (0.04f), whole.getBottom()));
     g.fillPath (shape);
+    g.setColour (ink::edge);
+    g.strokePath (can (whole.reduced (5.0f)), juce::PathStrokeType (1.25f));            // the weld that closes it
     {
         const juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (shape);
@@ -361,16 +362,17 @@ void Window::paint (juce::Graphics& g)
     const int digits = juce::GlyphArrangement::getStringWidthInt (look.font (52.0f, true), bpm.getText());
     g.drawText ("BPM", bpm.getX() + digits + 8, bpm.getBottom() - 27, 40, 20, juce::Justification::centredLeft);
 
+    if (session.source() != nullptr)            // its name moves down here once the take's is on the header
+    {
+        g.setColour (ink::text);
+        g.setFont (look.font (19.0f, true));
+        g.drawText ("Tahdistin", groupX[3], groupTop + 106, 90, 28, juce::Justification::centredLeft);
+        g.strokePath (heartbeat ({ (float) groupX[3] + 96.0f, (float) groupTop + 107.0f, 60.0f, 24.0f }), juce::PathStrokeType (1.75f, juce::PathStrokeType::curved));
+    }
+
     auto line = hintLine();
     g.setColour (ink::quiet);
     g.setFont (look.font (14.0f));
-    if (session.source() != nullptr)
-    {
-        g.setFont (look.font (14.0f, true));
-        g.drawText ("Tahdistin", line.removeFromRight (64), juce::Justification::centredRight);
-        g.setFont (look.font (14.0f));
-        line.removeFromRight (12);
-    }
     if (session.songBpm() > 0.0)
         g.drawText ("Song " + juce::String (session.songBpm(), 2) + " BPM", line.removeFromRight (120), juce::Justification::centredRight);
     g.setColour (session.problem().isNotEmpty() ? ink::record.darker (0.25f) : ink::text);

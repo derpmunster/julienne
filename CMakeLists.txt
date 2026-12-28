@@ -161,7 +161,12 @@ if (JULIENNE_PLUGIN)
         tahdistin/Session.cpp
         tahdistin/Trace.cpp
         tahdistin/Window.cpp)
-    target_link_libraries (tahdistin_ui PRIVATE julienne_fonts PUBLIC tahdistin_engine julienne_ui)
+    # National Park, SIL Open Font License: its letters come from an engraving machine, as on a pacemaker.
+    juce_add_binary_data (tahdistin_fonts HEADER_NAME "TahdistinFontData.h" NAMESPACE tahdistinfontdata SOURCES
+        assets/fonts/NationalPark-Medium.ttf
+        assets/fonts/NationalPark-Bold.ttf)
+    set_target_properties (tahdistin_fonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries (tahdistin_ui PRIVATE tahdistin_fonts PUBLIC tahdistin_engine julienne_ui)
     target_compile_definitions (tahdistin_ui PUBLIC TAHDISTIN_VERSION="${TAHDISTIN_VERSION}")
 
     add_subdirectory (fl)

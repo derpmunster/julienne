@@ -15,16 +15,19 @@ the build.
 | zlib, libpng and the IJG JPEG library, bundled with JUCE | Compression and images | zlib license, zlib/libpng license, Independent JPEG Group license |
 | FLAC and Ogg Vorbis, bundled with JUCE | Reading audio files, and storing the loop in the project | BSD-style licenses |
 | [IBM Plex Sans Condensed](https://github.com/IBM/plex) | All text in the window | SIL Open Font License 1.1, © 2017 IBM Corp. with Reserved Font Name "Plex". Included unmodified. |
+| [National Park](https://github.com/benhoepner/National-Park) | All text in Tahdistin's window | SIL Open Font License 1.1, © 2025 The National Park Project Authors. Two fixed weights of the variable font. |
 | FL Studio plugin SDK, from the [fpsdk](https://crates.io/crates/fpsdk) 1.0.3 package | Native FL Studio plugin | Package: MIT, © Tonika. The SDK's C++ files are © Image-Line Software and are used as published for FL Studio plugin developers. |
 
 The full license texts for the components bundled with JUCE are listed in
 JUCE's [LICENSE.md](https://github.com/juce-framework/JUCE/blob/master/LICENSE.md)
 and sit next to each component in the JUCE source.
 
-## SIL Open Font License 1.1 (IBM Plex Sans Condensed)
+## SIL Open Font License 1.1 (IBM Plex Sans Condensed, National Park)
 
 ```
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
+Copyright 2025 The National Park Project Authors (https://github.com/benhoepner/National-Park)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 
