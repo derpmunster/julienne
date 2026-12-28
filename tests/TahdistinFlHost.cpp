@@ -319,15 +319,19 @@ int main (int argc, char** argv)
         RECT r {};
         GetClientRect (plug->EditorHandle, &r);
         const double scale = r.right / 980.0;
-        POINT p { (int) (550 * scale), (int) (49 * scale) };
-        const LPARAM at = MAKELPARAM (p.x, p.y);
-        ClientToScreen (plug->EditorHandle, &p);
-        SetCursorPos (p.x, p.y);
-        pump (50);
-        SendMessageW (plug->EditorHandle, WM_LBUTTONDOWN, MK_LBUTTON, at);
-        pump (30);
-        SendMessageW (plug->EditorHandle, WM_LBUTTONUP, 0, at);
-        pump (50);
+        auto press = [&] (int x, int y)
+        {
+            POINT p { (int) (x * scale), (int) (y * scale) };
+            const LPARAM at = MAKELPARAM (p.x, p.y);
+            ClientToScreen (plug->EditorHandle, &p);
+            SetCursorPos (p.x, p.y);
+            pump (50);
+            SendMessageW (plug->EditorHandle, WM_LBUTTONDOWN, MK_LBUTTON, at);
+            pump (30);
+            SendMessageW (plug->EditorHandle, WM_LBUTTONUP, 0, at);
+            pump (50);
+        };
+        press (550, 49);                            // Record
         host.beat = 8.0;
         plug->Dispatcher (FPD_SetPlaying, 0, 1);
         run (host, &made.audio, firstBar, 14.0, true, 110.0, true);
@@ -338,6 +342,24 @@ int main (int argc, char** argv)
         run (host, nullptr, 0.0, 0.01, false, 110.0);
         plug->Dispatcher (FPD_ProcessMode, 0, 0);
         pump (200);
+
+        // FL's Stop also ends what plays from the window, and nothing of it begins again by itself.
+        auto heard = [&] (bool playing) { return peak (run (host, nullptr, 0.0, 1.5, playing, 110.0)); };
+        press (860, 464);                           // Play with song off
+        for (const bool song : { true, false })
+        {
+            plug->Dispatcher (FPD_SetPlaying, 0, song);
+            press (66, 395);                        // Play
+            const float before = heard (song);
+            plug->Dispatcher (FPD_SetPlaying, 0, 0);
+            run (host, nullptr, 0.0, 0.05, false, 110.0);
+            const float after = heard (false);
+            plug->Dispatcher (FPD_SetPlaying, 0, 1);
+            const float again = heard (true);
+            plug->Dispatcher (FPD_SetPlaying, 0, 0);
+            check (before > 0.05f && after <= 0.0f && again <= 0.0f, "FL's Stop ends listening %s (peak %.2f, then %.2f and %.2f)", song ? "beside the song" : "while the song stands still", before, after, again);
+        }
+        press (860, 464);
         plug->Dispatcher (FPD_ShowEditor, 0, 0);
         DestroyWindow (parent);
     }
