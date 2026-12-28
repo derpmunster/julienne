@@ -126,6 +126,18 @@ int main()
     int changed = -1;
     tahdistin::HostTools tools;
     tools.toPlaylist = [&] (const juce::File& f) { sent = f; return true; };
+
+    // What the system itself takes for a window with nothing in it.
+    double empty;
+    {
+        juce::Component nothing;
+        nothing.setSize (tahdistin::Window::width, tahdistin::Window::height);
+        nothing.addToDesktop (0);
+        nothing.setVisible (true);
+        pump (300);
+        empty = load();
+    }
+
     tahdistin::Window window (session, tools);
     window.onSetting = [&] (tahdistin::Setting s) { changed = s; };
     session.onChange = [&] { window.refresh(); };
@@ -138,8 +150,8 @@ int main()
 
     std::puts ("Empty");
     check (! mouse.find ("play").isEnabled() && ! mouse.find ("send").isEnabled() && ! mouse.find ("delete").isEnabled(), "nothing to press but Load and Record");
-    const double idle = load();
-    check (idle < 2.0, "and nothing to do (" + juce::String (idle, 1) + "% of a core)");
+    const double idle = load() - empty;
+    check (idle < 1.0, "and nothing to do (%.1f%% of a core more than an empty window's %.1f)", idle, empty);
     window.filesDropped ({ file.getFullPathName() }, 100, 100);
     settle();
     check (session.outcome() != nullptr && session.outcome()->sure && mouse.find ("send").isEnabled(), "a dropped take is there and counted");
@@ -277,8 +289,8 @@ int main()
     mouse.press ("undo");
     settle();
     check (session.cuts().length() == length, "the take before is not lost");
-    const double rests = load();
-    check (rests < 3.0, "then it rests again (" + juce::String (rests, 1) + "% of a core)");
+    const double rests = load() - empty;
+    check (rests < 1.5, "then it rests again (%.1f%% of a core more)", rests);
 
     file.deleteFile();
     std::printf ("%d failed\n", failures);
