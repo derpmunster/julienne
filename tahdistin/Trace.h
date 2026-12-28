@@ -1,0 +1,79 @@
+/*
+  ==============================================================================
+    Tahdistin - Trace.h
+
+    The take as an ECG. The squares of the paper are the beats of the corrected
+    take, so one can see whether the strums are on them. What is selected with
+    the mouse can be cut.
+  ==============================================================================
+*/
+#pragma once
+
+#include "Case.h"
+#include "Session.h"
+
+namespace julienne::tahdistin
+{
+
+class Trace final : public juce::Component
+{
+public:
+    Trace (Session&, const CaseLook&);
+
+    void refresh();                             // something about the take has changed
+    void showPlaying();                         // often: the playhead, and what is being recorded
+
+    Selection selection() const noexcept { return selected; }
+    void select (Selection);
+    double cursor() const noexcept { return place; }        // seconds: where listening begins
+
+    /** Seconds of what is heard to pixels and back. */
+    float xOf (double seconds) const { return (float) ((seconds - left) / perPixel); }
+    double timeAt (float x) const { return left + x * perPixel; }
+    void zoom (double factor, float aroundX);
+    void showAll();
+
+    std::function<void()> onSelect;
+    std::function<void()> onClick;              // of the empty paper
+    std::function<void (double)> onPlace;       // clicked somewhere: listen from there
+    std::function<bool (const juce::KeyPress&)> onKey;
+
+    void paint (juce::Graphics&) override;
+    void resized() override { keepInside(); }
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    static constexpr int ruler = 20, overview = 30;
+
+private:
+    juce::Rectangle<int> paperArea() const { return getLocalBounds().withTrimmedBottom (overview).withTrimmedTop (ruler); }
+    juce::Rectangle<int> overviewArea() const { return getLocalBounds().removeFromBottom (overview); }
+    double lengthSeconds() const;               // of everything there is to see, from 0
+    void keepInside();
+    int snapped (float x, bool freely) const;   // frame of the take
+    void drawPaper (juce::Graphics&, juce::Rectangle<int>) const;
+    void drawTrace (juce::Graphics&, juce::Rectangle<int>, double from, double secondsPerPixel) const;
+    void drawEmpty (juce::Graphics&) const;
+    void drawRecording (juce::Graphics&) const;
+
+    Session& session;
+    const CaseLook& look;
+    Selection selected;
+    double left = 0.0, perPixel = 0.05, place = 0.0;
+    bool wide = true;                           // everything is in view, and stays so
+    float loudest = 1.0f;
+    std::shared_ptr<const Source> source;
+    double playhead = -1.0;
+    std::vector<float> levels;                  // of the input while recording, 30 a second
+
+    enum class Drag { none, select, overview, empty } drag = Drag::none;
+    int anchor = 0;
+    bool moved = false;
+};
+
+} // namespace julienne::tahdistin

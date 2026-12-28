@@ -34,9 +34,26 @@ const wizard = `<svg xmlns="http://www.w3.org/2000/svg" width="656" height="1256
   <text x="54" y="176" font-size="142" fill="${ink}">Julienne</text>
   ${Array.from({ length: 14 }, (_, i) => strip(56 + i * 39.2, i === 4 ? 690 : 730, 31, tall(i), i === 4 ? carrot : wave)).join('')}</svg>`;
 
+// Tahdistin: a pacemaker's flat case with its clear header, and one heartbeat. Colours and beat as in tahdistin/Case.*.
+const around = '#27343a', titanium = '#c6cbce', resin = '#c9dde1', edge = '#8b9499', black = '#1c2327', pace = '#1660b8', paper = '#fdf6f1', square = '#efbfb2';
+const beat = (x, y, w, h) => 'M' + [[0, 0], [.16, 0], [.21, .14], [.26, 0], [.36, 0], [.39, -.16], [.44, 1], [.49, -.42], [.53, 0], [.64, .02], [.71, .24], [.79, 0], [1, 0]]
+  .map(([a, b]) => `${x + a * w} ${y - b * h}`).join('L');
+const pacemaker = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+  <defs><clipPath id="c"><rect x="5" y="4" width="90" height="92" rx="24"/></clipPath></defs>
+  <g clip-path="url(#c)"><rect width="100" height="100" fill="${titanium}"/><rect width="100" height="31" fill="${resin}"/><rect y="31" width="100" height="1.6" fill="${edge}"/>
+  <rect x="0" y="12" width="46" height="10" rx="3" fill="${around}"/></g><circle cx="57" cy="17" r="4.6" fill="${edge}"/>
+  <path d="${beat(12, 74, 76, 32)}" fill="none" stroke="${pace}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+const lines = Array.from({ length: 33 }, (_, i) => `<path d="M${i * 41} 0V1256M0 ${i * 41}H656" stroke="${square}" stroke-width="${i % 4 ? 1 : 3}"/>`).join('');
+const tahdistinWizard = `<svg xmlns="http://www.w3.org/2000/svg" width="656" height="1256"><rect width="656" height="1256" fill="${paper}"/>${lines}
+  <rect width="656" height="246" fill="${resin}"/><rect y="246" width="656" height="6" fill="${edge}"/>
+  <text x="50" y="164" font-size="124" fill="${black}">Tahdistin</text>
+  <path d="${beat(-120, 800, 460, 330)}L${beat(340, 800, 460, 330).slice(1)}" fill="none" stroke="${black}" stroke-width="13" stroke-linejoin="round"/>
+  <rect x="75" y="280" width="7" height="60" fill="${pace}"/><rect x="535" y="280" width="7" height="60" fill="${pace}"/></svg>`;
+
 (async () => {
   const browser = await chromium.launch();
-  for (const [name, w, h, svg] of [['icon', 1024, 1024, icon], ['wizard', 656, 1256, wizard]]) {
+  for (const [name, w, h, svg] of [['icon', 1024, 1024, icon], ['wizard', 656, 1256, wizard],
+    ['tahdistin-icon', 1024, 1024, pacemaker], ['tahdistin-wizard', 656, 1256, tahdistinWizard]]) {
     const page = await browser.newPage({ viewport: { width: w, height: h } });
     await page.setContent(style + svg);
     await page.evaluate(() => document.fonts.load('20px Plex').then(() => document.fonts.ready));

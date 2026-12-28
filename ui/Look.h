@@ -43,7 +43,7 @@ private:
     void stoppedDragging() override { if (onHold) onHold (false); }
 };
 
-class Look final : public juce::LookAndFeel_V4
+class Look : public juce::LookAndFeel_V4
 {
 public:
     Look();

@@ -1,7 +1,7 @@
 # Third-party notices
 
-Julienne itself is freeware (see [LICENSE.txt](LICENSE.txt)). The stretcher, the hit finder and the rest of `engine/`
-are its own code. It is built with the components below, each under its own license. Only the typeface is stored in
+Julienne and Tahdistin themselves are freeware (see [LICENSE.txt](LICENSE.txt)). Their engines (`engine/`, `guitar/`
+and `tahdistin/`) are their own code. They are built with the components below, each under its own license. Only the typeface is stored in
 this repository (`assets/fonts`, with its license): CMake downloads the rest at pinned versions when you configure
 the build.
 

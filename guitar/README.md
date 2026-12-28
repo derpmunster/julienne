@@ -1,6 +1,6 @@
 # Finding the beat in recorded guitars
 
-This is the beginning of a quantizer for guitars that were recorded without a click. It is not part of the plugin yet. So far it finds the strums, the beats and the bars, corrects the timing and the loudness of the strums, and a test program says how well.
+This is the quantizer for guitars that were recorded without a click. Tahdistin uses it. It finds the strums, the beats and the bars, corrects the timing and the loudness of the strums, and a test program says how well.
 
 ## The parts
 

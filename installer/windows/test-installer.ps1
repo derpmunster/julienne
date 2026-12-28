@@ -4,17 +4,20 @@ param(
     [Parameter(Mandatory)] [string] $Setup,      # the installer
     [Parameter(Mandatory)] [string] $OldSetup,   # the same, built with a lower version number
     [Parameter(Mandatory)] [string] $Version,
-    [Parameter(Mandatory)] [string] $FlHost      # julienne_fl_host.exe
+    [Parameter(Mandatory)] [string] $FlHost,     # the plugin's stand-in for FL Studio
+    [string] $Name = 'Julienne',
+    [string] $Kind = 'Generators'                # the folder of FL Studio it belongs in
 )
 $ErrorActionPreference = 'Stop'
 
-$app = "$env:ProgramFiles\Julienne"
+$app = "$env:ProgramFiles\$Name"
 $imageLine = "$env:ProgramFiles\Image-Line"
 $fl = @("$imageLine\FL Studio 2025", "$imageLine\FL Studio 2026")
-$folders = $fl | ForEach-Object { "$_\Plugins\Fruity\Generators\Julienne" }
-$plugins = $folders | ForEach-Object { "$_\Julienne_x64.dll" }
-$guide = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Julienne User's Guide.lnk"
-$uninstallKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5B7A1F0E-94C3-4D27-8E1B-7C02A6D3F958}_is1'
+$folders = $fl | ForEach-Object { "$_\Plugins\Fruity\$Kind\$Name" }
+$plugins = $folders | ForEach-Object { "$_\${Name}_x64.dll" }
+$guide = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\$Name User's Guide.lnk"
+$id = [regex]::Match((Get-Content -Raw "$PSScriptRoot\$Name.iss"), 'PluginId "\{(\{.+?\})"').Groups[1].Value
+$uninstallKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\${id}_is1"
 $failed = 0
 
 function Check([bool] $ok, [string] $what) {
@@ -29,29 +32,29 @@ function Install([string] $exe, [string[]] $more = @()) {
     if ($code -ne 0) { Get-Content $log | Select-Object -Last 15 | Write-Host }
     $code
 }
-function Remove-Julienne {
+function Remove-Plugin {
     $code = Run "$app\unins000.exe" @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
     # The uninstaller hands over to a copy of itself, which takes a moment to clear the last files.
     for ($k = 0; $k -lt 40 -and (Test-Path $app); $k++) { Start-Sleep -Milliseconds 250 }
     $code
 }
 function CheckAll([string] $wanted) {
-    foreach ($f in @("$app\Julienne Users Guide.pdf", $guide, "$app\LICENSE.txt", "$app\THIRD_PARTY_NOTICES.txt") + $plugins) { Check (Test-Path -LiteralPath $f -PathType Leaf) $f }
+    foreach ($f in @("$app\$Name Users Guide.pdf", $guide, "$app\LICENSE.txt", "$app\THIRD_PARTY_NOTICES.txt") + $plugins) { Check (Test-Path -LiteralPath $f -PathType Leaf) $f }
     $entry = Get-ItemProperty $uninstallKey
-    Check ($entry.DisplayName -eq 'Julienne' -and $entry.DisplayVersion -eq $wanted) "listed in Windows as $($entry.DisplayName) $($entry.DisplayVersion)"
+    Check ($entry.DisplayName -eq $Name -and $entry.DisplayVersion -eq $wanted) "listed in Windows as $($entry.DisplayName) $($entry.DisplayVersion)"
 }
 function CheckNothing {
     foreach ($f in @($app, $guide, $uninstallKey) + $folders) { Check (-not (Test-Path -LiteralPath $f)) "gone: $f" }
 }
 
-foreach ($f in $fl) { New-Item -ItemType Directory -Force "$f\Plugins\Fruity\Generators" | Out-Null }
+foreach ($f in $fl) { New-Item -ItemType Directory -Force "$f\Plugins\Fruity\$Kind" | Out-Null }
 
 Write-Host '== A clean machine'
 Check ((Install $Setup) -eq 0) 'installs without a question'
 CheckAll $Version
 & $FlHost $plugins[1] | Select-Object -Last 2 | Write-Host
 Check ($LASTEXITCODE -eq 0) 'the installed plugin works in the test host'
-Check ((Remove-Julienne) -eq 0) 'removes itself without a question'
+Check ((Remove-Plugin) -eq 0) 'removes itself without a question'
 CheckNothing
 
 Write-Host '== Over a copy made by hand from a zip'
@@ -60,7 +63,7 @@ Set-Content $plugins[1] 'an old one'
 Check ((Install $Setup) -eq 0) 'installs'
 CheckAll $Version
 Check ((Get-Item $plugins[1]).Length -gt 100000) 'the old one is replaced'
-Check ((Remove-Julienne) -eq 0) 'removes itself'
+Check ((Remove-Plugin) -eq 0) 'removes itself'
 CheckNothing
 
 Write-Host '== Over an earlier version'
@@ -75,7 +78,7 @@ $code = Install $OldSetup @('/NOCLOSEAPPLICATIONS')
 $holder.Close()
 Check ($code -ne 0) "stops (exit code $code)"
 Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq $Version) 'the installed version is still the same'
-Check ((Remove-Julienne) -eq 0) 'removes itself'
+Check ((Remove-Plugin) -eq 0) 'removes itself'
 CheckNothing
 
 Write-Host '== Without FL Studio'
@@ -85,11 +88,11 @@ CheckNothing
 
 Write-Host '== FL Studio in an unusual place'
 $odd = "$env:RUNNER_TEMP\My FL"
-New-Item -ItemType Directory -Force "$odd\Plugins\Fruity\Generators" | Out-Null
+New-Item -ItemType Directory -Force "$odd\Plugins\Fruity\$Kind" | Out-Null
 Check ((Install $Setup @("/FL=`"$odd`"")) -eq 0) 'installs'
-Check (Test-Path "$odd\Plugins\Fruity\Generators\Julienne\Julienne_x64.dll") 'the plugin is there'
-Check ((Remove-Julienne) -eq 0) 'removes itself'
-Check (-not (Test-Path "$odd\Plugins\Fruity\Generators\Julienne")) 'and is gone'
+Check (Test-Path "$odd\Plugins\Fruity\$Kind\$Name\${Name}_x64.dll") 'the plugin is there'
+Check ((Remove-Plugin) -eq 0) 'removes itself'
+Check (-not (Test-Path "$odd\Plugins\Fruity\$Kind\$Name")) 'and is gone'
 
 if ($failed) { Write-Host "$failed checks failed"; exit 1 }
 Write-Host 'The Windows installer passed every check.'

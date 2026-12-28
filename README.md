@@ -1,5 +1,7 @@
 # Julienne
 
+This repository has two plugins: **Julienne**, a sample slicer, and [**Tahdistin**](#tahdistin), an editor for recorded guitar takes.
+
 A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and macOS.
 
 ![The window: the loop on top, cut into slices on its hits, and the selected slice large below it](docs/window.png)
@@ -35,6 +37,25 @@ The arrows undo and redo everything. Click a number to type, double-click it for
 
 The loop is saved inside the project, so it never goes missing.
 
+## Tahdistin
+
+An effect for FL Studio that takes in whole guitar takes, cuts and cleans them, and brings strums onto the beat. The name is Finnish for pacemaker, and so is its look.
+
+![The window: the take as an ECG on paper whose squares are the beats, and below it the tempo, pacing, cleaning and the song](docs/tahdistin-window.png)
+
+`Tahdistin-Windows-x64-Setup.exe` is in the same [dev build](https://github.com/derpmunster/julienne/releases/tag/dev), and how to use it is in its [user's guide](docs/Tahdistin%20Users%20Guide.pdf). In short:
+
+| Where | What it does |
+| --- | --- |
+| Record, Load | A take from the mixer track, together with the song, or from a file of up to ten minutes |
+| The paper | Drag to select, jumping to the beats. Delete, Silence, Fade, Keep only this. The recording never changes, and everything can be undone |
+| Rate | The tempo it found, other ways to count, beats in a bar, and where beat 1 is |
+| Pacing | Timing and Loudness bring strums to where and how loud you usually play them. Extreme puts them exactly on the grid. Off leaves your own timing |
+| Cleaning | Noise (hiss, static, hum), Clicks, and Peaks |
+| Song | The take plays in its place in the song, or goes to the Playlist as a WAV |
+
+How well it hears strums and beats is measured in [guitar/README.md](guitar/README.md). It doesn't correct live playing.
+
 ## Build and test
 
 ```
@@ -43,7 +64,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-Needs CMake 3.25 and a C++20 compiler; JUCE and the FL SDK headers are downloaded at pinned versions. `-DJULIENNE_PLUGIN=OFF` builds only the engine, which needs nothing else. The tests make their own sounds. On Windows one of them loads the DLL and drives it the way FL Studio does, and another one does everything a mouse can do in the window. On Linux run that one with `xvfb-run build/julienne_window_tests`.
+Needs CMake 3.25 and a C++20 compiler; JUCE and the FL SDK headers are downloaded at pinned versions. `-DJULIENNE_PLUGIN=OFF` builds only the engine, which needs nothing else. The tests make their own sounds. On Windows one of them loads the DLL and drives it the way FL Studio does, and another one does everything a mouse can do in the window. On Linux run those with `xvfb-run build/julienne_window_tests` and `xvfb-run build/tahdistin_window_tests`.
 
 One more test plays real drummers. It needs a folder of the [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (CC BY 4.0), which has recordings together with what was played:
 
@@ -77,8 +98,9 @@ It adds no latency, and allocates, locks and reads nothing while it plays.
 | `engine/` | Plain C++20 without JUCE. `SliceVoice` plays a slice, `HitDetector` finds hits, `Layers` splits a loop, `ShortSounds` tells kicks and plucks from held notes, `TonalPlayer` and `NoisePlayer` stretch the layers. `Loop` holds the slices, `TempoGuess` finds the tempo, `Instrument` turns notes into voices |
 | `app/` | Reading files in the background and saving projects |
 | `ui/` | The window |
-| `guitar/` | The beginning of a quantizer for recorded guitars, not part of the plugin: finding strums and beats, and correcting them. [What it can do so far](guitar/README.md) |
-| `fl/` | The FL Studio wrapper |
+| `guitar/` | Finding strums and beats in recorded guitars, and correcting them, for Tahdistin. [What it can do](guitar/README.md) |
+| `tahdistin/` | The rest of Tahdistin: `Clean` removes noise, `Cuts` is the list of cuts, `Player` is the audio thread, `Workshop` does what takes longer, `Session` is the take with undo, `Window` and `Trace` are what you see |
+| `fl/` | The FL Studio wrappers |
 | `tests/` | What all of this promises, measured |
 | `tools/` | The command line tool above, and one that draws the window into a picture |
 

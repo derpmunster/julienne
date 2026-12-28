@@ -2,8 +2,8 @@ Julienne Freeware License
 Copyright (c) 2026 derpmunster (github.com/derpmunster). All rights reserved.
 
 Julienne is free. This license covers the Julienne plugins (VST3 and the
-native FL Studio plugin), the standalone app and the source code in this
-repository.
+native FL Studio plugin), the standalone app, the Tahdistin plugin and the
+source code in this repository. "Julienne" below stands for each of them.
 
 1. Free to use
    You may download, install and use Julienne at no cost, on any number of
