@@ -105,6 +105,8 @@ public:
 
             case FPD_SetPlaying:                    // this and the next two may come from the mixer
                 playing = value != 0;
+                if (value == 0)
+                    session.player.stop();          // FL's Stop also ends listening in the window
                 break;
 
             case FPD_ProcessMode:
