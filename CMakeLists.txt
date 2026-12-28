@@ -1,6 +1,8 @@
 cmake_minimum_required (VERSION 3.25)
 project (Julienne VERSION 0.0.10 LANGUAGES C CXX)
 
+set (TAHDISTIN_VERSION 0.1.0)
+
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
 set (CMAKE_CXX_EXTENSIONS OFF)
@@ -42,7 +44,7 @@ else()
     target_compile_options (julienne_engine PRIVATE -O3 -fno-math-errno -fno-trapping-math -fno-signed-zeros -fassociative-math -Wall -Wextra)
 endif()
 
-# ------------------------------------------------------------------ recorded guitars: strums and beats. No part of the plugin yet
+# ------------------------------------------------------------------ recorded guitars: strums, beats and correcting them, for Tahdistin
 add_library (julienne_guitar STATIC
     guitar/Beats.cpp
     guitar/Corrected.cpp
@@ -53,6 +55,20 @@ if (MSVC)
     target_compile_options (julienne_guitar PRIVATE /W4)
 else()
     target_compile_options (julienne_guitar PRIVATE -Wall -Wextra)
+endif()
+
+# ------------------------------------------------------------------ Tahdistin, the editor for whole takes: cutting, cleaning, playing along
+find_package (Threads REQUIRED)
+add_library (tahdistin_engine STATIC
+    tahdistin/Clean.cpp
+    tahdistin/Cuts.cpp
+    tahdistin/Player.cpp
+    tahdistin/Workshop.cpp)
+target_link_libraries (tahdistin_engine PUBLIC julienne_guitar Threads::Threads)
+if (MSVC)
+    target_compile_options (tahdistin_engine PRIVATE /W4)
+else()
+    target_compile_options (tahdistin_engine PRIVATE -Wall -Wextra)
 endif()
 
 # ------------------------------------------------------------------ tests
@@ -66,7 +82,6 @@ if (JULIENNE_TESTS)
     set_tests_properties (budget PROPERTIES RUN_SERIAL ON)      # it measures CPU time
 
     add_executable (julienne_instrument_tests tests/InstrumentTests.cpp)
-    find_package (Threads REQUIRED)
     target_link_libraries (julienne_instrument_tests PRIVATE julienne_engine Threads::Threads)
     foreach (group tempo slices notes "carry on" shapes voices change threads budget)
         add_test (NAME instrument_${group} COMMAND julienne_instrument_tests ${group})
@@ -77,6 +92,17 @@ if (JULIENNE_TESTS)
     add_executable (julienne_guitar_tests tests/guitar/GuitarTests.cpp)
     target_link_libraries (julienne_guitar_tests PRIVATE julienne_guitar Threads::Threads)
     add_test (NAME guitar COMMAND julienne_guitar_tests)
+
+    # Without arguments it checks what cleaning promises. With "in.wav out.wav" it cleans a file to listen to.
+    add_executable (tahdistin_clean_tests tests/tahdistin/CleanTests.cpp)
+    target_link_libraries (tahdistin_clean_tests PRIVATE tahdistin_engine)
+    add_test (NAME tahdistin_clean COMMAND tahdistin_clean_tests)
+
+    add_executable (tahdistin_tests tests/tahdistin/EngineTests.cpp)
+    target_link_libraries (tahdistin_tests PRIVATE tahdistin_engine)
+    foreach (group cuts player recording workshop)
+        add_test (NAME tahdistin_${group} COMMAND tahdistin_tests ${group})
+    endforeach()
 endif()
 
 # ------------------------------------------------------------------ command line tools for listening tests
@@ -102,6 +128,7 @@ if (JULIENNE_PLUGIN)
 
     add_library (julienne_ui STATIC
         app/LoopFile.cpp
+        app/Pcm.cpp
         app/Session.cpp
         ui/Look.cpp
         ui/OpenDialog.cpp
@@ -128,22 +155,47 @@ if (JULIENNE_PLUGIN)
     target_include_directories (julienne_ui INTERFACE $<TARGET_PROPERTY:julienne_ui,INCLUDE_DIRECTORIES>)
     target_compile_definitions (julienne_ui INTERFACE $<TARGET_PROPERTY:julienne_ui,COMPILE_DEFINITIONS>)
 
+    # Tahdistin's take and window. It uses Julienne's reading of files and its open dialog.
+    add_library (tahdistin_ui STATIC
+        tahdistin/Case.cpp
+        tahdistin/Session.cpp
+        tahdistin/Trace.cpp
+        tahdistin/Window.cpp)
+    # National Park, SIL Open Font License: its letters come from an engraving machine, as on a pacemaker.
+    juce_add_binary_data (tahdistin_fonts HEADER_NAME "TahdistinFontData.h" NAMESPACE tahdistinfontdata SOURCES
+        assets/fonts/NationalPark-Medium.ttf
+        assets/fonts/NationalPark-Bold.ttf)
+    set_target_properties (tahdistin_fonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries (tahdistin_ui PRIVATE tahdistin_fonts PUBLIC tahdistin_engine julienne_ui)
+    target_compile_definitions (tahdistin_ui PUBLIC TAHDISTIN_VERSION="${TAHDISTIN_VERSION}")
+
     add_subdirectory (fl)
 
     # Draws the window into a PNG, to look at it without a host.
     add_executable (julienne_screenshot tools/Screenshot.cpp)
     target_link_libraries (julienne_screenshot PRIVATE julienne_ui)
 
+    add_executable (tahdistin_screenshot tools/TahdistinScreenshot.cpp)
+    target_link_libraries (tahdistin_screenshot PRIVATE tahdistin_ui)
+
     if (JULIENNE_TESTS)
         add_executable (julienne_session_tests tests/SessionTests.cpp)
         target_link_libraries (julienne_session_tests PRIVATE julienne_ui)
         add_test (NAME session COMMAND julienne_session_tests)
 
+        add_executable (tahdistin_session_tests tests/tahdistin/SessionTests.cpp)
+        target_link_libraries (tahdistin_session_tests PRIVATE tahdistin_ui)
+        add_test (NAME tahdistin_session COMMAND tahdistin_session_tests)
+
         # Needs a screen, so Linux runs it by hand: xvfb-run build/julienne_window_tests
         add_executable (julienne_window_tests tests/WindowTests.cpp)
         target_link_libraries (julienne_window_tests PRIVATE julienne_ui)
+        add_executable (tahdistin_window_tests tests/tahdistin/WindowTests.cpp)
+        target_link_libraries (tahdistin_window_tests PRIVATE tahdistin_ui)
         if (WIN32)
             add_test (NAME window COMMAND julienne_window_tests)
+            add_test (NAME tahdistin_window COMMAND tahdistin_window_tests)
+            set_tests_properties (window tahdistin_window PROPERTIES RUN_SERIAL ON)     # there is only one mouse
         endif()
     endif()
 endif()

@@ -43,7 +43,7 @@ private:
     void stoppedDragging() override { if (onHold) onHold (false); }
 };
 
-class Look final : public juce::LookAndFeel_V4
+class Look : public juce::LookAndFeel_V4
 {
 public:
     Look();
@@ -57,6 +57,9 @@ public:
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool over, bool down) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float position, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
     juce::Label* createSliderTextBox (juce::Slider&) override;
+
+protected:
+    Look (juce::Typeface::Ptr regular, juce::Typeface::Ptr strong);     // the same controls with another type
 
 private:
     juce::Typeface::Ptr regular, strong;

@@ -1,0 +1,135 @@
+/*
+  ==============================================================================
+    Tahdistin - Player.h
+
+    The audio thread's side: takes the place of the track's input while the take
+    plays, in step with the song, and records what comes in.
+
+    process() allocates nothing, waits for nothing and reads no files. New
+    sounds are handed over with publish(); old ones are only let go once
+    process() has left them.
+  ==============================================================================
+*/
+#pragma once
+
+#include "../engine/AudioData.h"
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace julienne::tahdistin
+{
+
+/** What there is to play. All three have the same length of silence before the take. */
+struct Sound
+{
+    std::shared_ptr<const AudioData> recorded;      // with the cuts, and nothing else done to it
+    std::shared_ptr<const AudioData> clean;         // cleaned, but played as it was played
+    std::shared_ptr<const AudioData> paced;         // and with its timing and loudness corrected
+    double line = 0.0;                              // seconds: the bar that the take begins in begins here
+    double bpm = 0.0;                               // 0 = no beat was found
+    double beatsInBar = 4.0;
+    double takeBegins = 0.0;                        // seconds
+};
+
+enum class Version { recorded, clean, paced };
+
+/** Where the host is at the first sample of a block. */
+struct SongTime
+{
+    bool playing = false;
+    double beat = 0.0;
+    double bpm = 120.0;
+};
+
+class Player
+{
+public:
+    Player();
+
+    //==============================================================================
+    // From any one thread at a time
+    void publish (std::shared_ptr<const Sound>);
+    /** Lets go of sounds that are no longer heard. */
+    void tidy();
+
+    //==============================================================================
+    // From the window
+    std::atomic<Version> version { Version::paced };
+    std::atomic<bool> withSong { true };
+    std::atomic<double> startBeat { 0.0 };          // of the song, where Sound::line is played
+    std::atomic<bool> click { false };              // only while listening here, never in the song
+
+    /** Listening without the song. */
+    void listen (double fromSeconds);
+    void stop() { listening = false; }
+    bool isListening() const noexcept { return listening; }
+    /** Seconds in the version that is heard, below 0 when nothing plays. */
+    double position() const noexcept { return shownPosition; }
+
+    //==============================================================================
+    enum class Recording { off, waiting, on, full };
+    /** waiting: begins when the song does. */
+    void record (bool withTheSong);
+    /** Ends it; what was recorded can still be read. */
+    void endRecording();
+    Recording recording() const noexcept { return state; }
+    /** Moves what has come in since the last call behind `to`, two channels interleaved. Call it all the time while recording. */
+    void readRecorded (std::vector<float>& to);
+    /** The song's beat at the first recorded sample, below 0 if the song stood still. */
+    double recordedFrom() const noexcept { return firstBeat; }
+    /** How loud the input is, 0 to 1 and above. Falls by itself. */
+    float inputLevel() const noexcept { return level; }
+
+    //==============================================================================
+    // Audio thread
+    void setSampleRate (double);
+    double sampleRate() const noexcept { return rate; }
+    /** Interleaved stereo; in and out may be the same. */
+    void process (const float* in, float* out, int frames, const SongTime&);
+
+private:
+    struct Head
+    {
+        const Sound* sound = nullptr;
+        Version version = Version::paced;
+        double at = 0.0;                            // frames of the take
+        float gain = 0.0f;
+    };
+
+    static const AudioData* audioOf (const Head&);
+    static void add (Head&, float* out, int frames, double speed, float target, float step);
+    void take (const float* in, int frames, const SongTime&);
+    void clicks (float* out, int frames, const Sound&, double seconds);
+    const Sound* hold();
+
+    std::mutex lock;                                // never taken by process()
+    std::vector<std::shared_ptr<const Sound>> alive;
+    std::atomic<const Sound*> newest { nullptr };
+    std::atomic<const Sound*> held[3] { nullptr, nullptr, nullptr };    // the two heads', and the one just being looked at
+
+    std::atomic<double> rate { 44100.0 };
+    Head heads[2];
+    int current = 0;
+    float through = 1.0f;                           // how much of the input is heard
+    bool wasFollowing = false;
+    double songSeconds = 0.0, lastBeat = 0.0, lastBpm = 0.0, lastLine = 0.0;     // where in the take the song is
+
+    std::atomic<bool> listening { false };
+    std::atomic<double> listenFrom { 0.0 };
+    std::atomic<int> listenRequests { 0 };
+    int listensDone = 0;
+    std::atomic<double> shownPosition { -1.0 };
+    double clickPhase = -1.0, clickPitch = 2500.0;
+
+    static constexpr size_t ringSize = 1u << 20;    // five seconds at 96 kHz
+    std::vector<float> ring;
+    std::atomic<size_t> written { 0 }, read { 0 };
+    std::atomic<Recording> state { Recording::off };
+    std::atomic<double> firstBeat { -1.0 };
+    std::atomic<float> level { 0.0f };
+};
+
+} // namespace julienne::tahdistin
