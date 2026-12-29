@@ -133,7 +133,8 @@ int Trace::snapped (float x, bool freely) const
     const auto o = session.outcome();
     if (o == nullptr || ! o->sure || ! session.isShown() || o->correction.bpm <= 0.0)
         return frame;
-    const double beat = 60.0 / o->correction.bpm, grid = o->sound->line + std::round ((seconds - o->sound->line) / beat) * beat;
+    const Pulse& pulse = session.pulse();
+    const double beat = pulse.beat, grid = pulse.timeOf (std::round (pulse.beatAt (seconds)));
     if (std::abs (xOf (grid) - x) > 8.0f)
         return frame;
     // A strum rarely begins on the beat to the sample. A cut goes right before it, not through it.
@@ -274,21 +275,23 @@ void Trace::drawPaper (juce::Graphics& g, juce::Rectangle<int> area) const
     g.fillRect (area);
     const auto o = session.outcome();
     const bool counted = o != nullptr && o->sure && o->correction.bpm > 0.0 && ! session.isRecording();
-    const double beat = counted ? 60.0 / o->correction.bpm : 1.0, line = counted ? o->sound->line : leadSeconds;
+    const Pulse seconds { leadSeconds, 1.0, {}, 0 };                                     // as long as there is no count
+    const Pulse& pulse = counted ? session.pulse() : seconds;
+    const double beat = pulse.beat;
     const int inBar = counted ? juce::jmax (1, juce::roundToInt (o->correction.beatsInBar)) : 10;
     const double px = beat / perPixel;
     const auto clip = g.getClipBounds();
 
     // From the smallest squares to the bars; what would be too close together is left out.
-    auto lines = [&] (double each, juce::Colour c, float width)
+    auto lines = [&] (double each, juce::Colour c, float width)     // in beats
     {
-        if (each / perPixel < 6.0)
+        if (each * px < 6.0)
             return;
         g.setColour (c);
-        const auto first = (long) std::floor ((timeAt ((float) clip.getX() - 2.0f) - line) / each);
+        const auto first = (long) std::floor (pulse.beatAt (timeAt ((float) clip.getX() - 2.0f)) / each);
         for (long n = first; ; ++n)
         {
-            const float x = xOf (line + (double) n * each);
+            const float x = xOf (pulse.timeOf ((double) n * each));
             if (x > (float) clip.getRight() + 2.0f)
                 break;
             g.fillRect (x - 0.5f * width, (float) area.getY(), width, (float) area.getHeight());
@@ -299,23 +302,23 @@ void Trace::drawPaper (juce::Graphics& g, juce::Rectangle<int> area) const
     for (int i = 0; i < 6 * 4; ++i)
         if (i % 4 != 0)
             g.fillRect ((float) clip.getX(), top + (float) i * high / 4.0f, (float) clip.getWidth(), 1.0f);
-    lines (beat / 4.0, ink::square, 1.0f);
+    lines (0.25, ink::square, 1.0f);
     g.setColour (px >= 6.0 ? ink::beat : ink::square);
     for (int i = 0; i <= 6; ++i)
         g.fillRect ((float) clip.getX(), top + (float) i * high, (float) clip.getWidth(), 1.0f);
-    lines (beat, ink::beat, 1.0f);
-    lines (beat * inBar, counted ? ink::bar : ink::beat, 1.5f);
+    lines (1.0, ink::beat, 1.0f);
+    lines (inBar, counted ? ink::bar : ink::beat, 1.5f);
 
     // Bars are numbered as in the song, and seconds as long as there is no count.
     g.setColour (ink::quiet);
     g.setFont (look.font (13.0f));
-    const double each = beat * (counted ? inBar : 1);
+    const double each = counted ? inBar : 1;
     long step = 1;
-    while ((double) step * each / perPixel < 44.0)
+    while ((double) step * each * px < 44.0)
         step *= 2;
-    for (long n = (long) std::floor ((timeAt (0.0f) - line) / each / (double) step) * step; ; n += step)
+    for (long n = (long) std::floor (pulse.beatAt (timeAt (0.0f)) / each / (double) step) * step; ; n += step)
     {
-        const float x = xOf (line + (double) n * each);
+        const float x = xOf (pulse.timeOf ((double) n * each));
         if (x > (float) getWidth())
             break;
         const long number = counted ? n + session.startBar() : n;

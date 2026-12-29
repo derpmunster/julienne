@@ -39,7 +39,7 @@ The loop is saved inside the project, so it never goes missing.
 
 ## Tahdistin
 
-Takes in whole guitar takes, cuts and cleans them, and brings strums onto the beat. It is a Windows app of its own and an effect for FL Studio, and both do the same with a take. The name is Finnish for pacemaker, and so is its look.
+Takes in whole guitar takes, cuts and cleans them, and brings strums onto the beat. A take stays as it came in until you change it. It is a Windows app of its own and an effect for FL Studio, and both do the same with a take. The name is Finnish for pacemaker, and so is its look.
 
 ![The window: the take as an ECG on paper whose squares are the beats, and below it the tempo, pacing, cleaning and the song](docs/tahdistin-window.png)
 
@@ -50,8 +50,8 @@ The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/)
 | Record, Load | A take from the mixer track, together with the song, or from a file of up to ten minutes |
 | The paper | Drag to select, jumping to the beats. Delete, Silence, Fade, Keep only this. The recording never changes, and everything can be undone |
 | Trim ends | One click cuts off the empty start before the first note and the leftover tail after the last one |
-| Rate | The tempo it found, other ways to count, beats in a bar, and where beat 1 is |
-| Pacing | Timing and Loudness bring strums to where and how loud you usually play them. Extreme puts them exactly on the grid. Off leaves your own timing |
+| Rate | Detect finds the tempo and the bars, or type the tempo. Other ways to count, beats in a bar, and where beat 1 is |
+| Pacing | Quantize moves the strums, and a second press takes it back. Timing and Loudness bring them to where and how loud you usually play them. Extreme puts them exactly on the grid |
 | Cleaning | Noise (hiss, static, hum), Clicks, and Peaks |
 | Song | The take plays in its place in the song, or goes to the Playlist as a WAV |
 

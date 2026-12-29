@@ -160,8 +160,8 @@ std::shared_ptr<Sound> soundOf (std::shared_ptr<const AudioData> a)
 {
     auto s = std::make_shared<Sound>();
     s->recorded = s->clean = s->paced = std::move (a);
-    s->line = s->takeBegins = 0.25;
-    s->bpm = 120.0;
+    s->takeBegins = 0.25;
+    s->steady = s->played = { 0.25, 0.5, {}, 0 };
     return s;
 }
 
@@ -380,11 +380,11 @@ void workshop()
     if (first == nullptr || ! first->sure)
         return;
     const auto before = [&] { std::vector<double> x; for (const auto& m : first->correction.moves) x.push_back (m.from); return x; }();
-    const auto [was, wasMost] = strayed (before, 110.0, first->sound->line);
-    const auto [is, isMost] = strayed (first->strums, 110.0, first->sound->line);
+    const auto [was, wasMost] = strayed (before, 110.0, first->sound->steady.line);
+    const auto [is, isMost] = strayed (first->strums, 110.0, first->sound->steady.line);
     check (is < 0.6 * was, "strums are closer to the beat: %.0f instead of %.0f ms in the middle, %.0f instead of %.0f for nine of ten", is, was, isMost, wasMost);
     const int inBar = first->beatsInBar;
-    check (first->strums.front() - first->sound->line > -0.02 && first->strums.front() - first->sound->line < inBar * 60.0 / 110.0, "its first bar begins at or before the first strum");
+    check (first->strums.front() - first->sound->steady.line > -0.02 && first->strums.front() - first->sound->steady.line < inBar * 60.0 / 110.0, "its first bar begins at or before the first strum");
 
     auto timed = [&] (const Order& x)
     {
@@ -403,7 +403,7 @@ void workshop()
     o.timing = 1.0f;
     o.extreme = true;
     timed (o);
-    const auto [ex, exMost] = strayed (w.outcome()->strums, 110.0, w.outcome()->sound->line);
+    const auto [ex, exMost] = strayed (w.outcome()->strums, 110.0, w.outcome()->sound->steady.line);
     check (exMost < 1.5, "extreme: every strum on the grid (%.1f, %.1f ms)", ex, exMost);
     o.extreme = false;
     o.amounts.noise = 0.5f;
@@ -414,7 +414,7 @@ void workshop()
     // Cutting: the count stays, whichever way it gets there.
     const Count count { first->analysis, first->reading, first->beatsInBar, first->firstBar, true };
     const double beat = 60.0 / first->analysis->readings[(size_t) first->reading].bpm();
-    const auto barOf = [&] (const Outcome& x) { return std::remainder (x.sound->line, inBar * 60.0 / x.correction.bpm); };
+    const auto barOf = [&] (const Outcome& x) { return std::remainder (x.sound->steady.line, inBar * 60.0 / x.correction.bpm); };
     Cuts tail = o.cuts;
     tail.remove ((int) (0.6 * recording->frames), recording->frames);
     const auto kept = carried (count, o.cuts, tail, rate);
@@ -438,7 +438,7 @@ void workshop()
     t.known = carried (count, o.cuts, stumbling, rate);
     timed (t);
     const auto after = w.outcome();
-    const auto [on, onMost] = strayed (after->strums, 110.0, after->sound->line);
+    const auto [on, onMost] = strayed (after->strums, 110.0, after->sound->steady.line);
     check (after->sure && onMost < 12.0, "after a join off the beat, what follows is brought back onto the beat (%.0f, %.0f ms)", on, onMost);
 
     // Without the song: its own tempo. A wrong song tempo must not matter.
@@ -447,7 +447,7 @@ void workshop()
     check (! w.outcome()->analysis->fitsSong && std::abs (w.outcome()->correction.bpm - 110.0) < 1.0, "a song at another tempo doesn't confuse it (%.2f)", w.outcome()->correction.bpm);
     o.fitBpm = 114.0;
     timed (o);
-    check (std::abs (w.outcome()->correction.bpm - 114.0) < 1.0e-6 && strayed (w.outcome()->strums, 114.0, w.outcome()->sound->line).first < 5.0, "fitted to 114 (%.0f ms)", strayed (w.outcome()->strums, 114.0, w.outcome()->sound->line).first);
+    check (std::abs (w.outcome()->correction.bpm - 114.0) < 1.0e-6 && strayed (w.outcome()->strums, 114.0, w.outcome()->sound->steady.line).first < 5.0, "fitted to 114 (%.0f ms)", strayed (w.outcome()->strums, 114.0, w.outcome()->sound->steady.line).first);
     o.fitBpm = 0.0;
 
     // Orders in quick succession: only the last one counts, and nothing gets stuck.

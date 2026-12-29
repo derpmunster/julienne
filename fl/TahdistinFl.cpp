@@ -287,7 +287,7 @@ private:
     }
 
     //==============================================================================
-    static constexpr const char* paramNames[] { "Pacing", "Timing", "Loudness", "Extreme", "Noise", "Clicks", "Peaks", "Play with song" };
+    static constexpr const char* paramNames[] { "Quantize", "Timing", "Loudness", "Extreme", "Noise", "Clicks", "Peaks", "Play with song" };
     static_assert (std::size (paramNames) == settingCount);
     static bool isParam (int index) { return index >= 0 && index < settingCount; }
     static bool isSwitch (int index) { return index == settingOn || index == settingExtreme || index == settingWithSong; }

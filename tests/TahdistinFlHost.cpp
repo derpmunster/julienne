@@ -121,6 +121,25 @@ struct Project
 };
 
 #ifdef _WIN32
+/** How many beats of the song have a strum of the take on them. */
+int strumsOnBeats (const std::vector<float>& played, double firstBeat, int beats, double bpm)
+{
+    int on = 0;
+    for (int b = 0; b < beats; ++b)
+    {
+        auto level = [&] (double from, double to)
+        {
+            double sum = 1.0e-9;
+            for (size_t i = (size_t) (from * rate) * 2; i < (size_t) (to * rate) * 2; ++i)
+                sum += (double) played[i] * played[i];
+            return sum / (to - from);
+        };
+        const double t = (firstBeat + b) * 60.0 / bpm;
+        on += level (t, t + 0.025) > 1.3 * level (t - 0.03, t - 0.008);
+    }
+    return on;
+}
+
 void testWindow (Host& host, const char* picture)
 {
     std::puts ("Window");
@@ -151,13 +170,31 @@ void testWindow (Host& host, const char* picture)
         SendMessageW (window, WM_LBUTTONUP, 0, at);
         pump (50);
     };
+    // The take was recorded with the song, from beat 8 on.
+    auto finish = [&]
+    {
+        plug->Dispatcher (FPD_ProcessMode, 0, PM_IsRendering);      // it waits until the take is ready
+        run (host, nullptr, 0.0, 0.01, false, 110.0);
+        plug->Dispatcher (FPD_ProcessMode, 0, 0);
+        pump (200);
+    };
+    host.params.clear();
+    click (421, 464);
+    check (host.params.count (0) == 0 && plug->ProcessParam (0, 0, REC_GetValue) == 0, "there is nothing to quantize before the beat is known");
+    click (89, 513);                                // Detect
+    finish();
+    check (plug->ProcessParam (0, 0, REC_GetValue) == 0, "Detect moves nothing");
+    click (421, 464);
+    check (host.params[0] == 65536 && host.hint == "Quantize: On", "Quantize is a click, and FL hears of it (%s)", host.hint.c_str());
+    finish();
+    plug->Dispatcher (FPD_SetPlaying, 0, 1);
+    host.beat = 8.0;
+    const int onBeat = strumsOnBeats (run (host, nullptr, 0.0, 12.0, true, 110.0), 4.0, 16, 110.0);
+    plug->Dispatcher (FPD_SetPlaying, 0, 0);
+    check (onBeat >= 12, "%d of 16 beats of the song have a strum on them", onBeat);
     if (picture != nullptr)
         savePicture (window, picture);
 
-    host.params.clear();
-    click (421, 464);
-    check (host.params[0] == 0 && host.hint == "Pacing: Off", "Pacing goes off with a click, and FL hears of it (%s)", host.hint.c_str());
-    click (421, 464);
     click (873, 49);
     std::error_code e;
     check (! host.clip.empty() && std::filesystem::file_size (host.clip, e) > 100000, "the take goes to the Playlist: %s", host.clip.c_str());
@@ -251,28 +288,17 @@ int main (int argc, char** argv)
         off = std::max (off, std::abs (played[i] - alsoPlayed[i]));
     check (off < 0.02f, "in the same place if FL counts ticks where its header says beats (%.4f)", off);
 
-    // Strums of the corrected take lie on the song's beats.
-    int onBeat = 0, beats = 0;
-    for (double b = 4.0; b < 20.0; b += 1.0, ++beats)
-    {
-        auto level = [&] (double from, double to)
-        {
-            double sum = 1.0e-9;
-            for (size_t i = (size_t) (from * rate) * 2; i < (size_t) (to * rate) * 2; ++i)
-                sum += (double) played[i] * played[i];
-            return sum / (to - from);
-        };
-        const double t = b * 60.0 / 110.0;
-        onBeat += level (t, t + 0.025) > 1.3 * level (t - 0.03, t - 0.008);
-    }
-    check (onBeat >= beats * 3 / 4, "%d of %d beats of the song have a strum on them", onBeat, beats);
+    float changed = 0.0f;
+    for (size_t i = 88200; i < played.size(); ++i)
+        changed = std::max (changed, std::abs (played[i] - made.audio.at (0, (int) (i / 2))));
+    check (changed < 0.01f && plug->ProcessParam (0, 0, REC_GetValue) == 0, "and as it came in: nothing is moved by itself (%.4f)", changed);
 
     //==============================================================================
     std::puts ("Settings");
     plug->ProcessParam (1, 16384, REC_UpdateValue | REC_ShowHint);
     check (plug->ProcessParam (1, 0, REC_GetValue) == 16384 && nameOf (FPN_Param, 1) == "Timing" && nameOf (FPN_ParamValue, 1, 16384) == "25 %" && host.hint == "Timing: 25 %", "can be automated: %s", host.hint.c_str());
     plug->ProcessParam (0, 0, REC_UpdateValue | REC_ShowHint);
-    check (host.hint == "Pacing: Off" && nameOf (FPN_ParamValue, 0, 65536) == "On", "Pacing is a switch");
+    check (host.hint == "Quantize: Off" && nameOf (FPN_ParamValue, 0, 65536) == "On", "Quantize is a switch");
     plug->ProcessParam (0, 65536, REC_UpdateValue);
     pump (200);
     check (nameOf (FPN_Param, 8).empty() && plug->ProcessParam (8, 1, REC_UpdateValue) == 0, "nothing beyond the last one");

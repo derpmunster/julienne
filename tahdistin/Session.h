@@ -103,7 +103,19 @@ public:
     bool knowsNoise() const noexcept { return now.silence.known(); }
 
     //==============================================================================
-    // The beat
+    // The beat. A take stays as it came in until somebody asks for more.
+    /** Looks for the tempo and the bars. Nothing is moved by that. */
+    void detect();
+    bool isDetected() const noexcept { return now.listens; }
+    /** Moves the strums, or lets them be where they were played. The count is taken as it is, sure or not; when it is
+        changed afterwards, the strums go back until this is asked for again. */
+    void quantize (bool);
+    bool isQuantized() const { return isOn (settingOn) && now.source != nullptr && (! isShown() || shown->sure); }
+    bool canQuantize() const { return isShown() && ! shown->preliminary && ! shown->correction.moves.empty(); }
+    /** The beats of what is heard. */
+    const Pulse& pulse() const { return steady() ? shown->sound->steady : shown->sound->played; }
+    /** 0 = whatever is found. */
+    int beatsInBar() const noexcept { return now.beatsInBar; }
     void chooseReading (int);
     void setBpm (double);                           // looks for the beat again, at about this tempo. 0 = without a hint
     void setBeatsInBar (int);
@@ -178,10 +190,12 @@ private:
         clean::Silence silence;
         double songBpm = 0.0, askedBpm = 0.0, fitBpm = 0.0;
         int reading = 0, beatsInBar = 0, barLater = 0;
-        bool confirmed = false;
+        bool listens = false, confirmed = false;
+        bool evenBars = false;                      // up to 0.2.0 a take that wasn't paced lay on even bars all the same
         double startBeat = 0.0;
         bool placedByHand = false;
         std::shared_ptr<const Analysis> known;      // only if it is about exactly these cuts
+        float on = 0.0f, amounts[3] {};             // these settings as they were
     };
 
     void handleAsyncUpdate() override;
@@ -189,6 +203,9 @@ private:
     void use (std::shared_ptr<const Source>);
     void arrive (std::shared_ptr<const Source>, const juce::String& problem, int ticket);
     Count count() const;
+    bool steady() const { return isOn (settingOn) || now.evenBars; }
+    void note();
+    void askAgain();
     void remember();
     void travel (std::vector<Moment>& from, std::vector<Moment>& to);
     template <typename Change> void cut (Selection, Change);

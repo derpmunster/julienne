@@ -22,14 +22,26 @@
 namespace julienne::tahdistin
 {
 
+/** The beats of a take. Beat 0 begins the bar that the take begins in, and there is one before and after every other. */
+struct Pulse
+{
+    double line = 0.0;                              // seconds, where beat 0 is
+    double beat = 0.0;                              // seconds from one to the next. 0 = no beat was found
+    std::vector<double> played;                     // where they are if they aren't steady: the first of them is beat `first`
+    int first = 0;
+
+    double timeOf (double n) const noexcept;
+    double beatAt (double seconds) const noexcept;
+};
+
 /** What there is to play. All three have the same length of silence before the take. */
 struct Sound
 {
     std::shared_ptr<const AudioData> recorded;      // with the cuts, and nothing else done to it
     std::shared_ptr<const AudioData> clean;         // cleaned, but played as it was played
     std::shared_ptr<const AudioData> paced;         // and with its timing and loudness corrected
-    double line = 0.0;                              // seconds: the bar that the take begins in begins here
-    double bpm = 0.0;                               // 0 = no beat was found
+    Pulse steady;                                   // of the paced version
+    Pulse played;                                   // of the others, as the player kept it
     double beatsInBar = 4.0;
     double takeBegins = 0.0;                        // seconds
 };
@@ -58,8 +70,9 @@ public:
     //==============================================================================
     // From the window
     std::atomic<Version> version { Version::paced };
+    std::atomic<bool> steady { true };              // which of the two pulses counts; compared with the paced version, the recording has its beats
     std::atomic<bool> withSong { true };
-    std::atomic<double> startBeat { 0.0 };          // of the song, where Sound::line is played
+    std::atomic<double> startBeat { 0.0 };          // of the song, where the line of the pulse is played
     std::atomic<bool> click { false };              // only while listening here, never in the song
 
     /** Listening without the song. */
@@ -109,7 +122,7 @@ private:
     static const AudioData* audioOf (const Head&);
     static void add (Head&, float* out, int frames, double speed, float target, float step);
     void take (const float* in, int frames, const SongTime&);
-    void clicks (float* out, int frames, const Sound&, double seconds);
+    void clicks (float* out, int frames, const Pulse&, double beatsInBar, double seconds);
     const Sound* hold();
 
     std::mutex lock;                                // never taken by process()

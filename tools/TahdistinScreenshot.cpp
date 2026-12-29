@@ -2,7 +2,7 @@
   ==============================================================================
     Tahdistin - TahdistinScreenshot.cpp
 
-    tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|level|-] [app]
+    tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [loaded|off|compare|record|level|-] [app]
   ==============================================================================
 */
 #include "../tahdistin/Window.h"
@@ -13,7 +13,7 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::puts ("tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|level|-] [app]");
+        std::puts ("tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [loaded|off|compare|record|level|-] [app]");
         return 1;
     }
     const juce::ScopedJuceInitialiser_GUI juceInit;
@@ -21,15 +21,27 @@ int main (int argc, char** argv)
     auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
     auto range = [&] (int i) { const juce::String t = argc > i ? argv[i] : ""; return std::pair (t.upToFirstOccurrenceOf ("-", false, false).getDoubleValue(), t.fromFirstOccurrenceOf ("-", false, false).getDoubleValue()); };
 
+    const juce::String mode = argc > 7 ? argv[7] : "";          // loaded: as it came in; off: detected, not quantized
     Session session;
     if (argc > 4)
         session.setSongBpm (std::atof (argv[4]));
     if (argc > 2 && *argv[2] != 0)
     {
         session.load (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[2])));
-        while (session.isWorking())
-            pump (10);
-        pump (30);
+        auto settle = [&]
+        {
+            while (session.isWorking())
+                pump (10);
+            pump (30);
+        };
+        settle();
+        if (mode != "loaded")
+        {
+            session.detect();
+            settle();
+            session.quantize (mode != "off");
+            settle();
+        }
     }
     HostTools tools;
     if (argc > 8 && juce::String (argv[8]) == "app")
@@ -41,9 +53,6 @@ int main (int argc, char** argv)
     Window window (session, tools);
     session.onChange = [&] { window.refresh(); };
 
-    const juce::String mode = argc > 7 ? argv[7] : "";
-    if (mode == "off")
-        session.set (settingOn, 0.0f);
     if (mode == "compare")
         session.setCompare (true);
     if (mode == "record")
