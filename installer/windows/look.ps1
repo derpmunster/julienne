@@ -23,6 +23,11 @@ Press '%n'; Shot; Press '%a'; Press '%n'; Shot       # license, components
 Press '%n'; Shot; Press '%n'; Shot                   # FL Studio, ready
 Press '%i'; Start-Sleep 10; Shot                     # finished
 Press '%f'; Start-Sleep 6; Shot
-"program after Setup: $(@(Get-Process Tahdistin -ErrorAction SilentlyContinue).Count)"
+"program after Setup: $(@(Get-ChildItem setup-*.png | ForEach-Object {
+    $m = New-Object IO.MemoryStream; $i = [Drawing.Image]::FromFile($_.FullName); $i.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
+    $t = [Convert]::ToBase64String($m.ToArray())
+    for ($k = 0; $k -lt $t.Length; $k += 4000) { "PIC $($_.BaseName) $($t.Substring($k, [Math]::Min(4000, $t.Length - $k)))" }
+}
+Get-Process Tahdistin -ErrorAction SilentlyContinue).Count)"
 Get-Process Tahdistin -ErrorAction SilentlyContinue | Stop-Process -Force
 exit 0
