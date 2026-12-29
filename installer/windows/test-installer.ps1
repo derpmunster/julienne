@@ -135,6 +135,11 @@ if ($HasApp) {
     $program = (Open)[-1]
     $program.CloseMainWindow() | Out-Null
     Check ($program.WaitForExit(10000)) 'the new one closes too'
+    # Windows, or a virus scanner, may hold the program for a moment after it was closed.
+    $holding = "$env:RUNNER_TEMP\holding"
+    $holder = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', "`"`$f = [IO.File]::Open('$exe', 'Open', 'Read', 'Read'); Set-Content '$holding' 1; Start-Sleep 2; `$f.Close()`""
+    for ($k = 0; $k -lt 120 -and -not (Test-Path $holding); $k++) { Start-Sleep -Milliseconds 250 }
+    Check ((Test-Path $holding) -and -not $holder.HasExited) 'something still holds it for two seconds'
     Check ((Remove-Plugin) -eq 0) 'removes itself'
     CheckNothing
     Check ((Test-Path $kept) -and (Get-Item $kept).Length -ge $size) 'the latest take is still there'
