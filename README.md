@@ -71,6 +71,8 @@ Needs CMake 3.25 and a C++20 compiler; JUCE and the FL SDK headers are downloade
 
 `tahdistin_app_host Tahdistin.exe` starts, uses and closes the finished program. It isn't among the tests, because it writes where Tahdistin keeps its latest take.
 
+`tahdistin_card_tests` lets it record and play through a sound card whose output comes back in through its input. The workflow [Tahdistin with a sound card](.github/workflows/sound-card.yml) does both on one of GitHub's Windows machines, with a virtual cable. It is started by hand, because it needs a download from the cable's maker.
+
 One more test plays real drummers. It needs a folder of the [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (CC BY 4.0), which has recordings together with what was played:
 
 ```

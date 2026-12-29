@@ -45,6 +45,8 @@ struct Desk
     int scans = 0, opened = 0;
     bool taken = false;                                         // another program has them for itself
     std::atomic<bool> pulled { false };                         // the one that is open
+    std::atomic<bool> stuck { false };                          // it says nothing any more, without telling anybody
+    std::atomic<int> gaps { 1 };                                // that Windows has counted
     bool byHand = false;                                        // the test calls turn(), no thread does
 };
 
@@ -69,6 +71,7 @@ public:
     juce::BigInteger getActiveInputChannels() const override { return input ? channels : juce::BigInteger(); }
     int getOutputLatencyInSamples() override { return 0; }
     int getInputLatencyInSamples() override { return 0; }
+    int getXRunCount() const noexcept override { return desk.gaps; }
 
     juce::String open (const juce::BigInteger& ins, const juce::BigInteger& outs, double, int) override
     {
@@ -103,10 +106,16 @@ public:
         if (! desk.byHand)
             clock = std::thread ([this]
             {
-                while (callback != nullptr && ! desk.pulled)
+                auto before = std::chrono::steady_clock::now();
+                for (double due = 1.0; callback != nullptr && ! desk.pulled;)
                 {
-                    turn();
-                    std::this_thread::sleep_for (std::chrono::microseconds ((int) (1.0e5 * frames / rate())));
+                    for (; due >= 1.0 && callback != nullptr && ! desk.pulled; due -= 1.0)
+                        turn();
+                    std::this_thread::sleep_for (std::chrono::milliseconds (1));        // on Windows it may be 16
+                    const auto now = std::chrono::steady_clock::now();
+                    // After a busy machine has stood still, it doesn't pour in everything at once.
+                    due += 10.0 * rate() / frames * std::min (0.05, std::chrono::duration<double> (now - before).count());
+                    before = now;
                 }
             });
     }
@@ -131,6 +140,8 @@ public:
 
     void turn()
     {
+        if (desk.stuck)
+            return;
         float in[2][frames] {}, out[2][frames] {};
         const float* ins[2];
         float* outs[2];
@@ -426,7 +437,13 @@ void testTheSoundCard (const juce::File& folder)
     std::swap (desk.inputs.getReference (0), desk.inputs.getReference (1));
     app->record (3.0);
     check (desk.lastOpened == "Guitar box" && app->session().source()->audio->channels == 1 && isWhatWasPlayed (*app->session().source()->audio, desk.played, 1), "only the second input of the guitar box");
-    check (app->session().problem().isEmpty(), "quiet, but not silent");
+    check (app->session().problem().contains ("Nothing came in from Guitar box"), "where nothing is plugged in, and that is told: %s", app->session().problem().toRawUTF8());
+    card.close();
+    desk.byHand = true;
+    app->press ('r');
+    app->press (juce::KeyPress::spaceKey);
+    check (! app->session().isRecording() && app->session().source()->name == "Recording 1" && app->session().problem().isEmpty(), "a slip of the finger is nothing to talk about");
+    desk.byHand = false;
     app->press (juce::KeyPress::spaceKey);
     check (desk.lastOpened == "Headphones" && desk.openOutputs == 1, "the headphones");
     until ([&] { return app->session().player.position() > 0.5; });
@@ -479,6 +496,19 @@ void testTheSoundCard (const juce::File& folder)
     check (ended && app->session().problem().contains ("changed in Windows"), "another sample rate ends it: %s", app->session().problem().toRawUTF8());
     check (app->session().source()->audio->sampleRate == 48000.0 && isWhatWasPlayed (*app->session().source()->audio, desk.played, 0), "with the take up to there at the old one");
     pump (300);
+    app->press ('r');
+    until ([&] { return app->session().recordedSeconds() > 3.0; });
+    check (app->session().problem().isEmpty(), "it records again");
+    ++desk.gaps;
+    app->press (juce::KeyPress::spaceKey);
+    check (app->settle() && app->session().problem().contains ("may be missing"), "a gap is told: %s", app->session().problem().toRawUTF8());
+    app->press ('r');
+    until ([&] { return app->session().recordedSeconds() > 3.0; });
+    desk.stuck = true;
+    const bool noticed = until ([&] { return ! app->session().isRecording(); }, 3000) && app->settle();
+    check (noticed && app->session().problem().contains ("Guitar box stopped"), "a device that stops without a word: %s", app->session().problem().toRawUTF8());
+    check (app->session().source()->audio->frames > 3 * 44100 && desk.openInputs == 0, "with the take up to there, too");
+    desk.stuck = false;
     desk.taken = true;
     app->press ('r');
     check (! app->session().isRecording() && app->session().problem().contains ("can't be opened"), "used by another program: %s", app->session().problem().toRawUTF8());

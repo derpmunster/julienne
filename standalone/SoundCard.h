@@ -3,8 +3,7 @@
     Tahdistin - SoundCard.h
 
     What FL Studio's mixer is for the plugin: brings the guitar in and takes the
-    sound out. It goes through Windows' own sound (WASAPI, shared), so other
-    programs can be heard at the same time.
+    sound out.
 
     Only one side is open at a time, the input to record and the output to
     listen, and soon after that neither. So nothing that comes in can get out
@@ -55,8 +54,8 @@ public:
     bool isOpen (Side s) const noexcept { return device != nullptr && side == s; }
     /** Keeps the input open to show how loud it is, until it is turned off again. */
     juce::String watch (bool);
-    /** After a recording: what to say if it is silent, or nothing. */
-    juce::String whySilent() const;
+    /** After a recording: what to say if it is silent or has gaps, or nothing. */
+    juce::String whatIsMissing() const;
     void close();
 
     /** The device is gone, or Windows changed it, in the middle of a recording. It has ended by now. */
@@ -86,10 +85,12 @@ private:
     int channel = 0;                                // it was opened with
     bool watching = false;
     std::atomic<bool> closing { false }, interrupted { false };
-    juce::uint32 lastNeeded = 0;
+    juce::uint32 lastNeeded = 0, lastTurned = 0;    // ms
+    int seenTurns = 0, firstGaps = -1;
 
     float block[2 * blockFrames] {};
     std::atomic<float> loudest { 0.0f };            // that came in since open()
+    std::atomic<int> turns { 0 };                   // of the audio thread
 };
 
 } // namespace julienne::tahdistin
