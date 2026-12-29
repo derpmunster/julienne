@@ -1,5 +1,6 @@
 ; What the Setup files of all plugins here have in common. Julienne.iss and Tahdistin.iss say which
-; plugin it is, and are what ISCC builds.
+; plugin it is, and are what ISCC builds. With WithApp there is also a program of its own, and the user ticks
+; which of the two to install.
 
 #ifndef AppVersion
   #error Give the version: /DAppVersion=0.1.0
@@ -49,11 +50,28 @@ WizardSmallImageFile=..\art\{#PluginArt}wizard-small.png
 OutputBaseFilename={#OutputName}
 OutputDir=.
 SetupLogging=yes
+#ifdef WithApp
+ShowComponentSizes=no
+
+[Types]
+Name: "custom"; Description: "What you tick"; Flags: iscustom
+
+[Components]
+Name: "app"; Description: "The {#PluginName} app, which works without FL Studio"; Types: custom
+Name: "plugin"; Description: "The plugin for FL Studio"; Types: custom
+#endif
 
 [Messages]
 SetupWindowTitle={#PluginName} {#AppVersion}
 WelcomeLabel1={#PluginName} {#AppVersion}
+#ifdef WithApp
+WizardSelectComponents=What to install
+SelectComponentsDesc=The app, the plugin for FL Studio, or both?
+SelectComponentsLabel2=Both do the same with a take. The app records from your sound card, and the plugin works inside FL Studio. You can run this again later to add the other one.
+WelcomeLabel2={#PluginWhat}%n%nYou can install it as an app of its own, as a plugin for FL Studio, or both. An older {#PluginName} is replaced. Your takes and projects stay as they are.%n%nClose {#PluginName} and FL Studio before you go on.
+#else
 WelcomeLabel2={#PluginWhat}%n%nThis puts it where FL Studio looks for its plugins. An older {#PluginName} is replaced, also one that you copied there by hand. Your projects stay as they are.%n%nClose FL Studio before you go on.
+#endif
 FinishedHeadingLabel={#PluginName} is ready
 FinishedLabelNoIcons=In FL Studio, open Options, Manage plugins, and click Find installed plugins. {#PluginName} is then among the {#PluginKind}.
 FinishedLabel=In FL Studio, open Options, Manage plugins, and click Find installed plugins. {#PluginName} is then among the {#PluginKind}.
@@ -65,16 +83,31 @@ Source: "{#Files}\{#PluginName}\*"; DestDir: "{code:FlTarget|{#Slot}}"; Check: U
 #endsub
 #define Slot
 #for {Slot = 0; Slot < FlSlots; Slot++} FlFile
+#ifdef WithApp
+Source: "{#Files}\app\{#PluginName}.exe"; DestDir: "{app}"; Components: app; Flags: ignoreversion
+#endif
 Source: "..\art\{#PluginName}.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\docs\{#PluginName} Users Guide.pdf"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; DestName: "THIRD_PARTY_NOTICES.txt"; Flags: ignoreversion
 
 [Icons]
+#ifdef WithApp
+Name: "{autoprograms}\{#PluginName}"; Filename: "{app}\{#PluginName}.exe"; Components: app
+#endif
 Name: "{autoprograms}\{#PluginName} User's Guide"; Filename: "{app}\{#PluginName} Users Guide.pdf"
 
 [Run]
-Filename: "{app}\{#PluginName} Users Guide.pdf"; Description: "Open the user's guide"; Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist
+#ifdef WithApp
+; Not with Setup's administrator rights: Windows lets nobody drop a file on such a program.
+Filename: "{app}\{#PluginName}.exe"; Description: "Open {#PluginName}"; Components: app; Flags: postinstall nowait skipifsilent runasoriginaluser
+; Not ticked by itself, or it would cover the program.
+Filename: "{app}\{#PluginName} Users Guide.pdf"; Description: "Open the user's guide"; Components: app; Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist unchecked
+  #define GuideFor "Components: not app; "
+#else
+  #define GuideFor ""
+#endif
+Filename: "{app}\{#PluginName} Users Guide.pdf"; Description: "Open the user's guide"; {#GuideFor}Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist
 
 [UninstallDelete]
 ; Setup leaves a folder that was there before it, so one made by hand would stay behind empty.
@@ -90,6 +123,15 @@ const
 var
   FlFolders: TStringList;       // every FL Studio found, without a backslash at the end
   FlPage: TInputOptionWizardPage;
+
+function PluginWanted: Boolean;
+begin
+#ifdef WithApp
+  Result := WizardIsComponentSelected('plugin');
+#else
+  Result := True;
+#endif
+end;
 
 procedure AddFl(Folder: String);
 begin
@@ -171,7 +213,7 @@ begin
     Text := 'No FL Studio was found. Click "Another folder" and choose the one it is installed in.'
   else
     Text := 'Each version of FL Studio has its own folder. After you install a new one, run this again.';
-  FlPage := CreateInputOptionPage(wpLicense, 'FL Studio', 'Which FL Studio gets the plugin?', Text, False, True);
+  FlPage := CreateInputOptionPage(wpSelectComponents, 'FL Studio', 'Which FL Studio gets the plugin?', Text, False, True);
   Button := TNewButton.Create(FlPage);
   Button.Parent := FlPage.Surface;
   Button.Caption := '&Another folder...';
@@ -181,11 +223,17 @@ begin
   Button.OnClick := @AddFlByHand;
   FlPage.CheckListBox.Height := Button.Top - ScaleY(8) - FlPage.CheckListBox.Top;
   ShowFl(0);
+#ifdef WithApp
+  WizardForm.ComponentsDiskSpaceLabel.Visible := False;
+  { Without an FL Studio the plugin is there to be ticked, but not by itself. }
+  if (FlFolders.Count = 0) and (ExpandConstant('{param:COMPONENTS}') = '') then
+    WizardSelectComponents('!plugin');
+#endif
 end;
 
 function UseFl(Slot: Integer): Boolean;
 begin
-  Result := (Slot < FlFolders.Count) and FlPage.Values[Slot];
+  Result := PluginWanted and (Slot < FlFolders.Count) and FlPage.Values[Slot];
 end;
 
 function FlTarget(Slot: String): String;
@@ -202,7 +250,7 @@ end;
 { One FL Studio needs no question. }
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = FlPage.ID) and (FlFolders.Count = 1);
+  Result := (PageID = FlPage.ID) and ((FlFolders.Count = 1) or not PluginWanted);
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -210,6 +258,13 @@ var
   I: Integer;
 begin
   Result := True;
+#ifdef WithApp
+  if (CurPageID = wpSelectComponents) and (WizardSelectedComponents(False) = '') then
+  begin
+    SuppressibleMsgBox('Tick the app, the plugin, or both.', mbInformation, MB_OK, IDOK);
+    Result := False;
+  end;
+#endif
   if CurPageID <> FlPage.ID then
     Exit;
   Result := False;
@@ -245,12 +300,65 @@ begin
     Result := Result or (UseFl(I) and InUse(FlTarget(IntToStr(I)) + '\{#PluginName}_x64.dll'));
 end;
 
+#ifdef WithApp
+{ The same for the program while it runs. }
+function AppInUse: Boolean;
+begin
+  Result := InUse(ExpandConstant('{app}\{#PluginName}.exe'));
+end;
+
+{ Windows found the program open, and the user let Setup close it, which happens right after CurStepChanged. }
+function AppGetsClosed: Boolean;
+begin
+  Result := WizardForm.PreparingYesRadio.Visible and WizardForm.PreparingYesRadio.Checked;
+  Log(Format('Closing it: asked %d, yes %d', [Ord(WizardForm.PreparingYesRadio.Visible), Ord(WizardForm.PreparingYesRadio.Checked)]));
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while Result and AppInUse do
+    Result := SuppressibleMsgBox('{#PluginName} is open. Close it and choose Retry. Your latest take is kept.',
+                                 mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+end;
+
+{ The page before installing: what was ticked, without the "setup type" that nobody chose. }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := MemoComponentsInfo;
+end;
+
+{ What to do next depends on what was installed. }
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Text: String;
+begin
+  if CurPageID <> wpFinished then
+    Exit;
+  if WizardIsComponentSelected('app') then
+    Text := '{#PluginName} is in the Start menu.';
+  if PluginWanted then
+  begin
+    if Text <> '' then
+      Text := Text + #13#10#13#10;
+    Text := Text + 'For the plugin, open Options, Manage plugins in FL Studio, and click Find installed plugins. {#PluginName} is then among the {#PluginKind}.';
+  end;
+  WizardForm.FinishedLabel.Caption := Text;
+end;
+#endif
+
 { Before anything is changed: all files must be free, or nothing is installed at all. Setup has
   by now offered to close the programs that Windows knows are using them. }
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssInstall then
     Exit;
+#ifdef WithApp
+  while WizardIsComponentSelected('app') and AppInUse and not AppGetsClosed do
+    if SuppressibleMsgBox('{#PluginName} is open. Close it and choose Retry. Your latest take is kept.',
+                          mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+      Abort;
+#endif
   while AnythingInUse do
     if SuppressibleMsgBox('{#PluginName} is open in FL Studio. Save your project, close FL Studio, and choose Retry.',
                           mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then

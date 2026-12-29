@@ -81,6 +81,8 @@ jobs:
             cp -R "$(dirname "$(find build/release -name "${name}_x64.dll")")" "dist-$name/$name"
             rm -f "dist-$name/$name/"*.lib "dist-$name/$name/"*.exp
           done
+          mkdir dist-Tahdistin/app
+          cp build/release/app/Tahdistin.exe dist-Tahdistin/app/
           cp LICENSE.txt THIRD_PARTY_NOTICES.md installer/windows/README.txt "docs/Julienne Users Guide.pdf" dist-Julienne/
           (cd dist-Julienne && 7z a -tzip -r ../Julienne-Windows-x64.zip . > /dev/null)
           7z l Julienne-Windows-x64.zip
@@ -99,8 +101,8 @@ jobs:
             "VERSION_$name=$version" >> $env:GITHUB_ENV
             & $iscc /Qp "/DAppVersion=$version" "/DFiles=$PWD\dist-$name" "/O$PWD" "installer\windows\$name.iss"
             if ($LASTEXITCODE) { exit 1 }
-            # The same with a lower number, for testing an update.
-            & $iscc /Qp /DAppVersion=0.0.1 "/DOutputName=older-$name" "/DFiles=$PWD\dist-$name" "/O$PWD" "installer\windows\$name.iss"
+            # The same with a lower number, for testing an update. Tahdistin's has the plugin alone, as up to 0.1.2.
+            & $iscc /Qp /DWithoutApp /DAppVersion=0.0.1 "/DOutputName=older-$name" "/DFiles=$PWD\dist-$name" "/O$PWD" "installer\windows\$name.iss"
             if ($LASTEXITCODE) { exit 1 }
           }
 
@@ -111,7 +113,7 @@ jobs:
           foreach ($p in @(@('Julienne', 'Generators', $env:VERSION_Julienne), @('Tahdistin', 'Effects', $env:VERSION_Tahdistin))) {
             $name = $p[0]
             $fl = (Get-ChildItem build -Recurse -Filter "$($name.ToLower())_fl_host.exe" | Select-Object -First 1).FullName
-            installer\windows\test-installer.ps1 -Name $name -Kind $p[1] -Setup "$PWD\$name-Windows-x64-Setup.exe" -OldSetup "$PWD\older-$name.exe" -Version $p[2] -FlHost $fl
+            installer\windows\test-installer.ps1 -Name $name -Kind $p[1] -Setup "$PWD\$name-Windows-x64-Setup.exe" -OldSetup "$PWD\older-$name.exe" -Version $p[2] -FlHost $fl -HasApp:($name -eq 'Tahdistin')
             if ($LASTEXITCODE) { exit 1 }
           }
 
@@ -126,12 +128,6 @@ jobs:
             tahdistin-window.png
             tahdistin-app*.png
           compression-level: 0
-
-      # Not in the dev build before Setup can install it.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tahdistin-app
-          path: build/release/app/Tahdistin.exe
 
   # The plugin's own formats for these come later; the code has to work there from the start.
   others:
@@ -185,4 +181,4 @@ jobs:
         run: |
           gh release delete dev --yes --cleanup-tag || true
           gh release create dev Julienne-Windows-x64-Setup.exe Julienne-Windows-x64.zip Tahdistin-Windows-x64-Setup.exe window.png tahdistin-window.png --target "$GITHUB_SHA" --prerelease --title "Dev build of Julienne and Tahdistin" \
-            --notes "Test build (${GITHUB_SHA::7}) for FL Studio on Windows. Julienne slices samples, and Tahdistin edits recorded guitar takes. Each has its own Setup file; Julienne can also be copied by hand from the zip (see README.txt in it). Windows may warn about an unknown publisher, because they are not signed. The pictures are what their windows looked like in the test. Both are freeware: free to use for personal and commercial work."
+            --notes "Test build (${GITHUB_SHA::7}) for Windows. Julienne slices samples in FL Studio, and Tahdistin edits recorded guitar takes, in FL Studio or as an app of its own. Each has its own Setup file, and Tahdistin's asks which of the two to install; Julienne can also be copied by hand from the zip (see README.txt in it). Windows may warn about an unknown publisher, because they are not signed. The pictures are what their windows looked like in the test. Both are freeware: free to use for personal and commercial work."

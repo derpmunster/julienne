@@ -57,7 +57,7 @@ The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/)
 
 How well it hears strums and beats is measured in [guitar/README.md](guitar/README.md). It doesn't correct live playing.
 
-Tahdistin is also becoming a program of its own for Windows, for recording and editing takes without FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV. The installer doesn't have it yet.
+Tahdistin is also becoming a program of its own for Windows, for recording and editing takes without FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV. Setup asks whether to install the app, the plugin, or both. So far only the Setup file in the dev build does; the one on the page has the plugin alone.
 
 ## Build and test
 
