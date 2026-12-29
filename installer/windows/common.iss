@@ -274,8 +274,7 @@ begin
     SuppressibleMsgBox('Tick at least one FL Studio, or click "Another folder" to add yours.', mbInformation, MB_OK, IDOK);
 end;
 
-{ A plugin that is open in FL Studio can't be replaced. }
-function InUse(FileName: String): Boolean;
+function IsHeld(FileName: String): Boolean;
 var
   Stream: TFileStream;
 begin
@@ -287,8 +286,27 @@ begin
     Stream.Free;
   except
     Result := True;
-    Log('In use: ' + FileName);
   end;
+end;
+
+{ A plugin that is open in FL Studio can't be replaced. Windows, or a virus scanner, can hold a program for
+  a moment after it was closed, so what is only that gets five seconds to pass. }
+function InUse(FileName: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := IsHeld(FileName);
+  I := 0;
+  while Result and (I < 25) do
+  begin
+    Sleep(200);
+    Result := IsHeld(FileName);
+    I := I + 1;
+  end;
+  if Result then
+    Log('In use: ' + FileName)
+  else if I > 0 then
+    Log(Format('Free after %d ms: %s', [200 * I, FileName]));
 end;
 
 function AnythingInUse: Boolean;
@@ -354,7 +372,7 @@ begin
   if CurStep <> ssInstall then
     Exit;
 #ifdef WithApp
-  while WizardIsComponentSelected('app') and AppInUse and not AppGetsClosed do
+  while WizardIsComponentSelected('app') and not AppGetsClosed and AppInUse do
     if SuppressibleMsgBox('{#PluginName} is open. Close it and choose Retry. Your latest take is kept.',
                           mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
       Abort;
