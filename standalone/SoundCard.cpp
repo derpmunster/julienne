@@ -8,6 +8,8 @@ namespace
 
 // How long a side stays open when it isn't needed any more, because opening it again takes a moment.
 constexpr juce::uint32 inputRests = 1500, outputRests = 5000;       // ms
+constexpr int stuck = 1000, slowStart = 2000;                       // without a word from the device, and how much longer at first
+constexpr float silent = 0.003f;                                    // -50 dB, because an input without a guitar still hums and hisses
 
 constexpr const char* blocked = "Windows doesn't let programs use the microphone and other inputs. Allow it in Windows Settings, under Privacy, Microphone.";
 
@@ -117,6 +119,7 @@ juce::String SoundCard::open (Side s)
 
     lastNeeded = juce::Time::getMillisecondCounter();
     loudest = 0.0f;
+    firstGaps = -1;
     if (isOpen (s) && device->getName() == name && device->isPlaying() && (s == Side::output || channel == chosen.channel))
         return {};
     close();
@@ -151,6 +154,8 @@ bool SoundCard::start (Side s, juce::AudioIODevice& d)
         d.start (this);
     if (d.isPlaying())
     {
+        seenTurns = turns;
+        lastTurned = juce::Time::getMillisecondCounter() + slowStart;
         startTimer (100);
         return true;
     }
@@ -165,10 +170,13 @@ juce::String SoundCard::watch (bool on)
     return problem;
 }
 
-juce::String SoundCard::whySilent() const
+juce::String SoundCard::whatIsMissing() const
 {
-    if (loudest > 1.0e-5f)
-        return {};
+    if (loudest > silent)
+    {
+        const bool gaps = firstGaps >= 0 && device != nullptr && device->getXRunCount() > firstGaps;
+        return gaps ? "The computer was too busy for a moment. Short pieces of this take may be missing." : "";
+    }
     if (inputsAreBlocked())
         return blocked;
     return "Nothing came in from " + (device != nullptr ? device->getName() : juce::String ("the input")) + ". Is the right one chosen under Sound card, and turned up?";
@@ -236,9 +244,16 @@ void SoundCard::timerCallback()
 {
     if (device == nullptr)
         return stopTimer();
-    if (interrupted || ! device->isPlaying())
-        return lose();
     const juce::uint32 now = juce::Time::getMillisecondCounter();
+    if (const int t = turns; t != seenTurns)
+    {
+        seenTurns = t;
+        lastTurned = now;
+    }
+    if (interrupted || ! device->isPlaying() || (int) (now - lastTurned) > stuck)
+        return lose();
+    if (side == Side::input && firstGaps < 0)
+        firstGaps = device->getXRunCount();         // Windows counts the beginning as one
     if (side == Side::input ? watching || player.recording() == Player::Recording::on : player.isListening())
         lastNeeded = now;
     else if (now - lastNeeded > (side == Side::input ? inputRests : outputRests))
@@ -250,6 +265,7 @@ void SoundCard::timerCallback()
 void SoundCard::audioDeviceIOCallbackWithContext (const float* const* in, int ins, float* const* out, int outs, int frames, const juce::AudioIODeviceCallbackContext&)
 {
     const juce::ScopedNoDenormals quick;
+    ++turns;
     const float* const left = ins > 0 ? in[0] : nullptr;
     const float* const right = ins > 1 && in[1] != nullptr ? in[1] : left;
     for (int done = 0; done < frames; done += blockFrames)

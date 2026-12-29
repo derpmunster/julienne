@@ -8,6 +8,9 @@
   ==============================================================================
 */
 #include "Host.h"
+#include "WindowsSound.h"
+
+#include <cstdlib>
 
 #if JUCE_WINDOWS
  #define NOMINMAX
@@ -40,6 +43,32 @@ private:
     Window& window;
 };
 
+/** Keeps the proportions of what is inside. The bounds are those of the whole window with its title bar. */
+class Proportions final : public juce::ComponentBoundsConstrainer
+{
+public:
+    explicit Proportions (const juce::Component& w) : window (w)
+    {
+        setFixedAspectRatio ((double) Window::width / Window::height);
+        setSizeLimits (Window::width * 3 / 4, Window::height * 3 / 4, Window::width * 4, Window::height * 4);
+        setMinimumOnscreenAmounts (0x10000, 16, 24, 16);        // as every window: its title bar can always be reached
+    }
+
+    void checkBounds (juce::Rectangle<int>& bounds, const juce::Rectangle<int>& before, const juce::Rectangle<int>& limits, bool top, bool left, bool bottom, bool right) override
+    {
+        juce::BorderSize<int> frame;
+        if (const auto* const peer = window.getPeer())
+            if (const auto itsOwn = peer->getFrameSizeIfPresent())
+                frame = *itsOwn;
+        juce::Rectangle<int> inside = frame.subtractedFrom (bounds);
+        juce::ComponentBoundsConstrainer::checkBounds (inside, frame.subtractedFrom (before), frame.subtractedFrom (limits), top, left, bottom, right);
+        bounds = frame.addedTo (inside);
+    }
+
+private:
+    const juce::Component& window;
+};
+
 class Frame final : public juce::DocumentWindow
 {
 public:
@@ -48,8 +77,7 @@ public:
         setUsingNativeTitleBar (true);
         setContentNonOwned (&scaled, false);
         setResizable (true, false);
-        setResizeLimits (Window::width * 3 / 4, Window::height * 3 / 4, Window::width * 4, Window::height * 4);
-        getConstrainer()->setFixedAspectRatio ((double) Window::width / Window::height);
+        setConstrainer (&proportions);
         if (! restoreWindowStateFromString (host.settings().getValue ("window")))
         {
             float fits = 1.0f;
@@ -63,6 +91,7 @@ public:
     ~Frame() override
     {
         host.onChange = nullptr;
+        setConstrainer (nullptr);
         clearContentComponent();
     }
 
@@ -75,6 +104,7 @@ private:
     Host& host;
     Window window;
     Scaled scaled { window };
+    Proportions proportions { *this };
 };
 
 //==============================================================================
@@ -94,8 +124,7 @@ public:
 
     void initialise (const juce::String& arguments) override
     {
-        host = std::make_unique<Host> (std::unique_ptr<juce::AudioIODeviceType> (juce::AudioIODeviceType::createAudioIODeviceType_WASAPI (juce::WASAPIDeviceMode::shared)),
-                                       folder());
+        host = std::make_unique<Host> (windowsSound(), folder());
         frame = std::make_unique<Frame> (*host);
         host->ask = [this] (const juce::String& title, const juce::String& text, const juce::StringArray& buttons, std::function<void (int)> answer)
         {

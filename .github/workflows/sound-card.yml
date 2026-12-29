@@ -1,0 +1,39 @@
+# GitHub's machines have no sound card. This plugs a virtual cable into one, whose output comes back in through its
+# input, and lets Tahdistin record and play through it. It is started by hand, because it needs a download from the
+# cable's maker.
+name: Tahdistin with a sound card
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'fl/CMakeLists.txt') }}
+
+      - name: Build
+        run: |
+          cmake -B build -A x64 -DJULIENNE_LTO=OFF
+          cmake --build build --config Release --parallel 4 --target tahdistin_app_host tahdistin_card_tests
+
+      - name: Plug in the cable
+        shell: pwsh
+        run: tests/tahdistin/plug-in-cable.ps1
+
+      - name: Record and play through it
+        shell: bash
+        run: '"$(find build -name tahdistin_card_tests.exe)" CABLE'
+
+      - name: Start, use and close the program
+        if: always()
+        shell: bash
+        run: '"$(find build -name tahdistin_app_host.exe)" "$(cygpath -w "$(find build/release -name Tahdistin.exe)")"'

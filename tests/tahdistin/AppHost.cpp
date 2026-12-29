@@ -13,6 +13,7 @@
 */
 #define NOMINMAX
 #include <windows.h>
+#include <mmsystem.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -40,6 +41,13 @@ bool until (const std::function<bool()>& done, double seconds)
         if (done())
             return true;
     return done();
+}
+
+/** Tells how long it took, from `since` on. */
+void checkTime (const std::function<bool()>& done, double since, const char* text)
+{
+    const bool ok = done();
+    check (ok, text, now() - since);
 }
 
 struct Program
@@ -170,10 +178,11 @@ int main (int argc, char** argv)
     Picture before;
     {
         Program app (exe, first.wstring());
-        check (app.shows(), "its window is there after %.2f s", now() - app.started);
-        check (until (counted, 60.0), "the take is loaded and kept after %.1f s", now() - app.started);
+        checkTime ([&] { return app.shows(); }, app.started, "its window is there after %.2f s");
+        checkTime ([&] { return until (counted, 60.0); }, app.started, "the take is loaded and kept after %.1f s");
         const fs::path recording = recordingIn (kept);
         Sleep (1500);
+        const Picture one = pictureOf (app.window());
         // Windows counts in steps of 16 ms, so four of them that fell on this program are 1.5 %. What it costs all the
         // time is there at every look, and whatever is only being finished isn't.
         double idle = 1.0;
@@ -195,16 +204,18 @@ int main (int argc, char** argv)
         before = pictureOf (app.window());
         if (! picture.empty())
             savePicture (before, picture);
+        check (difference (one, before) > 0.01, "and shows it (%.0f %% of its picture is different)", 100.0 * difference (one, before));
+        check (std::abs (before.width * 612 - before.height * 980) <= 980, "the case fills the window, %d x %d", before.width, before.height);
 
         const double closed = now();
         PostMessageW (app.window(), WM_CLOSE, 0, 0);
-        check (app.ends (10.0) && app.exitCode() == 0, "closes in %.2f s", now() - closed);
+        checkTime ([&] { return app.ends (10.0) && app.exitCode() == 0; }, closed, "closes in %.2f s");
     }
 
     std::puts ("The next start");
     {
         Program app (exe);
-        check (app.shows(), "its window is there after %.2f s", now() - app.started);
+        checkTime ([&] { return app.shows(); }, app.started, "its window is there after %.2f s");
         Sleep (4000);
         const Picture after = pictureOf (app.window());
         const double other = difference (before, after);
@@ -212,21 +223,27 @@ int main (int argc, char** argv)
         if (other >= 0.001 && ! picture.empty())
             savePicture (after, picture + ".again.bmp");
 
+        const bool hasInput = waveInGetNumDevs() > 0;
+        const fs::path recording = recordingIn (kept);
         app.press ('R');
         Sleep (1500);
-        check (app.runs() && app.window() != nullptr, "R records, or says why not");
+        const Picture third = pictureOf (app.window());
         if (! picture.empty())
-            savePicture (pictureOf (app.window()), picture + ".record.bmp");
+            savePicture (third, picture + ".record.bmp");
         app.press (VK_SPACE);
+        if (hasInput)
+            check (difference (after, third) > 0.01 && until ([&] { return recordingIn (kept) != recording; }, 10.0), "R records, and the space bar ends it");
+        else
+            check (app.runs() && recordingIn (kept) == recording, "R changes nothing without a sound card");
         Sleep (500);
         app.press (VK_SPACE);
         Sleep (1000);
-        check (app.runs(), "and the space bar plays, or says why not");
+        check (app.runs(), "the space bar plays, or says why not");
 
         DWORD_PTR may = 0;
         const double closed = now();
         SendMessageTimeoutW (app.window(), WM_QUERYENDSESSION, 0, 0, SMTO_NORMAL, 10000, &may);
-        check (may == 1 && app.ends (10.0) && app.exitCode() == 0, "makes way when Windows shuts down, in %.2f s", now() - closed);
+        checkTime ([&] { return may == 1 && app.ends (10.0) && app.exitCode() == 0; }, closed, "makes way when Windows shuts down, in %.2f s");
     }
     check (fs::exists (state) && ! recordingIn (kept).empty(), "and the take is still kept");
 

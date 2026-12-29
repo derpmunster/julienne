@@ -77,10 +77,11 @@ juce::String Host::finish()
 
 void Host::changed()
 {
-    const bool ended = std::exchange (wasRecording, session.isRecording()) && ! wasRecording;
+    // A recording that ends without a take was only a slip of the finger.
+    const bool ended = std::exchange (wasRecording, session.isRecording()) && ! wasRecording && session.isLoading();
     keeper.look();
-    if (const juce::String silent = ended && session.problem().isEmpty() ? card.whySilent() : juce::String(); silent.isNotEmpty())
-        session.complain (silent);                  // which comes back here
+    if (const juce::String missing = ended && session.problem().isEmpty() ? card.whatIsMissing() : juce::String(); missing.isNotEmpty())
+        session.complain (missing);                 // which comes back here
     else if (onChange)
         onChange();
 }
