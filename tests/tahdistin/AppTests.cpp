@@ -497,7 +497,8 @@ void testTheSoundCard (const juce::File& folder)
     check (app->session().isRecording() && desk.lastOpened == "Guitar box" && app->session().problem().isEmpty(), "back again, it records");
     until ([&] { return app->session().recordedSeconds() > 3.0; });
     app->cards->last->changeRate (44100.0);
-    const bool ended = until ([&] { return ! app->session().isRecording(); }, 2000) && app->settle();
+    const bool ended = until ([&] { return ! app->session().isRecording(); }, 2000) && app->settle()
+                       && until ([&] { return app->session().problem().isNotEmpty(); }, 2000);        // the card looks a few times a second
     check (ended && app->session().problem().contains ("changed in Windows"), "another sample rate ends it: %s", app->session().problem().toRawUTF8());
     check (app->session().source()->audio->sampleRate == 48000.0 && isWhatWasPlayed (*app->session().source()->audio, desk.played, 0), "with the take up to there at the old one");
     pump (300);
