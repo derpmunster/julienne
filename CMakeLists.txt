@@ -1,7 +1,7 @@
 cmake_minimum_required (VERSION 3.25)
 project (Julienne VERSION 0.0.10 LANGUAGES C CXX)
 
-set (TAHDISTIN_VERSION 0.1.1)
+set (TAHDISTIN_VERSION 0.1.2)
 
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -62,6 +62,7 @@ find_package (Threads REQUIRED)
 add_library (tahdistin_engine STATIC
     tahdistin/Clean.cpp
     tahdistin/Cuts.cpp
+    tahdistin/Ends.cpp
     tahdistin/Player.cpp
     tahdistin/Workshop.cpp)
 target_link_libraries (tahdistin_engine PUBLIC julienne_guitar Threads::Threads)
@@ -100,7 +101,7 @@ if (JULIENNE_TESTS)
 
     add_executable (tahdistin_tests tests/tahdistin/EngineTests.cpp)
     target_link_libraries (tahdistin_tests PRIVATE tahdistin_engine)
-    foreach (group cuts player recording workshop)
+    foreach (group cuts ends player recording workshop)
         add_test (NAME tahdistin_${group} COMMAND tahdistin_tests ${group})
     endforeach()
 endif()

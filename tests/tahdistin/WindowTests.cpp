@@ -211,6 +211,16 @@ int main()
     settle();
     check (session.source() != nullptr && session.cuts().length() == length, "and all of that undone");
 
+    const auto whole = session.cuts();
+    mouse.press ("trim");
+    settle();
+    check (session.cuts().length() < length && session.cuts().length() > length * 3 / 4, "Trim ends (%.2f s less)", (length - session.cuts().length()) / 44100.0);
+    mouse.press ("trim");
+    check (window.message().startsWith ("Nothing to trim"), "and says so when nothing is left to trim");
+    mouse.press ("undo");
+    settle();
+    check (session.cuts() == whole, "undone");
+
     mouse.click (mouse.at (4.0), 0, 2);
     check (paper.selection().any(), "a double-click selects a phrase");
     paper.zoom (0.1, 200.0f);

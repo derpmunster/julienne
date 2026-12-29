@@ -2,11 +2,12 @@
   ==============================================================================
     Tahdistin - EngineTests.cpp
 
-      tahdistin_tests [cuts|player|recording|workshop]
+      tahdistin_tests [cuts|ends|player|recording|workshop]
   ==============================================================================
 */
 #include "../Check.h"
 
+#include "../../tahdistin/Ends.h"
 #include "../../tahdistin/Workshop.h"
 #include "../guitar/MadeUp.h"
 
@@ -484,12 +485,72 @@ void workshop()
     }
 }
 
+//==============================================================================
+void ends()
+{
+    std::puts ("ends");
+    const auto all = patterns (false);
+    // How loud the noise is, compared with the playing: none, a quiet room, a hissing amplifier. Hum as well in the last one.
+    for (const double noise : { 0.0, -50.0, -30.0, -29.0 })
+        for (const size_t which : { (size_t) 0, (size_t) 5, (size_t) 6, all.size() - 1 })
+        {
+            const auto made = makeUp (all[which], all[which].slow, 40u + (unsigned) which);
+            Gauss random (9u);
+            const int before = (int) (2.0 * rate), after = (int) (3.0 * rate), playing = made.audio.frames;
+            const int began = (int) ((made.strums.front().seconds - 0.005) * rate);     // it has some noise of its own before that
+            double power = 0.0;
+            for (int i = 0; i < playing; ++i)
+                power += made.audio.at (0, i) * made.audio.at (0, i) / playing;
+            const double gain = noise < 0.0 ? std::sqrt (power) * std::pow (10.0, noise / 20.0) : 0.0;
+            AudioData a;
+            a.sampleRate = rate;
+            a.channels = 1;
+            a.frames = before + playing + after;
+            for (int i = 0; i < a.frames; ++i)
+            {
+                const int n = i - before;
+                double x = n >= began && n < playing ? made.audio.at (0, n) : 0.0;
+                if (n >= 0)                                             // the last chord is let ring, for 0.4 s by a factor of e
+                    x *= std::exp (-std::max (0.0, n - (made.beats.back() + 0.2) * rate) / (0.4 * rate));
+                x += noise == -29.0 ? 0.3 * gain * random() + 1.3 * gain * std::sin (6.283185307 * 50.0 * i / rate) : gain * random();
+                for (const double pop : { 0.7, 1.4, a.frames / rate - 0.6 })    // on the way to the guitar, and back
+                    if (const int k = i - (int) (pop * rate); k >= 0 && k < 900)
+                        x += 0.12 * random() * std::exp (-k / 200.0);
+                a.pcmFloat.push_back ((float) x);
+            }
+            const Ends e = findEnds (a);
+            const double early = before / rate + made.strums.front().seconds - e.from / rate, late = e.to / rate - before / rate - made.beats.back();
+            check (early > 0.0 && early < 0.12 && late > 0.9 && e.to < a.frames - after / 3 && (e.noiseTo > e.noiseFrom) == (noise < 0.0),
+                   "%s, noise at %.0f dB: begins %.3f s before the first strum, ends %.1f s after the last, noise from %.1f to %.1f", made.name.c_str(), noise, early, late, e.noiseFrom / rate, e.noiseTo / rate);
+            Cuts c (a.frames);
+            c.fadeOut (e.to - e.fade, e.to);
+            c.keepOnly (e.from, e.to);
+            AudioData alone;
+            if (e.noiseTo > e.noiseFrom)
+                alone = Cuts (std::vector<Piece> { { e.noiseFrom, e.noiseTo } }).render (a, 0);
+            const AudioData once = c.render (a, 0);
+            const Ends again = findEnds (once, e.noiseTo > e.noiseFrom ? &alone : nullptr);
+            check (again.from == 0 && again.fade == 0, "and there is nothing more to take off (%.2f, %.2f)", again.from / rate, (once.frames - again.to) / rate);
+        }
+    for (const double seconds : { 0.0001, 0.5, 5.0 })
+    {
+        AudioData nothing;
+        nothing.sampleRate = rate;
+        nothing.channels = 2;
+        nothing.frames = std::max (1, (int) (seconds * rate));
+        nothing.pcm16.assign ((size_t) nothing.frames * 2, 0);
+        const Ends e = findEnds (nothing);
+        check (e.from == 0 && e.to == nothing.frames && e.fade == 0, "%.4f s of silence stay as they are", seconds);
+    }
+}
+
 } // namespace
 
 int main (int argc, char** argv)
 {
     const auto wants = [&] (const char* group) { return argc < 2 || std::strcmp (argv[1], group) == 0; };
     if (wants ("cuts")) cuts();
+    if (wants ("ends")) ends();
     if (wants ("player")) player();
     if (wants ("recording")) recording();
     if (wants ("workshop")) workshop();
