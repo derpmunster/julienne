@@ -301,6 +301,13 @@ begin
   Result := InUse(ExpandConstant('{app}\{#PluginName}.exe'));
 end;
 
+{ Windows found the program open, and the user let Setup close it, which happens right after CurStepChanged. }
+function AppGetsClosed: Boolean;
+begin
+  Result := WizardForm.PreparingYesRadio.Visible and WizardForm.PreparingYesRadio.Checked;
+  Log(Format('Closing it: asked %d, yes %d', [Ord(WizardForm.PreparingYesRadio.Visible), Ord(WizardForm.PreparingYesRadio.Checked)]));
+end;
+
 function InitializeUninstall: Boolean;
 begin
   Result := True;
@@ -335,7 +342,7 @@ begin
   if CurStep <> ssInstall then
     Exit;
 #ifdef WithApp
-  while WizardIsComponentSelected('app') and AppInUse do
+  while WizardIsComponentSelected('app') and AppInUse and not AppGetsClosed do
     if SuppressibleMsgBox('{#PluginName} is open. Close it and choose Retry. Your latest take is kept.',
                           mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
       Abort;
