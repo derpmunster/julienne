@@ -57,7 +57,7 @@ ShowComponentSizes=no
 Name: "custom"; Description: "What you tick"; Flags: iscustom
 
 [Components]
-Name: "app"; Description: "{#PluginName}, a program of its own"; Types: custom
+Name: "app"; Description: "The {#PluginName} app, which works without FL Studio"; Types: custom
 Name: "plugin"; Description: "The plugin for FL Studio"; Types: custom
 #endif
 
@@ -65,9 +65,10 @@ Name: "plugin"; Description: "The plugin for FL Studio"; Types: custom
 SetupWindowTitle={#PluginName} {#AppVersion}
 WelcomeLabel1={#PluginName} {#AppVersion}
 #ifdef WithApp
-SelectComponentsLabel3=What should be installed?
-SelectComponentsLabel2=The program works without FL Studio. The plugin does the same inside it. You can have both, and run this again later to add the other one.
-WelcomeLabel2={#PluginWhat}%n%nYou can install it as a program of its own, as a plugin for FL Studio, or both. An older {#PluginName} is replaced. Your takes and projects stay as they are.%n%nClose {#PluginName} and FL Studio before you go on.
+WizardSelectComponents=What to install
+SelectComponentsDesc=The app, the plugin for FL Studio, or both?
+SelectComponentsLabel2=Both do the same with a take. The app records from your sound card, and the plugin works inside FL Studio. You can run this again later to add the other one.
+WelcomeLabel2={#PluginWhat}%n%nYou can install it as an app of its own, as a plugin for FL Studio, or both. An older {#PluginName} is replaced. Your takes and projects stay as they are.%n%nClose {#PluginName} and FL Studio before you go on.
 #else
 WelcomeLabel2={#PluginWhat}%n%nThis puts it where FL Studio looks for its plugins. An older {#PluginName} is replaced, also one that you copied there by hand. Your projects stay as they are.%n%nClose FL Studio before you go on.
 #endif
@@ -100,8 +101,13 @@ Name: "{autoprograms}\{#PluginName} User's Guide"; Filename: "{app}\{#PluginName
 #ifdef WithApp
 ; Not with Setup's administrator rights: Windows lets nobody drop a file on such a program.
 Filename: "{app}\{#PluginName}.exe"; Description: "Open {#PluginName}"; Components: app; Flags: postinstall nowait skipifsilent runasoriginaluser
+; Not ticked by itself, or it would cover the program.
+Filename: "{app}\{#PluginName} Users Guide.pdf"; Description: "Open the user's guide"; Components: app; Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist unchecked
+  #define GuideFor "Components: not app; "
+#else
+  #define GuideFor ""
 #endif
-Filename: "{app}\{#PluginName} Users Guide.pdf"; Description: "Open the user's guide"; Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist
+Filename: "{app}\{#PluginName} Users Guide.pdf"; Description: "Open the user's guide"; {#GuideFor}Flags: postinstall shellexec nowait skipifsilent skipifdoesntexist
 
 [UninstallDelete]
 ; Setup leaves a folder that was there before it, so one made by hand would stay behind empty.
@@ -255,7 +261,7 @@ begin
 #ifdef WithApp
   if (CurPageID = wpSelectComponents) and (WizardSelectedComponents(False) = '') then
   begin
-    SuppressibleMsgBox('Tick the program, the plugin, or both.', mbInformation, MB_OK, IDOK);
+    SuppressibleMsgBox('Tick the app, the plugin, or both.', mbInformation, MB_OK, IDOK);
     Result := False;
   end;
 #endif
@@ -314,6 +320,12 @@ begin
   while Result and AppInUse do
     Result := SuppressibleMsgBox('{#PluginName} is open. Close it and choose Retry. Your latest take is kept.',
                                  mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+end;
+
+{ The page before installing: what was ticked, without the "setup type" that nobody chose. }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := MemoComponentsInfo;
 end;
 
 { What to do next depends on what was installed. }

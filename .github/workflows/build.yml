@@ -117,17 +117,6 @@ jobs:
             if ($LASTEXITCODE) { exit 1 }
           }
 
-      - name: A look at Setup (only for this pull request)
-        shell: pwsh
-        timeout-minutes: 5
-        run: installer\windows\look.ps1
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: Setup-pages
-          path: setup-*.png
-
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-x64
@@ -192,4 +181,4 @@ jobs:
         run: |
           gh release delete dev --yes --cleanup-tag || true
           gh release create dev Julienne-Windows-x64-Setup.exe Julienne-Windows-x64.zip Tahdistin-Windows-x64-Setup.exe window.png tahdistin-window.png --target "$GITHUB_SHA" --prerelease --title "Dev build of Julienne and Tahdistin" \
-            --notes "Test build (${GITHUB_SHA::7}) for Windows. Julienne slices samples in FL Studio, and Tahdistin edits recorded guitar takes, in FL Studio or as a program of its own. Each has its own Setup file, and Tahdistin's asks which of the two to install; Julienne can also be copied by hand from the zip (see README.txt in it). Windows may warn about an unknown publisher, because they are not signed. The pictures are what their windows looked like in the test. Both are freeware: free to use for personal and commercial work."
+            --notes "Test build (${GITHUB_SHA::7}) for Windows. Julienne slices samples in FL Studio, and Tahdistin edits recorded guitar takes, in FL Studio or as an app of its own. Each has its own Setup file, and Tahdistin's asks which of the two to install; Julienne can also be copied by hand from the zip (see README.txt in it). Windows may warn about an unknown publisher, because they are not signed. The pictures are what their windows looked like in the test. Both are freeware: free to use for personal and commercial work."
