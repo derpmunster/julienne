@@ -2,7 +2,7 @@
   ==============================================================================
     Tahdistin - TahdistinScreenshot.cpp
 
-    tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|-] [app]
+    tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|level|-] [app]
   ==============================================================================
 */
 #include "../tahdistin/Window.h"
@@ -13,7 +13,7 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::puts ("tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|-] [app]");
+        std::puts ("tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|level|-] [app]");
         return 1;
     }
     const juce::ScopedJuceInitialiser_GUI juceInit;
@@ -33,7 +33,11 @@ int main (int argc, char** argv)
     }
     HostTools tools;
     if (argc > 8 && juce::String (argv[8]) == "app")
-        tools.openSound = [] (bool) { return juce::String(); };
+    {
+        tools.openSound = tools.watchInput = [] (bool) { return juce::String(); };
+        tools.watchesInput = [] { return true; };
+        tools.songTempo = [] (double) {};
+    }
     Window window (session, tools);
     session.onChange = [&] { window.refresh(); };
 
@@ -53,6 +57,18 @@ int main (int argc, char** argv)
             window.showPlaying();
         }
         pump (60);
+    }
+    if (mode == "level")
+    {
+        dynamic_cast<juce::Button&> (*window.findChildWithID ("level")).onClick();
+        std::vector<float> in (2 * 1470), out (in);
+        for (const float loud : { 0.45f, 0.2f })
+        {
+            std::fill (in.begin(), in.end(), loud);
+            for (int i = 0; i < 12; ++i)
+                session.player.process (in.data(), out.data(), 1470, {});
+            window.showPlaying();
+        }
     }
     pump (50);
     if (const auto [from, to] = range (5); to > from)
