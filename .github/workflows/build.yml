@@ -117,6 +117,17 @@ jobs:
             if ($LASTEXITCODE) { exit 1 }
           }
 
+      - name: A look at Setup (only for this pull request)
+        shell: pwsh
+        timeout-minutes: 5
+        run: installer\windows\look.ps1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Setup-pages
+          path: setup-*.png
+
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-x64
