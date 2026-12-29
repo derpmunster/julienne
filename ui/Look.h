@@ -37,6 +37,8 @@ class Field final : public juce::Slider
 {
 public:
     std::function<void (bool)> onHold;
+    bool dragsWholeNumbers = false;             // while others can still be typed
+    double snapValue (double v, DragMode mode) override { return dragsWholeNumbers && mode != notDragging ? std::round (v) : v; }
 
 private:
     void startedDragging() override { if (onHold) onHold (true); }

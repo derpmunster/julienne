@@ -332,6 +332,7 @@ void testTheTake (const juce::File& folder)
         s.set (settingTiming, 0.4f);
         s.set (settingNoise, 0.3f);
         s.setBeatsInBar (3);
+        dynamic_cast<juce::Slider&> (*app->window.findChildWithID ("songTempo")).setValue (111.5, juce::sendNotificationSync);
         app->settle();
         check (s.isWorkedOn() && ! s.hasWav(), "the take is worked on");
     }
@@ -354,6 +355,7 @@ void testTheTake (const juce::File& folder)
         tahdistin::Session& s = app->session();
         check (s.source() != nullptr && same (s.source()->audio.get(), source->audio.get()) && s.source()->name == "Recording 1", "opens with the same take");
         check (app->settle() && s.cuts() == cuts && s.get (settingTiming) == 0.4f && s.get (settingNoise) == 0.3f && s.hasWav() && s.isWorkedOn(), "with the same cuts and settings");
+        check (s.songBpm() == 111.5, "and the same song tempo");
         check (s.outcome()->correction.beatsInBar == 3 && s.outcome()->correction.bpm == bpm, "counted the same way");
         const juce::File again = s.writeWav (folder.getChildFile ("wavs"));
         check (again != wav && again.hasIdenticalContentTo (wav), "and it sounds the same to the bit");

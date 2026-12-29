@@ -113,7 +113,7 @@ public:
     int startBar() const;
     void setStartBar (int);
 
-    /** The song's, from the host. */
+    /** The song's, from the host or typed in the app. 0 = unknown. */
     void setSongBpm (double);
     double songBpm() const noexcept { return hostBpm; }        // 0 = unknown
     void setSongBeatsInBar (double);

@@ -604,7 +604,7 @@ void Session::setStartBar (int bar)
 
 void Session::setSongBpm (double bpm)
 {
-    if (bpm > 0.0)
+    if (bpm >= 0.0)
         hostBpm = bpm;
 }
 

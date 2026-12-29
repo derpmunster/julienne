@@ -116,6 +116,117 @@ juce::File takeFile (const AudioData& audio)
     return file;
 }
 
+/** The app's window: what FL Studio did is gone, and the level and the song's tempo are there instead. */
+void testTheApp (const juce::File& file, double empty)
+{
+    std::puts ("The app's window");
+    tahdistin::Session session;
+    bool watched = false, there = true;
+    int opened = 0;
+    double tempo = -1.0;
+    tahdistin::HostTools tools;
+    tools.openSound = [&] (bool toRecord) { watched = watched && toRecord; return juce::String(); };
+    tools.chooseSound = [&] (juce::Component&) { ++opened; };
+    tools.watchInput = [&] (bool on) { watched = on && there; return on && ! there ? juce::String ("It isn't connected.") : juce::String(); };
+    tools.watchesInput = [&] { return watched; };
+    tools.songTempo = [&] (double bpm) { tempo = bpm; };
+    tahdistin::Window window (session, tools);
+    session.onChange = [&] { window.refresh(); };
+    window.addToDesktop (0);
+    window.setVisible (true);
+    window.setTopLeftPosition (0, 0);
+    pump (100);
+    Mouse mouse { window };
+    auto settle = [&] { for (int i = 0; i < 2000 && (pump (5), session.isWorking()); ++i) {} pump (60); };
+    auto button = [&] (const char* id) -> juce::Button& { return dynamic_cast<juce::Button&> (mouse.find (id)); };
+    std::vector<float> in (1024), out (1024);
+    auto comesIn = [&] (float loud, int blocks)
+    {
+        std::fill (in.begin(), in.end(), loud);
+        for (int i = 0; i < blocks; ++i)
+            session.player.process (in.data(), out.data(), 512, {});
+        pump (80);
+    };
+
+    check (! mouse.find ("withSong").isVisible() && ! mouse.find ("startBar").isVisible() && button ("send").getButtonText() == "Save as WAV", "nothing of FL Studio's is left");
+    for (const char* id : { "sound", "level", "songTempo" })
+        check (mouse.find (id).isVisible() && mouse.find (id).isEnabled(), "%s can be used before there is a take", id);
+    mouse.press ("sound");
+    check (opened == 1, "Sound card asks which one");
+
+    std::puts ("The input level");
+    mouse.press ("level");
+    check (watched && button ("level").getToggleState() && window.message().startsWith ("Nothing comes in"), "Level opens the input");
+    comesIn (0.4f, 5);
+    check (window.message().contains ("-8 dB") && window.message().contains ("good"), "says how loud: %s", window.message().toRawUTF8());
+    comesIn (0.0f, 400);
+    check (window.message().contains ("-8 dB"), "and holds it to be read");
+    comesIn (1.0f, 5);
+    check (window.message().startsWith ("Too loud"), "too loud: %s", window.message().toRawUTF8());
+    mouse.press ("level");
+    check (! watched && ! button ("level").getToggleState() && ! window.message().startsWith ("Too loud"), "a second click ends it");
+    mouse.press ("level");
+    pump (1100);
+    watched = there = false;
+    pump (100);
+    check (! button ("level").getToggleState() && window.message() == "It isn't connected.", "an input that is pulled out is told");
+    mouse.press ("level");
+    check (! button ("level").getToggleState() && window.message() == "It isn't connected.", "also when it wasn't there to begin with");
+    there = true;
+    mouse.press ("level");
+    check (button ("level").getToggleState() && session.problem().isEmpty(), "and works again when it is back");
+
+    std::puts ("Recording from there");
+    mouse.press ("record");
+    check (session.player.recording() == tahdistin::Player::Recording::on && ! button ("level").isEnabled(), "Record starts at once");
+    comesIn (1.0f, 100);
+    check (window.message().startsWith ("Too loud"), "a recording that distorts is told: %s", window.message().toRawUTF8());
+    mouse.press ("record");
+    settle();
+    check (! session.isRecording() && session.source() != nullptr && button ("level").getToggleState(), "and the level goes on after it");
+    window.filesDropped ({ file.getFullPathName() }, 100, 100);
+    settle();
+    mouse.press ("play");
+    pump (80);
+    check (session.player.isListening() && ! watched && ! button ("level").getToggleState(), "listening ends it");
+    mouse.press ("play");
+    pump (1200);
+    check (! button ("level").getToggleState() && ! watched, "for good");
+
+    std::puts ("The song's tempo");
+    auto& field = dynamic_cast<juce::Slider&> (mouse.find ("songTempo"));
+    auto type = [&] (const char* text)
+    {
+        mouse.press ("songTempo");
+        juce::Label* label = nullptr;
+        for (auto* c : field.getChildren())
+            if (label == nullptr)
+                label = dynamic_cast<juce::Label*> (c);
+        check (label != nullptr && label->isBeingEdited(), "a click lets it be typed");
+        if (label != nullptr && label->getCurrentTextEditor() != nullptr)
+        {
+            label->getCurrentTextEditor()->setText (text);
+            label->hideEditor (false);
+        }
+        settle();
+    };
+    check (field.getTextFromValue (field.getValue()) == "None" && session.songBpm() == 0.0, "none at first");
+    type ("112,5");
+    check (session.songBpm() == 112.5 && tempo == 112.5 && field.getTextFromValue (field.getValue()) == "112.50 BPM", "with a comma (%s)", field.getTextFromValue (field.getValue()).toRawUTF8());
+    type ("112");
+    check (session.songBpm() == 112.0 && mouse.find ("fit").isVisible(), "a take at 110 can be fitted to 112");
+    mouse.press ("fit");
+    settle();
+    check (std::abs (session.outcome()->correction.bpm - 112.0) < 1.0e-6, "and is");
+    type ("");
+    check (session.songBpm() == 0.0 && tempo == 0.0 && field.getTextFromValue (field.getValue()) == "None" && ! mouse.find ("fit").isVisible(), "cleared, there is none");
+    mouse.drag (mouse.in ("songTempo", 0.2f), mouse.in ("songTempo", 0.6f));
+    pump (60);
+    check (tempo > 30.0 && tempo == std::round (tempo), "a drag gives whole numbers (%.2f)", tempo);
+    const double rests = restingLoad (empty + 1.5) - empty;
+    check (rests < 1.5, "then it rests (%.1f%% of a core more)", rests);
+}
+
 } // namespace
 
 int main()
@@ -311,6 +422,8 @@ int main()
     const double rests = restingLoad (empty + 1.5) - empty;
     check (rests < 1.5, "then it rests again (%.1f%% of a core more)", rests);
 
+    window.setVisible (false);
+    testTheApp (file, empty);
     file.deleteFile();
     std::printf ("%d failed\n", failures);
     return failures == 0 ? 0 : 1;

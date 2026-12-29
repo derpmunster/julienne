@@ -10,7 +10,12 @@ namespace
 
 // The groups below the paper: where they begin and how wide they are.
 constexpr int groupTop = 424, groupX[] { 34, 390, 582, 774 }, groupWidth[] { 338, 174, 174, 172 };
-constexpr const char* groupNames[] { "Rate", "Pacing", "Cleaning", "Song" }, *appGroupNames[] { "Rate", "Pacing", "Cleaning", "Sound" };
+constexpr const char* groupNames[] { "Rate", "Pacing", "Cleaning", "Song" }, *appGroupNames[] { "Rate", "Pacing", "Cleaning", "Sound and song" };
+
+// The level is held for a while to be read, and turns itself off when it was forgotten.
+constexpr juce::uint32 holdsLoudest = 4000, levelLasts = 5 * 60 * 1000;        // ms
+constexpr float tooLoud = 0.99f;
+constexpr double noTempo = 29.0;               // the song's, one below the slowest there is
 
 } // namespace
 
@@ -49,7 +54,7 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         addAndMakeVisible (b);
     };
     button (load, "load", "Choose a recording. You can also drop one anywhere on this window.", [this] { choose(); });
-    button (record, "record", app ? "Record what you play. R starts it, and the space bar ends it. The input is chosen under Sound."
+    button (record, "record", app ? "Record what you play. R starts it, and the space bar ends it. The input is chosen under Sound card."
                                   : "Record what comes into this mixer slot. It starts together with the song.", [this] { pressRecord(); });
     button (undo, "undo", "Undo the last cut, count or take.", [this] { session.undo(); });
     button (redo, "redo", "Bring back what was undone.", [this] { session.redo(); });
@@ -150,6 +155,24 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         withSong.setVisible (false);
         startBar.setVisible (false);
         button (sound, "sound", "Choose where your guitar is plugged in, and where you listen.", [this] { host.chooseSound (sound); });
+        button (level, "level", "See how loud your guitar comes in before you record. It shows at IN, at the top left, and is never heard.", [this] { pressLevel(); });
+        field (songTempo, "songTempo", "Song tempo", noTempo, 300.0, "The tempo of the song that the take is for. It helps to find the beat. Clear it if there is none.");
+        songTempo.textFromValueFunction = [] (double v) { return v <= noTempo ? juce::String ("None") : juce::String (v, std::abs (v - std::round (v)) < 0.005 ? 0 : 2) + " BPM"; };
+        songTempo.valueFromTextFunction = [] (const juce::String& t) { return t.replaceCharacter (',', '.').getDoubleValue(); };
+        songTempo.setRange (noTempo, 300.0, 0.01);
+        songTempo.dragsWholeNumbers = true;
+        songTempo.setScrollWheelEnabled (false);
+        songTempo.updateText();
+        songTempo.setSliderSnapsToMousePosition (false);
+        songTempo.setChangeNotificationOnlyOnRelease (true);
+        songTempo.setDoubleClickReturnValue (true, noTempo);
+        songTempo.onValueChange = [this]
+        {
+            const double typed = songTempo.getValue() <= noTempo ? 0.0 : songTempo.getValue();
+            session.setSongBpm (typed);
+            host.songTempo (typed);
+            refresh();
+        };
     }
 
     trace.onClick = [this] { choose(); };
@@ -188,6 +211,8 @@ void Window::refresh()
     redo.setEnabled (! recording && session.canRedo());
     toPlaylist.setEnabled (known);
     sound.setEnabled (! recording);
+    level.setEnabled (! recording);
+    songTempo.setValue (session.songBpm() > 0.0 ? session.songBpm() : noTempo, juce::dontSendNotification);
     for (juce::Component* c : std::initializer_list<juce::Component*> { &play, &compare, &withSong, &startBar })
         c->setEnabled (idle);
     click.setEnabled (counted);
@@ -264,6 +289,8 @@ void Window::showPlaying()
         shownLevel = now;
         repaint (34, 24, 110, 56);
     }
+    if (host.isApp())
+        followLevel();
     if (const double now = session.songBpm(); std::abs (now - songBpm) > 1.0e-6)
     {
         songBpm = now;
@@ -276,6 +303,8 @@ juce::String Window::message() const
 {
     if (session.problem().isNotEmpty())
         return session.problem();
+    if (const juce::String advice = levelMessage(); advice.isNotEmpty() && (session.isRecording() || hint.isEmpty() || hint == level.getHelpText()))
+        return advice;
     if (hint.isNotEmpty())
         return hint;
     if (session.isRecording())
@@ -302,22 +331,13 @@ juce::String Window::message() const
 
 void Window::paint (juce::Graphics& g)
 {
-    // The case lies there, with its header on top.
-    g.fillAll (ink::around);
-    const auto whole = getLocalBounds().toFloat().reduced (8.0f);
-    const juce::Path shape = can (whole);
-    g.setGradientFill (juce::ColourGradient::vertical (ink::titanium.brighter (0.25f), 88.0f, ink::titanium.darker (0.04f), whole.getBottom()));
-    g.fillPath (shape);
+    // The case fills the window, with its header on top.
+    g.setGradientFill (juce::ColourGradient::vertical (ink::titanium.brighter (0.25f), 88.0f, ink::titanium.darker (0.04f), (float) height));
+    g.fillAll();
+    g.setColour (ink::resin);
+    g.fillRect (0, 0, width, 88);
     g.setColour (ink::edge);
-    g.strokePath (can (whole.reduced (5.0f)), juce::PathStrokeType (1.25f));            // the weld that closes it
-    {
-        const juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (shape);
-        g.setColour (ink::resin);
-        g.fillRect (whole.withHeight (80.0f));
-        g.setColour (ink::edge);
-        g.fillRect (whole.withY (whole.getY() + 80.0f).withHeight (1.5f));
-    }
+    g.fillRect (0.0f, 88.0f, (float) width, 1.5f);
 
     // Two leads come in from the side: what enters, and what goes out.
     g.setFont (look.font (13.0f, true));
@@ -326,13 +346,16 @@ void Window::paint (juce::Graphics& g)
         const float y = 28.0f + 26.0f * (float) i;
         const juce::Rectangle<float> bore (0.0f, y, 106.0f, 18.0f);
         const float full = i == 0 ? shownLevel : played ? 1.0f : 0.0f;
-        g.setColour (ink::around);
-        g.fillRect (bore.withWidth (12.0f));
         g.setColour (ink::bore);
-        g.fillRoundedRectangle (bore.withLeft (8.0f), 4.0f);
+        g.fillRoundedRectangle (bore.withLeft (-8.0f), 4.0f);
         g.setColour (i == 0 && shownLevel >= 0.995f ? ink::record : ink::paper);
         if (full > 0.02f)
             g.fillRoundedRectangle (juce::Rectangle<float> (12.0f, y + 5.0f, 90.0f * full, 8.0f), 3.0f);
+        if (const float held = i == 0 ? std::sqrt (juce::jmin (1.0f, loudest)) : 0.0f; held > 0.02f)       // how far it came
+        {
+            g.setColour (loudest >= tooLoud ? ink::record : ink::paper);
+            g.fillRect (12.0f + 90.0f * held - 2.0f, y + 3.0f, 2.0f, 12.0f);
+        }
         g.setColour (ink::edge);
         g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ 116.0f, y + 9.0f }));       // the screw that holds it
         g.setColour (ink::resin);
@@ -390,7 +413,7 @@ void Window::paint (juce::Graphics& g)
     auto line = hintLine();
     g.setColour (ink::quiet);
     g.setFont (look.font (14.0f));
-    if (session.songBpm() > 0.0)
+    if (session.songBpm() > 0.0 && ! host.isApp())
         g.drawText ("Song " + juce::String (session.songBpm(), 2) + " BPM", line.removeFromRight (120), juce::Justification::centredRight);
     g.setColour (session.problem().isNotEmpty() ? ink::record.darker (0.25f) : ink::text);
     g.drawText (message(), line, juce::Justification::centredLeft);
@@ -447,7 +470,9 @@ void Window::resized()
     clicks.setBounds (groupX[2], y[1], groupWidth[2], tall);
     peaks.setBounds (groupX[2], y[2], groupWidth[2], tall);
     withSong.setBounds (groupX[3], y[0], groupWidth[3], tall);
-    sound.setBounds (withSong.getBounds());
+    sound.setBounds (groupX[3], y[0], 100, tall);
+    level.setBounds (groupX[3] + 106, y[0], groupWidth[3] - 106, tall);
+    songTempo.setBounds (groupX[3], y[1], groupWidth[3], tall);
     startBar.setBounds (groupX[3], y[1], groupWidth[3], tall);
 }
 
@@ -506,6 +531,68 @@ void Window::pressRecord()
             else
                 session.record (true);
         });
+}
+
+void Window::pressLevel()
+{
+    const bool now = ! level.getToggleState();
+    level.setToggleState (now, juce::dontSendNotification);
+    levelSince = juce::Time::getMillisecondCounter();
+    loudest = 0.0f;
+    if (const juce::String problem = host.watchInput (now); now)
+    {
+        if (problem.isNotEmpty())
+            level.setToggleState (false, juce::dontSendNotification);
+        session.complain (problem);
+    }
+    repaint (34, 24, 110, 56);
+    repaint (hintLine());
+}
+
+/** The app's level: holds the loudest moment, and notices when the input has gone or was forgotten. */
+void Window::followLevel()
+{
+    const juce::uint32 now = juce::Time::getMillisecondCounter();
+    const bool shows = level.getToggleState(), recording = session.isRecording();
+    const float comesIn = shows || recording ? session.player.inputLevel() : 0.0f, held = loudest;
+    if (comesIn >= loudest || now - loudestAt > holdsLoudest)
+    {
+        loudest = comesIn;
+        loudestAt = now;
+    }
+    if (std::abs (std::sqrt (loudest) - std::sqrt (held)) > 0.005f)
+        repaint (34, 24, 110, 56);
+
+    if (shows && ! recording && ! host.watchesInput())
+    {
+        level.setToggleState (false, juce::dontSendNotification);
+        if (! session.player.isListening() && now - levelSince > 1000)     // listening needs the sound card for itself
+            pressLevel();                               // it is back at once, or says why not
+    }
+    else if (recording)
+        levelSince = now;
+    else if (shows && now - levelSince > levelLasts)
+        pressLevel();
+
+    if (const juce::String advice = levelMessage(); advice != shownAdvice)
+    {
+        shownAdvice = advice;
+        repaint (hintLine());
+    }
+}
+
+juce::String Window::levelMessage() const
+{
+    if (session.isRecording())
+        return host.isApp() && loudest >= tooLoud ? "Too loud: the recording distorts. Stop, turn the input down on your sound card, and play it again." : juce::String();
+    if (! level.getToggleState())
+        return {};
+    if (loudest < 0.003f)
+        return "Nothing comes in yet. Play something. If it stays like this, choose another input under Sound card.";
+    if (loudest >= tooLoud)
+        return "Too loud: it distorts. Turn the input down on your sound card.";
+    const juce::String loud = "Loudest: " + juce::String (juce::roundToInt (juce::Decibels::gainToDecibels (loudest))) + " dB. ";
+    return loud + (loudest < 0.06f ? "That is quiet, so turn the input up on your sound card." : loudest > 0.8f ? "That is close to too loud, so turn the input down a little." : "That is good. Press Record when you are ready.");
 }
 
 /** By another one: a file, or what is recorded now. */
