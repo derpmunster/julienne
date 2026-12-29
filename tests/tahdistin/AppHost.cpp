@@ -109,6 +109,20 @@ struct Program
         PostMessageW (window(), WM_KEYUP, (WPARAM) key, 1 | (LPARAM) MapVirtualKeyW ((UINT) key, 0) << 16 | (LPARAM) 3 << 30);
     }
 
+    /** On a window of 980 x 612. */
+    void click (int x, int y)
+    {
+        RECT r {};
+        GetClientRect (window(), &r);
+        POINT p { x * r.right / 980, y * r.bottom / 612 };
+        const LPARAM at = MAKELPARAM (p.x, p.y);
+        ClientToScreen (window(), &p);
+        SetCursorPos (p.x, p.y);
+        Sleep (100);
+        PostMessageW (window(), WM_LBUTTONDOWN, MK_LBUTTON, at);
+        PostMessageW (window(), WM_LBUTTONUP, 0, at);
+    }
+
     PROCESS_INFORMATION info {};
     double started = 0.0;
 };
@@ -179,7 +193,12 @@ int main (int argc, char** argv)
     {
         Program app (exe, first.wstring());
         checkTime ([&] { return app.shows(); }, app.started, "its window is there after %.2f s");
-        checkTime ([&] { return until (counted, 60.0); }, app.started, "the take is loaded and kept after %.1f s");
+        checkTime ([&] { return until ([&] { return fs::exists (state) && ! recordingIn (kept).empty(); }, 60.0); }, app.started, "the take is loaded and kept after %.1f s");
+        Sleep (1500);
+        check (! counted(), "as it came in");
+        const double asked = now();
+        app.click (89, 513);                            // Detect
+        checkTime ([&] { return until (counted, 60.0); }, asked, "Detect finds its beat, and that is kept too after %.1f s");
         const fs::path recording = recordingIn (kept);
         Sleep (1500);
         const Picture one = pictureOf (app.window());
@@ -199,7 +218,6 @@ int main (int argc, char** argv)
         check (again.ends (10.0) && again.exitCode() == 0 && app.runs(), "goes over to the one that runs");
         check (until ([&] { return recordingIn (kept) != recording; }, 20.0), "which opens the file");
         std::printf ("  its window is %s\n", GetForegroundWindow() == app.window() ? "in front" : "not in front");
-        until (counted, 60.0);
         Sleep (2500);
         before = pictureOf (app.window());
         if (! picture.empty())
