@@ -10,11 +10,11 @@ A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and 
 
 ## Try it in FL Studio (Windows)
 
-1. Download `Julienne-Windows-x64-Setup.exe` from the [dev build](https://github.com/derpmunster/julienne/releases/tag/dev).
+1. Download the installer from [Julienne's page](https://eetusalin.fi/projects/julienne/).
 2. Close FL Studio and run it. It finds every FL Studio on the PC and replaces an older Julienne. Windows may warn about an unknown publisher, because it is not signed: choose **More info**, then **Run anyway**.
 3. In FL, open the Plugin Manager, press **Find installed plugins**, and add Julienne from there.
 
-To copy the files by hand instead, take the zip and follow its `README.txt`.
+To copy the files by hand instead, take the zip and follow its `README.txt`. Test builds of the newest code, which may be unfinished, are in the [dev build](https://github.com/derpmunster/julienne/releases/tag/dev).
 
 How to use everything is in the [user's guide](docs/Julienne%20Users%20Guide.pdf), which the installer brings along. In short:
 
@@ -43,7 +43,7 @@ An effect for FL Studio that takes in whole guitar takes, cuts and cleans them, 
 
 ![The window: the take as an ECG on paper whose squares are the beats, and below it the tempo, pacing, cleaning and the song](docs/tahdistin-window.png)
 
-`Tahdistin-Windows-x64-Setup.exe` is in the same [dev build](https://github.com/derpmunster/julienne/releases/tag/dev), and how to use it is in its [user's guide](docs/Tahdistin%20Users%20Guide.pdf). In short:
+The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/), and how to use it is in its [user's guide](docs/Tahdistin%20Users%20Guide.pdf). In short:
 
 | Where | What it does |
 | --- | --- |

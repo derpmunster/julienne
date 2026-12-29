@@ -6,6 +6,7 @@
 #define PluginKind "effects"
 #define PluginFolder "Effects"
 #define PluginArt "tahdistin-"
+#define PluginPage "https://eetusalin.fi/projects/tahdistin/"
 ; Never change this: it is how a new version finds and replaces the old one.
 #define PluginId "{{46FA788C-84AF-4916-A380-6E880E1A9274}"
 
