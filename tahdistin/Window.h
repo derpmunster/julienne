@@ -70,6 +70,7 @@ private:
     void choose();
     void playOrStop();
     void cutOut();
+    void trimEnds();
     void pressRecord();
     void send();
     void showSelection();
@@ -83,7 +84,7 @@ private:
     ArrowButton undo { false }, redo { true };
     Trace trace;
     juce::TextButton play { "Play" }, click { "Click" }, compare { "As recorded" };
-    juce::TextButton remove { "Delete" }, silence { "Silence" }, fadeIn { "Fade in" }, fadeOut { "Fade out" }, keep { "Keep only this" }, noiseHere { "Use as noise" };
+    juce::TextButton remove { "Delete" }, silence { "Silence" }, fadeIn { "Fade in" }, fadeOut { "Fade out" }, keep { "Keep only this" }, noiseHere { "Use as noise" }, trim { "Trim ends" };
 
     juce::Label bpm;
     std::array<juce::TextButton, 6> counts;

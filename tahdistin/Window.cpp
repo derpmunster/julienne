@@ -66,6 +66,8 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         session.learnNoise (session.knowsNoise() && ! trace.selection().any() ? Selection() : trace.selection());
     });
 
+    button (trim, "trim", "Cut off the empty start before the first note and the leftover tail after the last one. Undo brings them back.", [this] { trimEnds(); });
+
     // The rate.
     bpm.setComponentID ("bpm");
     bpm.setHelpText ("The tempo of the take. Click and type another one, or clear it to let Tahdistin find it again.");
@@ -229,6 +231,7 @@ void Window::showSelection()
     const bool forget = session.knowsNoise() && ! trace.selection().any();
     noiseHere.setButtonText (forget ? "Forget noise" : "Use as noise");
     noiseHere.setEnabled (can || (forget && ! session.isRecording()));
+    trim.setEnabled (session.source() != nullptr && ! session.isRecording() && session.isShown());
     repaint (hintLine());
 }
 
@@ -404,7 +407,7 @@ void Window::resized()
 
     x = 34;
     for (const auto& [c, w] : std::initializer_list<std::pair<juce::Component*, int>> { { &play, 64 }, { &click, 58 }, { &compare, 100 }, { nullptr, 22 },
-             { &remove, 72 }, { &silence, 76 }, { &fadeIn, 76 }, { &fadeOut, 80 }, { &keep, 118 }, { &noiseHere, 112 } })
+             { &remove, 72 }, { &silence, 76 }, { &fadeIn, 76 }, { &fadeOut, 80 }, { &keep, 118 }, { &noiseHere, 112 }, { &trim, 80 } })
     {
         if (c != nullptr)
             c->setBounds (x, 380, w, 30);
@@ -451,6 +454,19 @@ void Window::cutOut()
     const Selection s = trace.selection();
     trace.select ({});                                  // what moves up into its place wasn't selected
     session.remove (s);
+}
+
+void Window::trimEnds()
+{
+    trace.select ({});
+    if (session.trimEnds())
+        trace.showAll();
+    else
+    {
+        sent = "Nothing to trim: the take begins and ends with playing.";
+        hint.clear();
+        refresh();
+    }
 }
 
 void Window::pressRecord()

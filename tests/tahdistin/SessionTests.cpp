@@ -219,6 +219,38 @@ int main()
         check (same (other.heard(), s.heard()), "also when it was saved in the middle of the work");
     }
 
+    std::puts ("Ends");
+    {
+        // The same take after two seconds of waiting, and with three more at the end. Not quite silent, as in any room.
+        AudioData a;
+        a.sampleRate = 44100.0;
+        a.channels = 1;
+        Gauss random (3u);
+        const int before = 2 * 44100;
+        a.frames = before + made.audio.frames + 3 * 44100;
+        for (int i = 0; i < a.frames; ++i)
+            a.pcmFloat.push_back ((i >= before && i < before + made.audio.frames ? made.audio.at (0, i - before) : 0.0f) + (float) (0.0008 * random()));
+        const juce::File longer = write (a, "longer.wav", 1);
+        tahdistin::Session t;
+        t.setSongBpm (110.0);
+        t.load (longer);
+        settle (t);
+        check (t.cuts().length() == a.frames, "nothing is cut off by itself");
+        t.setStartBar (3);
+        const double beats = t.outcome()->sound->line;
+        const int firstStrum = before + (int) (made.strums.front().seconds * 44100.0);
+        check (t.trimEnds() && settle (t), "only when asked to");
+        const tahdistin::Piece first = t.cuts().all().front(), last = t.cuts().all().back();
+        check (first.from < firstStrum && first.from > firstStrum - 6000 && last.to > before + (int) (made.beats.back() * 44100.0) && last.to < a.frames - 44100,
+               "keeps %.2f to %.2f s of %.2f", first.from / 44100.0, last.to / 44100.0, a.frames / 44100.0);
+        check (t.outcome()->sure && std::abs (t.outcome()->correction.bpm - 110.0) < 0.01 && t.startBar() == 3
+                   && std::abs (std::remainder (t.outcome()->sound->line - beats + first.from / 44100.0, 4 * 60.0 / 110.0)) < 0.02, "the count and the place in the song stay");
+        check (t.knowsNoise() && ! t.trimEnds(), "it remembers the noise, and a second time there is nothing left");
+        t.undo();
+        check (t.cuts().length() == a.frames && ! t.knowsNoise(), "one step to undo");
+        settle (t);
+    }
+
     std::puts ("WAV");
     const juce::File out = s.writeWav (folder());
     double rate = 0.0;
@@ -271,6 +303,13 @@ int main()
         if (r.source() != nullptr)
         {
             check (r.outcome()->sure && r.startBar() == 3, "and lies in the bar it was played in (bar %d)", r.startBar());
+            const auto lastStrum = [&] { return r.player.startBeat.load() + (r.outcome()->strums.back() - r.outcome()->sound->line) * 110.0 / 60.0; };
+            const double was = lastStrum();
+            r.remove ({ 0, (int) (4.8 * 60.0 / 110.0 * 44100.0) });
+            settle (r);
+            check (r.startBar() == 4 && std::abs (lastStrum() - was) < 0.02, "without its first bar the rest stays in its place (bar %d, %.3f beats off)", r.startBar(), lastStrum() - was);
+            r.undo();
+            settle (r);
             check (std::abs (r.source()->audio->at (0, 30000) - made.audio.at (0, (int) (firstBeat * 44100.0) + 30000)) < 1.0e-5f, "every sample where it was");
         }
     }

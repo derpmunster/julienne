@@ -77,6 +77,8 @@ public:
     void silence (Selection);
     void fadeIn (Selection);
     void fadeOut (Selection);
+    /** Cuts off what is empty before the first sound and after the last one has rung out. False if nothing is. */
+    bool trimEnds();
     /** Only noise is to be heard there. An empty one: find it yourself again. */
     void learnNoise (Selection);
     bool knowsNoise() const noexcept { return now.silence.known(); }
@@ -160,6 +162,7 @@ private:
     void remember();
     void travel (std::vector<Moment>& from, std::vector<Moment>& to);
     template <typename Change> void cut (Selection, Change);
+    clean::Silence noiseIn (Selection) const;
     void changed();
     void order();
     void place();

@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "Ends.h"
 
 #include <juce_data_structures/juce_data_structures.h>
 
@@ -384,6 +385,43 @@ void Session::keepOnly (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.kee
 void Session::silence (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.silence (x.from, x.to); }); }
 void Session::fadeIn (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.fadeIn (x.from, x.to); }); }
 void Session::fadeOut (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.fadeOut (x.from, x.to); }); }
+
+/** The longest piece of it as it is in the recording. */
+clean::Silence Session::noiseIn (Selection s) const
+{
+    clean::Silence out;
+    int at = 0;
+    for (const Piece& p : now.cuts.all())
+    {
+        const int from = std::max (s.from, at), to = std::min (s.to, at + p.length());
+        if (juce::approximatelyEqual (p.in, 1.0f) && juce::approximatelyEqual (p.out, 1.0f) && to - from > out.to - out.from)
+            out = { p.from + from - at, p.from + to - at };
+        at += p.length();
+    }
+    return out;
+}
+
+bool Session::trimEnds()
+{
+    if (now.source == nullptr)
+        return false;
+    AudioData noiseAlone;
+    if (now.silence.known())
+        noiseAlone = Cuts (std::vector<Piece> { { now.silence.from, now.silence.to } }).render (*now.source->audio, 0);
+    const Ends e = findEnds (now.cuts.render (*now.source->audio, 0), now.silence.known() ? &noiseAlone : nullptr);
+    if (e.from <= 0 && e.fade <= 0)
+        return false;
+    // Noise finds out best from the silence around the playing what the noise is, so that has to be noted before it goes.
+    const clean::Silence noise = now.silence.known() ? now.silence : noiseIn ({ e.noiseFrom, e.noiseTo });
+    cut ({ 0, now.cuts.length() }, [this, &e, &noise] (Cuts& c, Selection)
+    {
+        if (e.fade > 0)
+            c.fadeOut (e.to - e.fade, e.to);
+        c.keepOnly (e.from, e.to);
+        now.silence = noise;
+    });
+    return true;
+}
 
 void Session::learnNoise (Selection s)
 {
