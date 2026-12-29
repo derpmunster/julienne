@@ -39,7 +39,7 @@ The loop is saved inside the project, so it never goes missing.
 
 ## Tahdistin
 
-An effect for FL Studio that takes in whole guitar takes, cuts and cleans them, and brings strums onto the beat. The name is Finnish for pacemaker, and so is its look.
+Takes in whole guitar takes, cuts and cleans them, and brings strums onto the beat. It is a Windows app of its own and an effect for FL Studio, and both do the same with a take. The name is Finnish for pacemaker, and so is its look.
 
 ![The window: the take as an ECG on paper whose squares are the beats, and below it the tempo, pacing, cleaning and the song](docs/tahdistin-window.png)
 
@@ -57,7 +57,9 @@ The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/)
 
 How well it hears strums and beats is measured in [guitar/README.md](guitar/README.md). It doesn't correct live playing.
 
-Tahdistin is also becoming a program of its own for Windows, for recording and editing takes without FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV. Setup asks whether to install the app, the plugin, or both. So far only the Setup file in the dev build does; the one on the page has the plugin alone.
+The app needs no FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV. One Setup file has both, and asks whether to install the app, the plugin, or both. For now that is the one in the dev build; the one on the page is 0.1.1, which has the plugin alone.
+
+![The app's window: the same, with the sound card, the input level and the song's tempo instead of the Playlist](docs/tahdistin-app-window.png)
 
 ## Build and test
 
