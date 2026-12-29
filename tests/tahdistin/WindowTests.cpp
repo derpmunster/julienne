@@ -210,6 +210,8 @@ void testTheApp (const juce::File& file, double empty)
         }
         settle();
     };
+    mouse.press ("detect");
+    settle();
     check (field.getTextFromValue (field.getValue()) == "None" && session.songBpm() == 0.0, "none at first");
     type ("112,5");
     check (session.songBpm() == 112.5 && tempo == 112.5 && field.getTextFromValue (field.getValue()) == "112.50 BPM", "with a comma (%s)", field.getTextFromValue (field.getValue()).toRawUTF8());
@@ -274,11 +276,18 @@ int main()
     check (idle < 1.0, "and nothing to do (%.1f%% of a core more than an empty window's %.1f)", idle, empty);
     window.filesDropped ({ file.getFullPathName() }, 100, 100);
     settle();
-    check (session.outcome() != nullptr && session.outcome()->sure && mouse.find ("send").isEnabled(), "a dropped take is there and counted");
+    check (session.outcome() != nullptr && ! session.isDetected() && mouse.find ("send").isEnabled() && ! mouse.find ("quantize").isEnabled(), "a dropped take is there as it came in");
+    check (window.message().contains ("Detect"), "and the line says how to go on: %s", window.message().toRawUTF8());
+    mouse.press ("detect");
+    settle();
+    check (session.outcome()->sure && ! mouse.find ("detect").isVisible() && ! session.isQuantized() && window.message().contains ("Quantize"), "Detect counts it");
+    mouse.press ("quantize");
+    settle();
+    check (session.isQuantized(), "and Quantize moves it");
 
     std::puts ("The paper");
     Trace& paper = window.paper();
-    const double beat = 60.0 / 110.0, line = session.outcome()->sound->line, bar = line + 4 * beat;
+    const double beat = 60.0 / 110.0, line = session.outcome()->sound->steady.line, bar = line + 4 * beat;
     const int length = session.cuts().length();
     mouse.drag (mouse.at (bar + 0.04), mouse.at (bar + 4 * beat - 0.05));
     const auto s = paper.selection();
@@ -318,9 +327,10 @@ int main()
     while (session.canUndo())
         session.undo();
     settle();                                   // undone to the empty window, then forward to the take
-    session.redo();
+    for (int i = 0; i < 3; ++i)                 // loaded, detected, quantized
+        session.redo();
     settle();
-    check (session.source() != nullptr && session.cuts().length() == length, "and all of that undone");
+    check (session.source() != nullptr && session.isQuantized() && session.cuts().length() == length, "and all of that undone");
 
     const auto whole = session.cuts();
     mouse.press ("trim");
@@ -357,7 +367,7 @@ int main()
     std::puts ("Rate");
     mouse.press ("later");
     settle();
-    check (std::abs (std::remainder (session.outcome()->sound->line - line - beat, 4 * beat)) < 0.02, "the bar moves");
+    check (std::abs (std::remainder (session.outcome()->sound->steady.line - line - beat, 4 * beat)) < 0.02 && ! session.isQuantized(), "the bar moves, and waits for Quantize");
     mouse.press ("earlier");
     settle();
     session.setSongBpm (112.0);
@@ -379,9 +389,11 @@ int main()
 
     std::puts ("Settings");
     changed = -1;
-    mouse.press ("on");
-    check (! session.isOn (tahdistin::settingOn) && changed == tahdistin::settingOn && ! mouse.find ("timing").isEnabled(), "Pacing off, and its settings rest");
-    mouse.press ("on");
+    mouse.press ("quantize");
+    check (session.isQuantized() && changed == tahdistin::settingOn, "Quantize, and the host hears of it");
+    mouse.press ("quantize");
+    check (! session.isQuantized() && mouse.find ("timing").isEnabled(), "a second press takes it back");
+    mouse.press ("quantize");
     mouse.press ("extreme");
     check (session.isOn (tahdistin::settingExtreme), "Extreme");
     mouse.drag (mouse.in ("timing", 0.9f, 0.8f), mouse.in ("timing", 0.4f, 0.8f));

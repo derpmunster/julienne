@@ -59,6 +59,7 @@ struct Order
     clean::Amounts amounts;
 
     // How it is read
+    bool listen = true;                         // false: nobody has asked for the beat, so it isn't looked for
     double songBpm = 0.0;                       // of the project, 0 = unknown
     bool withSong = false;                      // recorded while the song played, so that is its tempo
     double askedBpm = 0.0;                      // typed by hand, 0 = none
@@ -144,6 +145,8 @@ private:
     std::shared_ptr<const Analysis> analysis;
     guitar::Correction correction;
     int reading = 0, beatsInBar = 4, firstBar = 0;      // as in the outcome
+    std::vector<double> beats;                          // of the reading, in seconds of the sound
+    void count (Sound&) const;
     std::unique_ptr<guitar::Splicer> splicer;
     std::unique_ptr<guitar::Stretcher> stretcher;
 

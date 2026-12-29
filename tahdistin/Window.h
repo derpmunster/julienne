@@ -102,10 +102,10 @@ private:
 
     juce::Label bpm;
     std::array<juce::TextButton, 6> counts;
-    juce::TextButton fit, earlier { "< Bar" }, later { "Bar >" };
+    juce::TextButton detect { "Detect" }, fit, earlier { "< Bar" }, later { "Bar >" };
     Field inBar;
 
-    juce::TextButton on { "On" }, extreme { "Extreme" };
+    juce::TextButton on { "Quantize" }, extreme { "Extreme" };
     Field timing, loudness, noise, clicks, peaks, startBar;
     juce::TextButton withSong { "Play with song" }, sound { "Sound card" }, level { "Level" };
     Field songTempo;

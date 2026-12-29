@@ -30,6 +30,22 @@ double lineOf (const guitar::Correction& c, double begins)
     return c.firstBar + std::floor ((begins + hair - c.firstBar) / bar) * bar;
 }
 
+/** The beats as they were played, from the bar that the take begins in. */
+Pulse pulseOf (std::vector<double> beats, int firstBar, int beatsInBar, double begins)
+{
+    beats.erase (std::unique (beats.begin(), beats.end(), [] (double a, double b) { return b - a < 1.0e-3; }), beats.end());
+    if (beats.size() < 3)
+        return { begins, 0.0, {}, 0 };
+    Pulse p;
+    p.beat = (beats.back() - beats.front()) / (double) (beats.size() - 1);
+    p.played = std::move (beats);
+    p.first = -firstBar;
+    const double hair = 0.012, bar = std::floor (p.beatAt (begins + hair) / beatsInBar) * beatsInBar;
+    p.first -= (int) bar;
+    p.line = p.timeOf (0.0);
+    return p;
+}
+
 /** A part of the recording, and the take behind it. */
 AudioData joined (const AudioData& recording, const clean::Silence& part, const AudioData& take)
 {
@@ -247,13 +263,27 @@ void Workshop::run()
     }
 }
 
+/** Where the beats of the sound are. */
+void Workshop::count (Sound& s) const
+{
+    s.steady.line = s.played.line = leadSeconds;
+    if (correction.moves.empty() || correction.bpm <= 0.0)
+        return;
+    const guitar::Move& first = correction.moves.front();
+    s.beatsInBar = correction.beatsInBar;
+    s.steady = { lineOf (correction, std::min (first.from, first.to)), 60.0 / correction.bpm, {}, 0 };
+    s.played = pulseOf (beats, firstBar, beatsInBar, first.from);
+    if (s.played.beat <= 0.0)
+        s.played = s.steady;
+}
+
 /** The take after a cut, as it was played: the rest takes some seconds, and nobody should wait that long to see it. */
 void Workshop::preview (const Order& o, int number)
 {
     auto sound = std::make_shared<Sound>();
     sound->recorded = cut;
     sound->clean = sound->paced = clean;
-    sound->line = sound->takeBegins = leadSeconds;
+    sound->takeBegins = sound->steady.line = sound->played.line = leadSeconds;
     auto out = std::make_shared<Outcome>();
     out->order = number;
     out->preliminary = true;
@@ -263,9 +293,7 @@ void Workshop::preview (const Order& o, int number)
         out->sure = o.confirmed || o.known->readings[(size_t) reading].sure;
         for (const guitar::Move& m : correction.moves)
             out->strums.push_back (m.from);
-        sound->bpm = correction.bpm;
-        sound->beatsInBar = correction.beatsInBar;
-        sound->line = lineOf (correction, std::min (correction.moves.front().from, correction.moves.front().to));
+        count (*sound);
     }
     out->cuts = o.cuts;
     out->recordedPeaks = cutPeaks;
@@ -289,7 +317,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         steps = 0;
     if (! (o.amounts == was.amounts) || (o.amounts.noise > 0.0f && ! (o.silence == was.silence)))
         steps &= ~(cleaned | corrected);
-    if (o.askedBpm != was.askedBpm || o.songBpm != was.songBpm || o.withSong != was.withSong)
+    if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.songBpm != was.songBpm || o.withSong != was.withSong)
         steps &= ~(analysed | corrected);
     if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm)
         steps &= ~corrected;
@@ -346,12 +374,12 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
     }
     if (outdated (number))
         return nullptr;
-    if (isNew && o.known == nullptr)
+    if (isNew && o.known == nullptr && o.listen)
         preview (o, number);
 
     if ((steps & analysed) == 0)
     {
-        analysis = o.known != nullptr ? o.known : std::make_shared<const Analysis> (analyse (without (*cut, lead), o.songBpm, o.withSong, o.askedBpm));
+        analysis = o.known != nullptr ? o.known : ! o.listen ? std::make_shared<const Analysis>() : std::make_shared<const Analysis> (analyse (without (*cut, lead), o.songBpm, o.withSong, o.askedBpm));
         steps |= analysed;
     }
     if (outdated (number))
@@ -363,6 +391,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         stretcher.reset();
         correction = {};
         reading = 0;
+        beats.clear();
         if (! analysis->readings.empty())
         {
             const double shift = lead / cut->sampleRate;
@@ -379,6 +408,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
             r.firstBar = ((r.firstBar + o.barLater) % r.beatsInBar + r.beatsInBar) % r.beatsInBar;
             beatsInBar = r.beatsInBar;
             firstBar = r.firstBar;
+            beats = r.beats;
             // A take that was meant for the song gets exactly the song's tempo.
             correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0);
         }
@@ -404,8 +434,6 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
     sound->recorded = cut;
     sound->clean = clean;
     sound->paced = clean;
-    sound->bpm = correction.bpm;
-    sound->beatsInBar = correction.beatsInBar;
     for (const guitar::Move& m : correction.moves)
         out->strums.push_back (m.from);
     if (out->sure && (o.timing > 0.0f || o.loudness > 0.0f))
@@ -428,9 +456,8 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
                 out->strums[i] = (double) plan.strums[i] / clean->sampleRate;
         }
     }
-    const double first = correction.moves.empty() ? leadSeconds : std::min (correction.moves.front().from, correction.moves.front().to);
     sound->takeBegins = leadSeconds;
-    sound->line = correction.moves.empty() ? leadSeconds : lineOf (correction, first);
+    count (*sound);
     out->recordedPeaks = cutPeaks;
     out->cleanPeaks = cleanPeaks;
     out->pacedPeaks = sound->paced == clean ? cleanPeaks : std::make_shared<const Peaks> (*sound->paced);

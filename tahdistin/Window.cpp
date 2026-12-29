@@ -67,7 +67,7 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
     button (play, "play", app ? "Listen from the blue mark. The space bar does the same. Click on the ruler or the paper to move the mark."
                               : "Listen from the blue mark, without the song. Click on the ruler or the paper to move the mark.", [this] { playOrStop(); });
     button (click, "click", "A click on the beats while you listen here, to hear whether the count is right.", [this] { session.player.click = ! session.player.click; refresh(); });
-    button (compare, "compare", "Hear and see the take as it was recorded, before cleaning and pacing.", [this] { session.setCompare (! session.compares()); });
+    button (compare, "compare", "Hear and see the take as it was recorded, before cleaning and quantizing.", [this] { session.setCompare (! session.compares()); });
     button (remove, "delete", "Take the selection out. What comes after it moves up, and stays on the beat. The Delete key does the same.", [this] { cutOut(); });
     button (silence, "silence", "Make the selection silent. What comes after it stays where it is.", [this] { session.silence (trace.selection()); });
     button (fadeIn, "fadeIn", "Fade in from the start of the selection to its end.", [this] { session.fadeIn (trace.selection()); });
@@ -82,7 +82,7 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
 
     // The rate.
     bpm.setComponentID ("bpm");
-    bpm.setHelpText ("The tempo of the take. Click and type another one, or clear it to let Tahdistin find it again.");
+    bpm.setHelpText ("The tempo of the take. Click to type it, or press Detect. Clear it to let Tahdistin find it again.");
     bpm.setFont (look.font (52.0f, true));
     bpm.setBorderSize ({});
     bpm.setEditable (true, false, true);
@@ -97,6 +97,7 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         refresh();
     };
     addAndMakeVisible (bpm);
+    button (detect, "detect", "Find the tempo and the bars. Nothing in the take changes.", [this] { session.detect(); });
     for (int i = 0; i < (int) counts.size(); ++i)
         button (counts[(size_t) i], "count", "Another way to count the take. Play it with the click and pick the one that sounds right.", [this, i] { session.chooseReading (i); });
     button (fit, "fit", "Keep the count, but give the take exactly the song's tempo.", [this] { session.useSongBpm(); });
@@ -125,8 +126,8 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         slider.setDoubleClickReturnValue (true, 100.0 * Session::standard (setting));
         slider.onValueChange = [this, &slider, setting] { session.set (setting, (float) (slider.getValue() / 100.0)); if (onSetting) onSetting (setting); };
     };
-    amount (timing, settingTiming, "timing", "Timing", "How far strums move to where you usually play them. 0 is as played.");
-    amount (loudness, settingLoudness, "loudness", "Loudness", "How far strums that are too loud or too soft come to the usual level.");
+    amount (timing, settingTiming, "timing", "Timing", "How far Quantize moves strums to where you usually play them. 0 is as played.");
+    amount (loudness, settingLoudness, "loudness", "Loudness", "How far Quantize brings strums that are too loud or too soft to the usual level.");
     timing.getProperties().set ("pacing", true);
     loudness.getProperties().set ("pacing", true);
     amount (noise, settingNoise, "noise", "Noise", "Hiss, static and mains hum. Double-click for none.");
@@ -143,8 +144,13 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
             refresh();
         });
     };
-    toggle (on, settingOn, "on", "Pacing on or off. Off keeps your own timing and loudness, for playing that is meant to be free. Cuts and cleaning stay.");
-    toggle (extreme, settingExtreme, "extreme", "Every strum exactly on the grid and evenly loud, instead of where you usually play it.");
+    button (on, "quantize", "Move the strums onto the beat, as far as Timing and Loudness say. Press it again to have them back as you played them.", [this]
+    {
+        session.quantize (! session.isQuantized());
+        if (onSetting)
+            onSetting (settingOn);
+    });
+    toggle (extreme, settingExtreme, "extreme", "Quantize puts every strum exactly on the grid and evenly loud, instead of where you usually play it.");
     toggle (withSong, settingWithSong, "withSong", "The take plays in its place in the song, instead of this mixer slot's input.");
     field (startBar, "startBar", "Starts in bar", 1.0, 999.0, "The song's bar that the take's first bar plays in.");
     startBar.setChangeNotificationOnlyOnRelease (true);
@@ -238,20 +244,19 @@ void Window::refresh()
         b.getProperties().set ("asks", ! o->sure);
         b.repaint();
     }
-    inBar.setEnabled (counted);
-    inBar.setValue (counted ? o->correction.beatsInBar : 4.0, juce::dontSendNotification);
+    detect.setVisible (idle && ! session.isWorking() && ! counts[0].isVisible());
+    inBar.setEnabled (known);
+    inBar.setValue (counted ? o->correction.beatsInBar : session.beatsInBar() > 0 ? session.beatsInBar() : 4.0, juce::dontSendNotification);
     earlier.setEnabled (counted);
     later.setEnabled (counted);
     const double song = session.songBpm(), away = counted && song > 0.0 ? std::abs (o->correction.bpm / song - 1.0) : 0.0;
     fit.setVisible (counted && o->sure && away > 0.00002 && away < 0.08);
     fit.setButtonText ("Fit to " + juce::String (song, std::abs (song - std::round (song)) < 0.005 ? 0 : 2));
 
-    on.setToggleState (session.isOn (settingOn), juce::dontSendNotification);
-    on.setButtonText (session.isOn (settingOn) ? "On" : "Off");
+    on.setToggleState (session.isQuantized(), juce::dontSendNotification);
+    on.setEnabled (idle && (session.isQuantized() || session.canQuantize()));
     extreme.setToggleState (session.isOn (settingExtreme), juce::dontSendNotification);
     withSong.setToggleState (session.isOn (settingWithSong), juce::dontSendNotification);
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &extreme, &timing, &loudness })
-        c->setEnabled (session.isOn (settingOn));
     for (const auto& [slider, setting] : { std::pair (&timing, settingTiming), std::pair (&loudness, settingLoudness), std::pair (&noise, settingNoise), std::pair (&clicks, settingClicks), std::pair (&peaks, settingPeaks) })
         if (! slider->isMouseButtonDown (true))
             slider->setValue (100.0 * session.get (setting), juce::dontSendNotification);
@@ -313,15 +318,19 @@ juce::String Window::message() const
         return trace.getHelpText();
     const auto o = session.outcome();
     if (session.isWorking())
-        return session.isLoading() || o == nullptr || ! o->sure ? "Listening to the take" : "Pacing the take";
+        return session.isLoading() ? "Loading the take" : ! session.isDetected() ? "Working on the take" : o == nullptr || ! o->sure ? "Listening for the beat" : session.isQuantized() ? "Quantizing the take" : "Working on the take";
     if (sent.isNotEmpty())
         return sent;
     if (o == nullptr)
         return {};
+    if (! session.isDetected())
+        return "The take is as it came in. Drag on it to select and cut. To quantize it, press Detect or type its tempo.";
     if (! o->sure)
         return o->analysis->readings.empty() || o->correction.bpm <= 0.0
-                   ? "No clear beat, so the take plays as you played it. If you know the tempo, type it in under Rate."
-                   : "The beat isn't clear, so nothing is moved yet. Turn on Click, press Play and pick the count that fits.";
+                   ? "No clear beat was found. If you know the tempo, type it in under Rate."
+                   : "The beat isn't clear. Turn on Click, press Play and pick the count that fits. Then press Quantize.";
+    if (! session.isQuantized())
+        return "Nothing is moved yet. Click and Play let you hear if the count is right. Then press Quantize.";
     if (session.songBpm() > 0.0 && std::abs (o->correction.bpm / session.songBpm() - 1.0) >= 0.08)
         return "The take is at " + juce::String (o->correction.bpm, 1) + " BPM and the song at " + juce::String (session.songBpm(), 1) + ", so they won't stay together.";
     if (o->report.humHz > 0.0 && ! trace.selection().any())
@@ -454,6 +463,7 @@ void Window::resized()
     // Rate
     const int row1 = groupTop + 20, row2 = groupTop + 76, row3 = groupTop + 109;
     bpm.setBounds (groupX[0], row1 - 2, 150, 54);
+    detect.setBounds (groupX[0], row2, 110, 27);
     fit.setBounds (groupX[0] + 234, row1 + 14, 104, 28);
     for (int i = 0; i < (int) counts.size(); ++i)
         counts[(size_t) i].setBounds (groupX[0] + i * 57, row2, 53, 27);
@@ -462,8 +472,8 @@ void Window::resized()
     later.setBounds (groupX[0] + 258, row3, 80, 29);
 
     const int tall = 36, y[] { groupTop + 22, groupTop + 62, groupTop + 102 };
-    on.setBounds (groupX[1], y[0], 62, tall);
-    extreme.setBounds (groupX[1] + 68, y[0], groupWidth[1] - 68, tall);
+    on.setBounds (groupX[1], y[0], 94, tall);
+    extreme.setBounds (groupX[1] + 100, y[0], groupWidth[1] - 100, tall);
     timing.setBounds (groupX[1], y[1], groupWidth[1], tall);
     loudness.setBounds (groupX[1], y[2], groupWidth[1], tall);
     noise.setBounds (groupX[2], y[0], groupWidth[2], tall);

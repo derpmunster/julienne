@@ -100,7 +100,33 @@ int main()
     if (s.outcome() == nullptr)
         return 1;
     check (s.source()->audio->channels == 1, "the same sound on both sides is kept once");
-    check (s.outcome()->sure && std::abs (s.outcome()->correction.bpm - 110.0) < 0.01 && edits > 0, "knows the beat");
+    const auto asLoaded = s.outcome();
+    float changed = 0.0f;
+    for (int n = 0; n < made.audio.frames; ++n)
+        changed = std::max (changed, std::abs (s.heard()->at (0, n + (int) (tahdistin::leadSeconds * 44100.0)) - made.audio.at (0, n)));
+    check (changed < 1.0e-6f && ! s.isDetected() && ! s.isQuantized() && ! s.canQuantize() && asLoaded->analysis->readings.empty() && edits > 0, "stays as it came in, and nobody has looked for the beat");
+    s.quantize (true);
+    check (! s.isQuantized() && ! s.canUndo(), "without a count there is nothing to quantize");
+    s.detect();
+    settle (s);
+    check (s.outcome()->sure && std::abs (s.outcome()->correction.bpm - 110.0) < 0.01 && s.canQuantize(), "Detect knows the beat");
+    check (! s.isQuantized() && same (s.heard(), asLoaded->sound->clean.get()), "and moves nothing");
+    {
+        // The beats of the take as it was played are the player's own, and those of the quantized one are even.
+        double furthest = 0.0;
+        const Pulse& p = s.pulse();
+        for (const double b : made.beats)
+            furthest = std::max (furthest, std::abs (p.timeOf (std::round (p.beatAt (b + tahdistin::leadSeconds))) - b - tahdistin::leadSeconds));
+        check (furthest < 0.06 && std::abs (p.beatAt (p.timeOf (7.3)) - 7.3) < 1.0e-6 && std::abs (p.beatAt (p.timeOf (-2.5)) + 2.5) < 1.0e-6, "its beats follow the player (%.0f ms at most)", 1000.0 * furthest);
+    }
+    s.quantize (true);
+    check (s.isQuantized() && s.heard() == s.outcome()->sound->paced.get() && ! same (s.heard(), asLoaded->sound->clean.get()), "Quantize moves the strums, at once");
+    settle (s);
+    s.undo();
+    check (! s.isQuantized() && s.isDetected(), "undone");
+    s.redo();
+    settle (s);
+    check (s.isQuantized(), "and redone");
     s.load (folder().getChildFile ("nothing.wav"));
     check (settle (s) && s.problem().isNotEmpty() && s.source() != nullptr, "a file that can't be read leaves the take alone");
 
@@ -110,7 +136,7 @@ int main()
     s.remove ({ length - seconds (s, 5.0), length });
     check (s.cuts().length() == length - seconds (s, 5.0) && ! s.isShown(), "the tail goes at once");
     settle (s);
-    check (s.isShown() && s.outcome()->sure && std::abs (s.outcome()->sound->line - full->sound->line) < 0.02, "the count stays");
+    check (s.isShown() && s.outcome()->sure && std::abs (s.outcome()->sound->steady.line - full->sound->steady.line) < 0.02, "the count stays");
     const int bar = seconds (s, 4 * 60.0 / 110.0);
     s.silence ({ bar, bar + 1000 });
     s.fadeOut ({ 3 * bar, 4 * bar });
@@ -132,9 +158,17 @@ int main()
     s.undo();
     settle (s);
     check (s.source() != nullptr && s.outcome() != nullptr, "and back");
-    while (s.canUndo())
-        s.undo();
-    settle (s);
+    const auto afresh = [&]
+    {
+        while (s.canUndo())
+            s.undo();
+        settle (s);
+        s.detect();
+        settle (s);
+        s.quantize (true);
+        settle (s);
+    };
+    afresh();
 
     std::puts ("Places");
     double off = 0.0;
@@ -145,10 +179,11 @@ int main()
     check (phrase.any() && phrase.from < length / 2 && phrase.to > length / 2, "a double-click takes what plays there");
 
     std::puts ("Beat");
-    const double line = s.outcome()->sound->line;
+    const double line = s.outcome()->sound->steady.line;
     s.moveBar (1);
     settle (s);
-    check (std::abs (std::remainder (s.outcome()->sound->line - line - 60.0 / 110.0, 4 * 60.0 / 110.0)) < 0.02, "the bar moves by a beat");
+    check (std::abs (std::remainder (s.outcome()->sound->steady.line - line - 60.0 / 110.0, 4 * 60.0 / 110.0)) < 0.02, "the bar moves by a beat");
+    check (! s.isQuantized() && s.heard() == s.outcome()->sound->clean.get(), "and the strums go back until Quantize is pressed again");
     s.setBeatsInBar (3);
     settle (s);
     check (juce::roundToInt (s.outcome()->correction.beatsInBar) == 3, "in three");
@@ -164,8 +199,19 @@ int main()
     check (s.outcome()->sure && std::abs (s.outcome()->correction.bpm - 55.0) < 1.0, "a tempo typed by hand (%.2f)", s.outcome()->correction.bpm);
     while (s.canUndo())
         s.undo();
-    s.setSongBpm (110.0);
     settle (s);
+    s.setSongBpm (110.0);
+    s.setBeatsInBar (3);
+    settle (s);
+    check (! s.isDetected() && s.beatsInBar() == 3 && s.outcome()->analysis->readings.empty(), "the beats in a bar can be chosen first");
+    s.detect();
+    settle (s);
+    check (juce::roundToInt (s.outcome()->correction.beatsInBar) == 3 && ! s.isQuantized(), "and Detect keeps them");
+    s.undo();
+    s.setBpm (110.0);
+    settle (s);
+    check (s.outcome()->sure && juce::roundToInt (s.outcome()->correction.beatsInBar) == 3 && ! s.isQuantized(), "a typed tempo too");
+    afresh();
 
     std::puts ("Settings");
     s.set (settingTiming, 0.4f);
@@ -219,6 +265,38 @@ int main()
         check (same (other.heard(), s.heard()), "also when it was saved in the middle of the work");
     }
 
+    {
+        // A project from 0.2.0, where a take was paced as soon as it came in, or not with Pacing off.
+        for (const bool on : { true, false })
+        {
+            settle (s);
+            juce::MemoryBlock now;
+            s.save (now);
+            juce::ValueTree old = tahdistin::unseal (now.getData(), now.getSize());
+            old.setProperty ("on", on ? 1.0f : 0.0f, nullptr);
+            old.getChildWithName ("Take").removeProperty ("listens", nullptr);
+            old.getChildWithName ("Take").removeProperty ("evenBars", nullptr);
+            const juce::MemoryBlock sealed = tahdistin::seal (old);
+            tahdistin::Session other;
+            check (other.restore (sealed.getData(), sealed.getSize()) && settle (other), "a project from 0.2.0 opens");
+            check (same (other.heard(), on ? s.outcome()->sound->paced.get() : s.outcome()->sound->clean.get()) && other.isQuantized() == on
+                       && juce::exactlyEqual (other.pulse().line, s.outcome()->sound->steady.line), "and sounds as before, in the same place, with Pacing %s", on ? "on" : "off");
+        }
+    }
+    {
+        tahdistin::Session t;
+        t.load (wav);
+        settle (t);
+        t.set (settingNoise, 0.6f);
+        t.set (settingTiming, 0.7f);
+        t.load (wav);
+        settle (t);
+        check (t.get (settingNoise) <= 0.0f && t.get (settingTiming) > 0.6f && same (t.heard(), t.outcome()->sound->recorded.get()), "the next take isn't cleaned like the one before");
+        t.undo();
+        settle (t);
+        check (t.get (settingNoise) > 0.5f, "which has its cleaning back when it comes back");
+    }
+
     std::puts ("Ends");
     {
         // The same take after two seconds of waiting, and with three more at the end. Not quite silent, as in any room.
@@ -235,16 +313,18 @@ int main()
         t.setSongBpm (110.0);
         t.load (longer);
         settle (t);
+        t.detect();
+        settle (t);
         check (t.cuts().length() == a.frames, "nothing is cut off by itself");
         t.setStartBar (3);
-        const double beats = t.outcome()->sound->line;
+        const double beats = t.outcome()->sound->steady.line;
         const int firstStrum = before + (int) (made.strums.front().seconds * 44100.0);
         check (t.trimEnds() && settle (t), "only when asked to");
         const tahdistin::Piece first = t.cuts().all().front(), last = t.cuts().all().back();
         check (first.from < firstStrum && first.from > firstStrum - 6000 && last.to > before + (int) (made.beats.back() * 44100.0) && last.to < a.frames - 44100,
                "keeps %.2f to %.2f s of %.2f", first.from / 44100.0, last.to / 44100.0, a.frames / 44100.0);
         check (t.outcome()->sure && std::abs (t.outcome()->correction.bpm - 110.0) < 0.01 && t.startBar() == 3
-                   && std::abs (std::remainder (t.outcome()->sound->line - beats + first.from / 44100.0, 4 * 60.0 / 110.0)) < 0.02, "the count and the place in the song stay");
+                   && std::abs (std::remainder (t.outcome()->sound->steady.line - beats + first.from / 44100.0, 4 * 60.0 / 110.0)) < 0.02, "the count and the place in the song stay");
         check (t.knowsNoise() && ! t.trimEnds(), "it remembers the noise, and a second time there is nothing left");
         t.undo();
         check (t.cuts().length() == a.frames && ! t.knowsNoise(), "one step to undo");
@@ -256,7 +336,7 @@ int main()
     double rate = 0.0;
     const auto got = read (out, rate);
     const AudioData* heard = s.heard();
-    const int from = (int) std::lround (s.outcome()->sound->line * 44100.0);
+    const int from = (int) std::lround (s.pulse().line * 44100.0);
     float most = 0.0f;
     for (int n = 500; n < got.getNumSamples(); ++n)
         most = std::max (most, std::abs (got.getSample (0, n) - heard->at (0, from + n)));
@@ -302,8 +382,15 @@ int main()
         check (! r.isRecording() && settle (r) && r.source() != nullptr && std::abs (r.source()->recordedAt - 8.0) < 1.0e-9, "ends with the song");
         if (r.source() != nullptr)
         {
-            check (r.outcome()->sure && r.startBar() == 3, "and lies in the bar it was played in (bar %d)", r.startBar());
-            const auto lastStrum = [&] { return r.player.startBeat.load() + (r.outcome()->strums.back() - r.outcome()->sound->line) * 110.0 / 60.0; };
+            check (! r.isDetected() && r.startBar() == 3 && std::abs (r.player.startBeat - 8.0) < 1.0e-9, "and lies exactly where it was played (bar %d)", r.startBar());
+            r.detect();
+            settle (r);
+            const double strays = r.player.startBeat + (tahdistin::leadSeconds - r.pulse().line) * 110.0 / 60.0;
+            check (r.outcome()->sure && r.startBar() == 3 && std::abs (strays - 8.0) < 1.0e-3, "also when its beat is known (%.4f)", strays);
+            r.quantize (true);
+            settle (r);
+            check (r.isQuantized() && r.startBar() == 3 && std::abs (r.player.startBeat - 8.0) < 1.0e-9, "quantized, its bars are the song's (bar %d)", r.startBar());
+            const auto lastStrum = [&] { return r.player.startBeat.load() + (r.outcome()->strums.back() - r.outcome()->sound->steady.line) * 110.0 / 60.0; };
             const double was = lastStrum();
             r.remove ({ 0, (int) (4.8 * 60.0 / 110.0 * 44100.0) });
             settle (r);

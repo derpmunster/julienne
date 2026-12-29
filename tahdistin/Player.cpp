@@ -124,18 +124,18 @@ void Player::add (Head& h, float* out, int frames, double speed, float target, f
     }
 }
 
-void Player::clicks (float* out, int frames, const Sound& s, double seconds)
+void Player::clicks (float* out, int frames, const Pulse& p, double beatsInBar, double seconds)
 {
-    if (s.bpm <= 0.0)
+    if (p.beat <= 0.0)
         return;
-    const double beat = 60.0 / s.bpm, step = 1.0 / rate;
+    const double step = 1.0 / rate;
     for (int i = 0; i < frames; ++i)
     {
-        const double t = seconds + i * step, n = std::floor ((t - s.line) / beat + 1.0e-9), since = t - s.line - n * beat;
+        const double t = seconds + i * step, n = std::floor (p.beatAt (t) + 1.0e-9), since = t - p.timeOf (n);
         if (since < step)
         {
             clickPhase = since;
-            const double inBar = n - std::floor (n / s.beatsInBar) * s.beatsInBar;
+            const double inBar = n - std::floor (n / beatsInBar) * beatsInBar;
             clickPitch = inBar < 0.5 ? 3500.0 : 2500.0;
         }
         if (clickPhase < 0.0)
@@ -145,6 +145,33 @@ void Player::clicks (float* out, int frames, const Sound& s, double seconds)
         out[2 * i + 1] += x;
         clickPhase = clickPhase > 0.05 ? -1.0 : clickPhase + step;
     }
+}
+
+double Pulse::timeOf (double n) const noexcept
+{
+    if (played.size() < 2)
+        return line + n * beat;
+    const double at = n - first, last = (double) played.size() - 1.0;
+    if (at <= 0.0)
+        return played.front() + at * beat;
+    if (at >= last)
+        return played.back() + (at - last) * beat;
+    const auto i = (size_t) at;
+    return played[i] + (at - (double) i) * (played[i + 1] - played[i]);
+}
+
+double Pulse::beatAt (double seconds) const noexcept
+{
+    if (beat <= 0.0)
+        return 0.0;
+    if (played.size() < 2)
+        return (seconds - line) / beat;
+    if (seconds <= played.front())
+        return first + (seconds - played.front()) / beat;
+    if (seconds >= played.back())
+        return first + (double) played.size() - 1.0 + (seconds - played.back()) / beat;
+    const auto i = (size_t) (std::upper_bound (played.begin(), played.end(), seconds) - played.begin()) - 1;
+    return first + (double) i + (seconds - played[i]) / (played[i + 1] - played[i]);
 }
 
 //==============================================================================
@@ -234,14 +261,15 @@ void Player::process (const float* in, float* out, int frames, const SongTime& s
     double seconds = 0.0;
     if (follows)
     {
-        const double there = now->line + (song.beat - startBeat) * 60.0 / std::max (1.0, song.bpm);
+        const double line = (steady ? now->steady : now->played).line;
+        const double there = line + (song.beat - startBeat) * 60.0 / std::max (1.0, song.bpm);
         const double moved = (song.beat - lastBeat) * 60.0 / std::max (1.0, lastBpm);       // since the last block, by the song
         const bool sameTempo = std::abs (song.bpm - lastBpm) < 1.0e-6;
         if (! wasFollowing || (sameTempo && std::abs (there - songSeconds) > jumpSeconds) || std::abs (moved) > 1.0)
             songSeconds = there;                // begins here, or was sent somewhere else
         else
-            songSeconds += now->line - lastLine;
-        lastLine = now->line;
+            songSeconds += line - lastLine;
+        lastLine = line;
         seconds = songSeconds;
         listening = false;
     }
@@ -304,7 +332,7 @@ void Player::process (const float* in, float* out, int frames, const SongTime& s
             }
         }
     if (listens && click)
-        clicks (out, frames, *now, seconds);
+        clicks (out, frames, steady ? now->steady : now->played, now->beatsInBar, seconds);
     else
         clickPhase = -1.0;
 

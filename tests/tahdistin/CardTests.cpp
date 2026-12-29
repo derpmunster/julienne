@@ -454,6 +454,9 @@ void testRecording (const Cable& cable)
         check (take.channels == 1 && secondsOf (take) >= 8.0, "a mono take of %.2f s at %.0f Hz", secondsOf (take), take.sampleRate);
         if (take.sampleRate == guitar->rate())
             checkPlayed (channelOf (take, 0), guitar->sound[0], "what was played");
+        check (! app.session().isDetected(), "left as it came in");
+        app.session().detect();
+        app.settle();
         const auto o = app.session().outcome();
         check (o != nullptr && std::abs (o->correction.bpm - 110.0) < 2.0, "its tempo is found: %.1f", o != nullptr ? o->correction.bpm : 0.0);
     }

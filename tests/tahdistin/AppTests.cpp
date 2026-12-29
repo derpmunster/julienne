@@ -312,8 +312,11 @@ void testTheTake (const juce::File& folder)
         check (take.sampleRate == 48000.0 && take.frames > 20 * 48000, "at the input's own sample rate");
         check (take.channels == 1, "a guitar in one of two inputs is a mono take");
         check (isWhatWasPlayed (take, desk.played, 0), "exactly as it was played");
+        check (! app->session().isDetected() && ! app->session().isQuantized(), "and nothing is done to it");
+        app->session().detect();
+        app->settle();
         const auto o = app->session().outcome();
-        check (o != nullptr && o->sure && std::abs (o->correction.bpm - 110.0) < 1.0, "and its beat is found");
+        check (o != nullptr && o->sure && std::abs (o->correction.bpm - 110.0) < 1.0, "its beat is found when asked for");
     }
     check (desk.openOutputs == 0 && desk.heard[0].empty(), "nothing went to the speakers meanwhile");
     check (until ([&] { return desk.openInputs == 0; }, 3000), "soon after that the input is closed");
@@ -343,6 +346,8 @@ void testTheTake (const juce::File& folder)
         s.set (settingTiming, 0.4f);
         s.set (settingNoise, 0.3f);
         s.setBeatsInBar (3);
+        app->settle();
+        s.quantize (true);
         dynamic_cast<juce::Slider&> (*app->window.findChildWithID ("songTempo")).setValue (111.5, juce::sendNotificationSync);
         app->settle();
         check (s.isWorkedOn() && ! s.hasWav(), "the take is worked on");
@@ -366,7 +371,7 @@ void testTheTake (const juce::File& folder)
         tahdistin::Session& s = app->session();
         check (s.source() != nullptr && same (s.source()->audio.get(), source->audio.get()) && s.source()->name == "Recording 1", "opens with the same take");
         check (app->settle() && s.cuts() == cuts && s.get (settingTiming) == 0.4f && s.get (settingNoise) == 0.3f && s.hasWav() && s.isWorkedOn(), "with the same cuts and settings");
-        check (s.songBpm() == 111.5, "and the same song tempo");
+        check (s.isQuantized() && s.songBpm() == 111.5, "quantized as before, and with the same song tempo");
         check (s.outcome()->correction.beatsInBar == 3 && s.outcome()->correction.bpm == bpm, "counted the same way");
         const juce::File again = s.writeWav (folder.getChildFile ("wavs"));
         check (again != wav && again.hasIdenticalContentTo (wav), "and it sounds the same to the bit");
@@ -492,7 +497,8 @@ void testTheSoundCard (const juce::File& folder)
     check (app->session().isRecording() && desk.lastOpened == "Guitar box" && app->session().problem().isEmpty(), "back again, it records");
     until ([&] { return app->session().recordedSeconds() > 3.0; });
     app->cards->last->changeRate (44100.0);
-    const bool ended = until ([&] { return ! app->session().isRecording(); }, 2000) && app->settle();
+    const bool ended = until ([&] { return ! app->session().isRecording(); }, 2000) && app->settle()
+                       && until ([&] { return app->session().problem().isNotEmpty(); }, 2000);        // the card looks a few times a second
     check (ended && app->session().problem().contains ("changed in Windows"), "another sample rate ends it: %s", app->session().problem().toRawUTF8());
     check (app->session().source()->audio->sampleRate == 48000.0 && isWhatWasPlayed (*app->session().source()->audio, desk.played, 0), "with the take up to there at the old one");
     pump (300);
