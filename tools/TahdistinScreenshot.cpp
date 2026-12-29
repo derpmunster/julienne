@@ -2,7 +2,7 @@
   ==============================================================================
     Tahdistin - TahdistinScreenshot.cpp
 
-    tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record]
+    tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|-] [app]
   ==============================================================================
 */
 #include "../tahdistin/Window.h"
@@ -13,7 +13,7 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::puts ("tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record]");
+        std::puts ("tahdistin_screenshot out.png [take.wav] [scale] [song's BPM] [seconds from-to] [selected from-to] [off|compare|record|-] [app]");
         return 1;
     }
     const juce::ScopedJuceInitialiser_GUI juceInit;
@@ -31,7 +31,10 @@ int main (int argc, char** argv)
             pump (10);
         pump (30);
     }
-    Window window (session, {});
+    HostTools tools;
+    if (argc > 8 && juce::String (argv[8]) == "app")
+        tools.openSound = [] (bool) { return juce::String(); };
+    Window window (session, tools);
     session.onChange = [&] { window.refresh(); };
 
     const juce::String mode = argc > 7 ? argv[7] : "";

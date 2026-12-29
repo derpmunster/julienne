@@ -14,15 +14,6 @@ constexpr int stateVersion = 1;
 constexpr size_t mostPackedBytes = 200u << 20;
 constexpr size_t mostMoments = 60, mostSources = 3;  // undo holds that many recordings
 
-/** FNV-1a: a damaged project must not keep JUCE's reader busy for minutes. */
-juce::int64 checksum (const void* data, size_t size)
-{
-    juce::uint64 sum = 14695981039346656037u;
-    for (const auto* p = static_cast<const juce::uint8*> (data), *end = p + size; p != end; ++p)
-        sum = (sum ^ *p) * 1099511628211u;
-    return (juce::int64) sum;
-}
-
 /** Most guitars are recorded in mono, whatever the file says. */
 void foldToMono (Pcm& pcm)
 {
@@ -33,6 +24,39 @@ void foldToMono (Pcm& pcm)
             return;
     for (size_t i = 0; i < pcm.data.size() / 2; ++i)
         pcm.data[i] = pcm.data[2 * i];
+    pcm.data.resize (pcm.data.size() / 2);
+    pcm.data.shrink_to_fit();
+    pcm.channels = 1;
+}
+
+/** Drops the side that has nothing but its own noise, if the other one has more. */
+void keepPlayingSide (Pcm& pcm)
+{
+    const int piece = std::max (1, (int) (0.05 * pcm.sampleRate)), pieces = pcm.frames / piece;
+    if (pcm.channels != 2 || pieces < 4)
+        return;
+    double loud[2], usual[2];
+    for (int c = 0; c < 2; ++c)
+    {
+        std::vector<double> levels;
+        for (int p = 0; p < pieces; ++p)
+        {
+            double sum = 0.0;
+            for (int i = p * piece; i < (p + 1) * piece; ++i)
+                sum += juce::square ((double) pcm.data[(size_t) (2 * i + c)]);
+            levels.push_back (std::sqrt (sum / piece));
+        }
+        std::sort (levels.begin(), levels.end());
+        loud[c] = levels[levels.size() * 19 / 20];
+        usual[c] = levels[levels.size() / 4];
+    }
+    const int quiet = loud[0] < loud[1] ? 0 : 1, playing = 1 - quiet;
+    const bool faint = loud[quiet] < 0.03 * loud[playing];                                          // 30 dB below: at most a leak from the other one
+    const bool steady = loud[quiet] < 0.25 * loud[playing] && loud[quiet] < 2.0 * usual[quiet];     // 12 dB below, and never louder: hum or hiss
+    if (! faint && ! steady)
+        return;
+    for (size_t i = 0; i < pcm.data.size() / 2; ++i)
+        pcm.data[i] = pcm.data[2 * i + (size_t) playing];
     pcm.data.resize (pcm.data.size() / 2);
     pcm.data.shrink_to_fit();
     pcm.channels = 1;
@@ -67,6 +91,38 @@ std::vector<double> numbersIn (const juce::var& v)
 
 } // namespace
 
+//==============================================================================
+/** FNV-1a: a damaged project must not keep JUCE's reader busy for minutes. */
+juce::int64 checksum (const void* data, size_t size)
+{
+    juce::uint64 sum = 14695981039346656037u;
+    for (const auto* p = static_cast<const juce::uint8*> (data), *end = p + size; p != end; ++p)
+        sum = (sum ^ *p) * 1099511628211u;
+    return (juce::int64) sum;
+}
+
+juce::MemoryBlock seal (const juce::ValueTree& t)
+{
+    juce::MemoryOutputStream data;
+    t.writeToStream (data);
+    juce::MemoryBlock out;
+    juce::MemoryOutputStream stream (out, false);
+    stream.writeInt (stateMark);
+    stream.writeInt64 (checksum (data.getData(), data.getDataSize()));
+    stream.write (data.getData(), data.getDataSize());
+    stream.flush();
+    return out;
+}
+
+juce::ValueTree unseal (const void* data, size_t size)
+{
+    juce::MemoryInputStream stream (data, size, false);
+    if (size < 12 || stream.readInt() != stateMark || stream.readInt64() != checksum (static_cast<const char*> (data) + 12, size - 12))
+        return {};
+    return juce::ValueTree::readFromStream (stream);
+}
+
+//==============================================================================
 float Session::standard (Setting s) noexcept
 {
     return s == settingOn || s == settingTiming || s == settingLoudness || s == settingWithSong ? 1.0f : 0.0f;
@@ -91,6 +147,7 @@ void Session::load (const juce::File& file)
 {
     const int ticket = ++wanted;
     loading = true;
+    error.clear();
     loader.addJob ([this, file, ticket]
     {
         if (ticket != wanted)
@@ -159,7 +216,7 @@ void Session::stopRecording()
 
     const int ticket = ++wanted;
     loading = true;
-    loader.addJob ([this, ticket, all = std::move (all), rate = incomingRate, from = player.recordedFrom(), name = "Recording " + juce::String (++takes)]
+    loader.addJob ([this, ticket, all = std::move (all), rate = incomingRate, from = player.recordedFrom(), name = "Recording " + juce::String (++takes), inputs = eachSideAnInput]
     {
         Pcm pcm;
         pcm.sampleRate = rate;
@@ -174,6 +231,8 @@ void Session::stopRecording()
         pcm.data.reserve (all.size());
         for (const float x : all)
             pcm.data.push_back (std::isfinite (x) ? (int) std::lround (std::clamp (x / peak * 8388608.0, -8388608.0, 8388607.0)) : 0);
+        if (inputs)
+            keepPlayingSide (pcm);
         auto s = made (std::move (pcm));
         s->name = name;
         s->recordedAt = from;
@@ -194,7 +253,7 @@ void Session::timerCallback()
         {
             stopRecording();
             if (full || tooLong)
-                error = full ? "Recording stopped, because the computer was too busy." : "Recording stopped after ten minutes, the longest take.";
+                complain (full ? "Recording stopped, because the computer was too busy." : "Recording stopped after ten minutes, the longest take.");
         }
         if (onChange)
             onChange();
@@ -219,7 +278,8 @@ void Session::handleAsyncUpdate()
     if (has)
     {
         loading = false;
-        error = problem;
+        if (problem.isNotEmpty())
+            error = problem;
         if (s != nullptr)
             use (s);                                        // or the take that is there stays
     }
@@ -235,6 +295,20 @@ void Session::handleAsyncUpdate()
     }
     if (onChange)
         onChange();
+}
+
+void Session::complain (const juce::String& what)
+{
+    error = what;
+    if (onChange)
+        onChange();
+}
+
+void Session::waitUntilLoaded()
+{
+    while (loader.getNumJobs() > 0)
+        juce::Thread::sleep (2);
+    handleUpdateNowIfNeeded();
 }
 
 void Session::use (std::shared_ptr<const Source> s)
@@ -267,6 +341,7 @@ Count Session::count() const
 /** For undo. What is known about the take goes there, and is no longer taken for granted here. */
 void Session::remember()
 {
+    ++edits;
     now.known = count().analysis;
     past.push_back (now);
     now.known.reset();
@@ -286,6 +361,7 @@ void Session::travel (std::vector<Moment>& from, std::vector<Moment>& to)
 {
     if (from.empty())
         return;
+    ++edits;
     now.known = count().analysis;
     to.push_back (now);
     now = from.back();
@@ -304,6 +380,7 @@ void Session::changed()
 
 void Session::order()
 {
+    ++changes;
     chooseVersion();
     player.withSong = isOn (settingWithSong);
     if (now.source == nullptr)
@@ -704,11 +781,18 @@ juce::File Session::writeWav (const juce::File& folder)
     if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples()))
         return {};
     writer.reset();
+    editsInWav = edits;
     return file;
 }
 
+bool Session::isWorkedOn() const
+{
+    return now.source != nullptr && (! (now.cuts == Cuts (now.source->audio->frames)) || now.silence.known() || now.askedBpm > 0.0 || now.fitBpm > 0.0
+                                     || now.confirmed || now.reading != 0 || now.beatsInBar != 0 || now.barLater != 0 || now.placedByHand);
+}
+
 //==============================================================================
-void Session::save (juce::MemoryBlock& out) const
+Saved Session::saved() const
 {
     juce::ValueTree t ("Tahdistin");
     t.setProperty ("version", stateVersion, nullptr);
@@ -724,8 +808,7 @@ void Session::save (juce::MemoryBlock& out) const
         take.setProperty ("rate", now.source->audio->sampleRate, nullptr);
         take.setProperty ("scale", now.source->scale, nullptr);
         take.setProperty ("recordedAt", now.source->recordedAt, nullptr);
-        if (! now.source->packed.isEmpty())
-            take.setProperty ("flac", now.source->packed, nullptr);
+        take.setProperty ("hasWav", hasWav(), nullptr);
 
         std::vector<double> pieces;
         for (const Piece& p : now.cuts.all())
@@ -763,22 +846,26 @@ void Session::save (juce::MemoryBlock& out) const
         }
         t.appendChild (take, nullptr);
     }
+    return { t, now.source };
+}
 
-    juce::MemoryOutputStream data;
-    t.writeToStream (data);
-    out.reset();
-    juce::MemoryOutputStream stream (out, false);
-    stream.writeInt (stateMark);
-    stream.writeInt64 (checksum (data.getData(), data.getDataSize()));
-    stream.write (data.getData(), data.getDataSize());
+void Session::save (juce::MemoryBlock& out) const
+{
+    const Saved s = saved();
+    if (s.source != nullptr && ! s.source->packed.isEmpty())
+        s.state.getChildWithName ("Take").setProperty ("flac", s.source->packed, nullptr);
+    out = seal (s.state);
 }
 
 bool Session::restore (const void* data, size_t size)
 {
-    juce::MemoryInputStream stream (data, size, false);
-    if (size < 12 || stream.readInt() != stateMark || stream.readInt64() != checksum (static_cast<const char*> (data) + 12, size - 12))
-        return false;
-    const juce::ValueTree t = juce::ValueTree::readFromStream (stream);
+    const juce::ValueTree t = unseal (data, size);
+    const juce::MemoryBlock* const flac = t.getChildWithName ("Take")["flac"].getBinaryData();
+    return restore (t, flac != nullptr ? *flac : juce::MemoryBlock());
+}
+
+bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
+{
     if (! t.hasType ("Tahdistin"))
         return false;
 
@@ -798,6 +885,8 @@ bool Session::restore (const void* data, size_t size)
     past.clear();
     future.clear();
     now = {};
+    ++edits;
+    editsInWav = (bool) t.getChildWithName ("Take")["hasWav"] ? edits : -1;
     error.clear();
     shown = nullptr;
     workshop.clear();
@@ -807,14 +896,14 @@ bool Session::restore (const void* data, size_t size)
         const double rate = take["rate"];
         const float scale = take["scale"];
         std::shared_ptr<Source> s;
-        if (const juce::MemoryBlock* const packed = take["flac"].getBinaryData(); packed != nullptr && rate >= 8000.0 && rate <= 400000.0 && scale >= 1.0f && scale < 1.0e6f)
+        if (! sound.isEmpty() && rate >= 8000.0 && rate <= 400000.0 && scale >= 1.0f && scale < 1.0e6f)
         {
-            const Pcm pcm = unpack (*packed, rate, scale, (juce::int64) (longestTake * rate) + 1);
+            const Pcm pcm = unpack (sound, rate, scale, (juce::int64) (longestTake * rate) + 1);
             if (pcm.frames > 0)
             {
                 s = std::make_shared<Source>();
                 s->audio = std::make_shared<const AudioData> (toAudio (pcm));
-                s->packed = *packed;
+                s->packed = std::move (sound);
                 s->scale = scale;
             }
         }
@@ -826,6 +915,8 @@ bool Session::restore (const void* data, size_t size)
             s->path = take["path"].toString();
             s->recordedAt = take["recordedAt"];
             now.source = s;
+            if (s->name.startsWith ("Recording "))
+                takes = juce::jmax (takes, s->name.getTrailingIntValue());      // the next one gets a number of its own
 
             std::vector<Piece> pieces;
             const std::vector<double> n = numbersIn (take["cuts"]);

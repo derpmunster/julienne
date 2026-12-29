@@ -171,6 +171,7 @@ if (JULIENNE_PLUGIN)
     target_compile_definitions (tahdistin_ui PUBLIC TAHDISTIN_VERSION="${TAHDISTIN_VERSION}")
 
     add_subdirectory (fl)
+    add_subdirectory (standalone)
 
     # Draws the window into a PNG, to look at it without a host.
     add_executable (julienne_screenshot tools/Screenshot.cpp)
@@ -187,6 +188,12 @@ if (JULIENNE_PLUGIN)
         add_executable (tahdistin_session_tests tests/tahdistin/SessionTests.cpp)
         target_link_libraries (tahdistin_session_tests PRIVATE tahdistin_ui)
         add_test (NAME tahdistin_session COMMAND tahdistin_session_tests)
+
+        add_executable (tahdistin_app_tests tests/tahdistin/AppTests.cpp)
+        target_link_libraries (tahdistin_app_tests PRIVATE tahdistin_host)
+        foreach (group take card)
+            add_test (NAME tahdistin_app_${group} COMMAND tahdistin_app_tests ${group})
+        endforeach()
 
         # Needs a screen, so Linux runs it by hand: xvfb-run build/julienne_window_tests
         add_executable (julienne_window_tests tests/WindowTests.cpp)

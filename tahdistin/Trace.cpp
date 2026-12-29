@@ -397,7 +397,7 @@ void Trace::drawEmpty (juce::Graphics& g) const
     {
         g.setColour (ink::quiet);
         g.setFont (look.font (16.0f));
-        g.drawText ("Click to choose a file, or press Record to take it from this mixer track.", text.removeFromTop (24), juce::Justification::centred);
+        g.drawText (inMixer ? "Click to choose a file, or press Record to take it from this mixer track." : "Click to choose a file, or press Record and play.", text.removeFromTop (24), juce::Justification::centred);
     }
 }
 

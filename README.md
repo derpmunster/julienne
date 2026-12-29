@@ -57,6 +57,8 @@ The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/)
 
 How well it hears strums and beats is measured in [guitar/README.md](guitar/README.md). It doesn't correct live playing.
 
+Tahdistin is also becoming a program of its own for Windows, for recording and editing takes without FL Studio. It records from the sound card, opens with the latest take, and saves the finished one as a WAV. The installer doesn't have it yet.
+
 ## Build and test
 
 ```
@@ -66,6 +68,8 @@ ctest --test-dir build -C Release
 ```
 
 Needs CMake 3.25 and a C++20 compiler; JUCE and the FL SDK headers are downloaded at pinned versions. `-DJULIENNE_PLUGIN=OFF` builds only the engine, which needs nothing else. The tests make their own sounds. On Windows one of them loads the DLL and drives it the way FL Studio does, and another one does everything a mouse can do in the window. On Linux run those with `xvfb-run build/julienne_window_tests` and `xvfb-run build/tahdistin_window_tests`.
+
+`tahdistin_app_host Tahdistin.exe` starts, uses and closes the finished program. It isn't among the tests, because it writes where Tahdistin keeps its latest take.
 
 One more test plays real drummers. It needs a folder of the [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (CC BY 4.0), which has recordings together with what was played:
 
@@ -102,6 +106,7 @@ It adds no latency, and allocates, locks and reads nothing while it plays.
 | `guitar/` | Finding strums and beats in recorded guitars, and correcting them, for Tahdistin. [What it can do](guitar/README.md) |
 | `tahdistin/` | The rest of Tahdistin: `Clean` removes noise, `Cuts` is the list of cuts, `Player` is the audio thread, `Workshop` does what takes longer, `Session` is the take with undo, `Window` and `Trace` are what you see |
 | `fl/` | The FL Studio wrappers |
+| `standalone/` | Tahdistin as a program of its own: `SoundCard` records and plays, `Keeper` keeps the latest take, `Host` brings them together with the session, and `TahdistinApp` is the program around the window |
 | `tests/` | What all of this promises, measured |
 | `tools/` | The command line tool above, and one that draws the window into a picture |
 
