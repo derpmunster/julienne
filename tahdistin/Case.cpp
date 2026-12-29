@@ -59,6 +59,7 @@ CaseLook::CaseLook()
     setColour (juce::Slider::textBoxTextColourId, ink::text);
     setColour (juce::PopupMenu::backgroundColourId, ink::control);
     setColour (juce::PopupMenu::textColourId, ink::text);
+    setColour (juce::PopupMenu::headerTextColourId, ink::quiet);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, ink::pace);
     setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
 }

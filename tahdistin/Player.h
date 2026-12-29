@@ -90,6 +90,13 @@ public:
     /** Interleaved stereo; in and out may be the same. */
     void process (const float* in, float* out, int frames, const SongTime&);
 
+    //==============================================================================
+    // For the app, which opens and closes a sound card. While nobody calls process()
+    /** From now on what comes in is recorded but never heard: a microphone would howl through the speakers. */
+    void keepInputSilent();
+    /** Nothing plays any more, and nobody will call process() for a while. */
+    void rest();
+
 private:
     struct Head
     {
@@ -113,7 +120,7 @@ private:
     std::atomic<double> rate { 44100.0 };
     Head heads[2];
     int current = 0;
-    float through = 1.0f;                           // how much of the input is heard
+    float open = 1.0f, through = 1.0f;              // how much of the input may be heard, and how much is
     bool wasFollowing = false;
     double songSeconds = 0.0, lastBeat = 0.0, lastBpm = 0.0, lastLine = 0.0;     // where in the take the song is
 

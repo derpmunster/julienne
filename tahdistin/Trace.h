@@ -33,6 +33,7 @@ public:
     void zoom (double factor, float aroundX);
     void showAll();
 
+    bool inMixer = true;                        // or in the app, only for what the empty paper says
     std::function<void()> onSelect;
     std::function<void()> onClick;              // of the empty paper
     std::function<void (double)> onPlace;       // clicked somewhere: listen from there

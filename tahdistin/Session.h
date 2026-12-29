@@ -2,10 +2,10 @@
   ==============================================================================
     Tahdistin - Session.h
 
-    One instance of the plugin without its host and its window: the take, what
-    was done to it, undoing that, and saving it in the project. Everything here
-    belongs to the message thread, except for `player` and the settings, which
-    the host may change from anywhere.
+    One instance of the plugin or the app without its host and its window: the
+    take, what was done to it, undoing that, and saving it in the project.
+    Everything here belongs to the message thread, except for `player` and the
+    settings, which the host may change from anywhere.
   ==============================================================================
 */
 #pragma once
@@ -13,6 +13,7 @@
 #include "Pcm.h"
 #include "Workshop.h"
 
+#include <juce_data_structures/juce_data_structures.h>
 #include <juce_events/juce_events.h>
 
 namespace julienne::tahdistin
@@ -32,6 +33,19 @@ struct Source
 
 /** The numbers that the host automates, and saved projects remember by their place: only ever add at the end. */
 enum Setting { settingOn, settingTiming, settingLoudness, settingExtreme, settingNoise, settingClicks, settingPeaks, settingWithSong, settingCount };
+
+/** Everything that is saved, in a form that any thread can write to the disk. */
+struct Saved
+{
+    juce::ValueTree state;                          // without the sound
+    std::shared_ptr<const Source> source;           // which has it, or nullptr without a take
+};
+
+/** A tree as bytes that can be checked for damage. */
+juce::MemoryBlock seal (const juce::ValueTree&);
+/** Not valid if there is any. */
+juce::ValueTree unseal (const void* data, size_t size);
+juce::int64 checksum (const void* data, size_t size);
 
 /** Where the mouse has selected something: frames of the take as it is after all cuts. */
 struct Selection
@@ -58,10 +72,15 @@ public:
     void stopRecording();
     bool isRecording() const noexcept { return recording; }
     double recordedSeconds() const noexcept { return (double) incoming.size() / 2.0 / juce::jmax (1.0, incomingRate); }
+    /** The recording comes straight from a sound card, where a guitar is plugged into one of two inputs. If the other
+        one has nothing but its own noise, the guitar becomes a mono take instead of one that is heard on one side. */
+    bool eachSideAnInput = false;
 
     const std::shared_ptr<const Source>& source() const noexcept { return now.source; }
     /** Why the last file didn't load, or the recording ended; empty when all is well. */
     juce::String problem() const { return error; }
+    /** Something else that went wrong around the take. It is shown until the next take is asked for. */
+    void complain (const juce::String&);
 
     /** What the workshop made of the take. It may lag behind a change for a moment. nullptr without a take. */
     std::shared_ptr<const Outcome> outcome() const { return shown; }
@@ -117,11 +136,22 @@ public:
     /** The finished take as a WAV that begins on a bar. Empty if it can't be written. */
     juce::File writeWav (const juce::File& folder);
     static juce::File standardFolder();
+    /** Cut, counted or cleaned by hand since it came in. The settings don't count: the next take gets them too. */
+    bool isWorkedOn() const;
+    /** A WAV was written since the last of that. */
+    bool hasWav() const noexcept { return edits == editsInWav; }
 
     void save (juce::MemoryBlock&) const;
     bool restore (const void* data, size_t size);
+    Saved saved() const;
+    /** Another number after every change to the take or the settings. */
+    int edition() const noexcept { return changes; }
+    /** The sound is what Source::packed was. */
+    bool restore (const juce::ValueTree& state, juce::MemoryBlock sound);
     /** For rendering: the take has to be ready. */
     void waitUntilReady() { workshop.waitUntilDone(); }
+    /** A recording that has just ended, or a file, is there as the take after this. */
+    void waitUntilLoaded();
 
     //==============================================================================
     /** Moments of what is heard to frames of the take after all cuts, and back. */
@@ -187,6 +217,9 @@ private:
     juce::String arrivedProblem;
     bool hasArrived = false;
     std::atomic<int> wanted { 0 };
+
+    int changes = 0;
+    int edits = 0, editsInWav = -1;                 // of the take alone, to know which of them a WAV has
 
     std::shared_ptr<const Outcome> shown;
     Workshop workshop { player, [this] { triggerAsyncUpdate(); } };

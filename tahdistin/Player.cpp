@@ -148,6 +148,26 @@ void Player::clicks (float* out, int frames, const Sound& s, double seconds)
 }
 
 //==============================================================================
+void Player::keepInputSilent()
+{
+    open = through = 0.0f;
+}
+
+void Player::rest()
+{
+    listening = false;
+    for (Head& h : heads)
+        h = {};
+    for (auto& h : held)
+        h = nullptr;
+    through = open;
+    clickPhase = -1.0;
+    wasFollowing = false;
+    level = 0.0f;
+    shownPosition = -1.0;
+}
+
+//==============================================================================
 void Player::record (bool withTheSong)
 {
     state = Recording::off;
@@ -266,10 +286,10 @@ void Player::process (const float* in, float* out, int frames, const SongTime& s
     const bool inside = plays && sounding != nullptr && playing.at + frames * speed > now->takeBegins * takeRate && playing.at < sounding->frames;
 
     // The input goes on wherever the take is not.
-    const float open = inside ? 0.0f : 1.0f;
+    const float heard = inside ? 0.0f : open;
     for (int i = 0; i < frames; ++i)
     {
-        through = open > through ? std::min (open, through + step) : std::max (open, through - step);
+        through = heard > through ? std::min (heard, through + step) : std::max (heard, through - step);
         out[2 * i] = through * in[2 * i];
         out[2 * i + 1] = through * in[2 * i + 1];
     }

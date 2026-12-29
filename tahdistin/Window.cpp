@@ -10,7 +10,7 @@ namespace
 
 // The groups below the paper: where they begin and how wide they are.
 constexpr int groupTop = 424, groupX[] { 34, 390, 582, 774 }, groupWidth[] { 338, 174, 174, 172 };
-constexpr const char* groupNames[] { "Rate", "Pacing", "Cleaning", "Song" };
+constexpr const char* groupNames[] { "Rate", "Pacing", "Cleaning", "Song" }, *appGroupNames[] { "Rate", "Pacing", "Cleaning", "Sound" };
 
 } // namespace
 
@@ -36,6 +36,8 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
 {
     setLookAndFeel (&look);
     setOpaque (true);
+    const bool app = host.isApp();
+    trace.inMixer = ! app;
 
     auto button = [this] (juce::Button& b, const char* id, const char* help, std::function<void()> action)
     {
@@ -47,13 +49,18 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         addAndMakeVisible (b);
     };
     button (load, "load", "Choose a recording. You can also drop one anywhere on this window.", [this] { choose(); });
-    button (record, "record", "Record what comes into this mixer slot. It starts together with the song.", [this] { pressRecord(); });
+    button (record, "record", app ? "Record what you play. R starts it, and the space bar ends it. The input is chosen under Sound."
+                                  : "Record what comes into this mixer slot. It starts together with the song.", [this] { pressRecord(); });
     button (undo, "undo", "Undo the last cut, count or take.", [this] { session.undo(); });
     button (redo, "redo", "Bring back what was undone.", [this] { session.redo(); });
-    button (toPlaylist, "send", "Put the finished take on the Playlist as an audio clip. You can also drag it there from this button.", [this] { if (! dragsOut) send(); });
+    button (toPlaylist, "send", app ? "Save the finished take as a WAV file. You can also drag it from this button into another program."
+                                    : "Put the finished take on the Playlist as an audio clip. You can also drag it there from this button.", [this] { if (! dragsOut) send(); });
+    if (app)
+        toPlaylist.setButtonText ("Save as WAV");
     toPlaylist.setColour (juce::TextButton::buttonColourId, ink::pace);
 
-    button (play, "play", "Listen from the blue mark, without the song. Click on the ruler or the paper to move the mark.", [this] { playOrStop(); });
+    button (play, "play", app ? "Listen from the blue mark. The space bar does the same. Click on the ruler or the paper to move the mark."
+                              : "Listen from the blue mark, without the song. Click on the ruler or the paper to move the mark.", [this] { playOrStop(); });
     button (click, "click", "A click on the beats while you listen here, to hear whether the count is right.", [this] { session.player.click = ! session.player.click; refresh(); });
     button (compare, "compare", "Hear and see the take as it was recorded, before cleaning and pacing.", [this] { session.setCompare (! session.compares()); });
     button (remove, "delete", "Take the selection out. What comes after it moves up, and stays on the beat. The Delete key does the same.", [this] { cutOut(); });
@@ -138,6 +145,12 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
     startBar.setChangeNotificationOnlyOnRelease (true);
     startBar.setSkewFactorFromMidPoint (40.0);
     startBar.onValueChange = [this] { session.setStartBar (juce::roundToInt (startBar.getValue())); };
+    if (app)
+    {
+        withSong.setVisible (false);
+        startBar.setVisible (false);
+        button (sound, "sound", "Choose where your guitar is plugged in, and where you listen.", [this] { host.chooseSound (sound); });
+    }
 
     trace.onClick = [this] { choose(); };
     trace.onSelect = [this] { showSelection(); };
@@ -174,6 +187,7 @@ void Window::refresh()
     undo.setEnabled (! recording && session.canUndo());
     redo.setEnabled (! recording && session.canRedo());
     toPlaylist.setEnabled (known);
+    sound.setEnabled (! recording);
     for (juce::Component* c : std::initializer_list<juce::Component*> { &play, &compare, &withSong, &startBar })
         c->setEnabled (idle);
     click.setEnabled (counted);
@@ -353,7 +367,7 @@ void Window::paint (juce::Graphics& g)
     {
         g.setColour (ink::quiet);
         g.setFont (look.font (14.0f, true));
-        g.drawText (groupNames[i], groupX[i], groupTop, groupWidth[i], 18, juce::Justification::centredLeft);
+        g.drawText ((host.isApp() ? appGroupNames : groupNames)[i], groupX[i], groupTop, groupWidth[i], 18, juce::Justification::centredLeft);
         if (i > 0)
         {
             g.setColour (ink::edge);
@@ -433,6 +447,7 @@ void Window::resized()
     clicks.setBounds (groupX[2], y[1], groupWidth[2], tall);
     peaks.setBounds (groupX[2], y[2], groupWidth[2], tall);
     withSong.setBounds (groupX[3], y[0], groupWidth[3], tall);
+    sound.setBounds (withSong.getBounds());
     startBar.setBounds (groupX[3], y[1], groupWidth[3], tall);
 }
 
@@ -443,6 +458,13 @@ void Window::playOrStop()
         session.player.stop();
     else if (session.source() != nullptr && ! session.isRecording())
     {
+        if (host.isApp())
+        {
+            const juce::String problem = host.openSound (false);
+            session.complain (problem);
+            if (problem.isNotEmpty())
+                return;
+        }
         const bool chosen = trace.selection().any();
         session.player.listen (chosen ? session.toHeard (trace.selection().from) : trace.cursor());
     }
@@ -474,8 +496,25 @@ void Window::pressRecord()
     sent.clear();
     if (session.isRecording() && session.player.recording() != Player::Recording::waiting)
         session.stopRecording();
-    else
+    else if (! host.isApp())
         session.record (session.isRecording());
+    else
+        replaceTake ([this]
+        {
+            if (const juce::String problem = host.openSound (true); problem.isNotEmpty())
+                session.complain (problem);
+            else
+                session.record (true);
+        });
+}
+
+/** By another one: a file, or what is recorded now. */
+void Window::replaceTake (std::function<void()> go)
+{
+    if (host.beforeReplacing)
+        host.beforeReplacing ([self = juce::Component::SafePointer<Window> (this), go = std::move (go)] { if (self != nullptr) go(); });
+    else
+        go();
 }
 
 void Window::send()
@@ -498,9 +537,23 @@ void Window::send()
 
 bool Window::key (const juce::KeyPress& k)
 {
+    const bool app = host.isApp();
     if (session.isRecording())
-        return false;
-    if (k == juce::KeyPress::spaceKey)
+    {
+        if (app && k == juce::KeyPress::spaceKey)
+            pressRecord();
+        return app;                             // R once more is one that is held down, and must not end what it began
+    }
+    if (app && k == juce::KeyPress ('r'))
+        pressRecord();
+    else if (app && k == juce::KeyPress ('o', juce::ModifierKeys::commandModifier, 0))
+        choose();
+    else if (app && k == juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0))
+    {
+        if (toPlaylist.isEnabled())
+            send();
+    }
+    else if (k == juce::KeyPress::spaceKey)
         playOrStop();
     else if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && remove.isEnabled())
         cutOut();
@@ -565,7 +618,7 @@ void Window::setDropping (bool now)
 
 void Window::choose()
 {
-    dialog.show (*this, "Load a recording", LoopFile::extensions(), [this] (const juce::File& file) { session.load (file); });
+    dialog.show (*this, "Load a recording", LoopFile::extensions(), [this] (const juce::File& file) { replaceTake ([this, file] { session.load (file); }); });
 }
 
 bool Window::isInterestedInFileDrag (const juce::StringArray& files)
@@ -576,7 +629,7 @@ bool Window::isInterestedInFileDrag (const juce::StringArray& files)
 void Window::filesDropped (const juce::StringArray& files, int, int)
 {
     setDropping (false);
-    session.load (juce::File (files[0]));
+    replaceTake ([this, file = juce::File (files[0])] { session.load (file); });
 }
 
 } // namespace julienne::tahdistin

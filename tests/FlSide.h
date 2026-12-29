@@ -3,8 +3,8 @@
     Julienne - FlSide.h
 
     What the stand-ins for FL Studio have in common: a host that answers nothing,
-    FL's window loop, a project file in memory, and a picture of the window.
-    Include it in one file per program.
+    FL's window loop, and a project file in memory. Include it in one file per
+    program.
   ==============================================================================
 */
 #pragma once
@@ -21,8 +21,9 @@
 #endif
 #include "fp_plugclass.h"
 
+#include "Picture.h"
+
 #include <cstring>
-#include <fstream>
 #include <functional>
 #include <vector>
 
@@ -130,31 +131,6 @@ struct MemoryStream final : IStream
     HRESULT Stat (void*, DWORD) override { return 0; }
     HRESULT Clone (IStream**) override { return 0; }
 };
-#endif
-
-#ifdef _WIN32
-inline void savePicture (HWND window, const char* path)
-{
-    RECT r;
-    GetClientRect (window, &r);
-    HDC screen = GetDC (window), memory = CreateCompatibleDC (screen);
-    BITMAPINFO info {};
-    info.bmiHeader = { sizeof (BITMAPINFOHEADER), r.right, -r.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
-    void* bits = nullptr;
-    HBITMAP bitmap = CreateDIBSection (screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    SelectObject (memory, bitmap);
-    PrintWindow (window, memory, PW_CLIENTONLY | 2);            // 2: also what the graphics card has drawn
-    GdiFlush();
-    const DWORD size = (DWORD) (r.right * r.bottom * 4);
-    BITMAPFILEHEADER header { 0x4d42, 54 + size, 0, 0, 54 };
-    std::ofstream out (path, std::ios::binary);
-    out.write ((const char*) &header, 14);
-    out.write ((const char*) &info.bmiHeader, 40);
-    out.write ((const char*) bits, size);
-    DeleteDC (memory);
-    DeleteObject (bitmap);
-    ReleaseDC (window, screen);
-}
 #endif
 
 } // namespace julienne::tests
