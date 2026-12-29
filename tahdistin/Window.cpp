@@ -331,22 +331,13 @@ juce::String Window::message() const
 
 void Window::paint (juce::Graphics& g)
 {
-    // The case lies there, with its header on top.
-    g.fillAll (ink::around);
-    const auto whole = getLocalBounds().toFloat().reduced (8.0f);
-    const juce::Path shape = can (whole);
-    g.setGradientFill (juce::ColourGradient::vertical (ink::titanium.brighter (0.25f), 88.0f, ink::titanium.darker (0.04f), whole.getBottom()));
-    g.fillPath (shape);
+    // The case fills the window, with its header on top.
+    g.setGradientFill (juce::ColourGradient::vertical (ink::titanium.brighter (0.25f), 88.0f, ink::titanium.darker (0.04f), (float) height));
+    g.fillAll();
+    g.setColour (ink::resin);
+    g.fillRect (0, 0, width, 88);
     g.setColour (ink::edge);
-    g.strokePath (can (whole.reduced (5.0f)), juce::PathStrokeType (1.25f));            // the weld that closes it
-    {
-        const juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (shape);
-        g.setColour (ink::resin);
-        g.fillRect (whole.withHeight (80.0f));
-        g.setColour (ink::edge);
-        g.fillRect (whole.withY (whole.getY() + 80.0f).withHeight (1.5f));
-    }
+    g.fillRect (0.0f, 88.0f, (float) width, 1.5f);
 
     // Two leads come in from the side: what enters, and what goes out.
     g.setFont (look.font (13.0f, true));
@@ -355,10 +346,8 @@ void Window::paint (juce::Graphics& g)
         const float y = 28.0f + 26.0f * (float) i;
         const juce::Rectangle<float> bore (0.0f, y, 106.0f, 18.0f);
         const float full = i == 0 ? shownLevel : played ? 1.0f : 0.0f;
-        g.setColour (ink::around);
-        g.fillRect (bore.withWidth (12.0f));
         g.setColour (ink::bore);
-        g.fillRoundedRectangle (bore.withLeft (8.0f), 4.0f);
+        g.fillRoundedRectangle (bore.withLeft (-8.0f), 4.0f);
         g.setColour (i == 0 && shownLevel >= 0.995f ? ink::record : ink::paper);
         if (full > 0.02f)
             g.fillRoundedRectangle (juce::Rectangle<float> (12.0f, y + 5.0f, 90.0f * full, 8.0f), 3.0f);

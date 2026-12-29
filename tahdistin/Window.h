@@ -88,7 +88,7 @@ private:
     void followLevel();
     juce::String levelMessage() const;
     void showSelection();
-    juce::Rectangle<int> hintLine() const { return { 66, height - 42, width - 132, 24 }; }
+    juce::Rectangle<int> hintLine() const { return { 34, height - 42, width - 68, 24 }; }
 
     Session& session;
     HostTools host;

@@ -4,23 +4,6 @@
 namespace julienne::tahdistin
 {
 
-juce::Path can (juce::Rectangle<float> a)
-{
-    const float top = 34.0f, bottom = 92.0f, k = 0.45f;         // how round; how far a corner's curve reaches towards its tip
-    juce::Path p;
-    p.startNewSubPath (a.getX() + top, a.getY());
-    p.lineTo (a.getRight() - top, a.getY());
-    p.cubicTo (a.getRight() - top * k, a.getY(), a.getRight(), a.getY() + top * k, a.getRight(), a.getY() + top);
-    p.lineTo (a.getRight(), a.getBottom() - bottom);
-    p.cubicTo (a.getRight(), a.getBottom() - bottom * k, a.getRight() - bottom * k, a.getBottom(), a.getRight() - bottom, a.getBottom());
-    p.lineTo (a.getX() + bottom, a.getBottom());
-    p.cubicTo (a.getX() + bottom * k, a.getBottom(), a.getX(), a.getBottom() - bottom * k, a.getX(), a.getBottom() - bottom);
-    p.lineTo (a.getX(), a.getY() + top);
-    p.cubicTo (a.getX(), a.getY() + top * k, a.getX() + top * k, a.getY(), a.getX() + top, a.getY());
-    p.closeSubPath();
-    return p;
-}
-
 juce::Path heartbeat (juce::Rectangle<float> a)
 {
     // P, QRS and T, as on every ECG.
