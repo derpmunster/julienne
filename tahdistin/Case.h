@@ -18,7 +18,7 @@ namespace julienne::tahdistin
 
 namespace ink
 {
-    const juce::Colour around   { 0xff27343a };         // what the case lies on
+    const juce::Colour around   { 0xff27343a };         // the case, at another shape than the window's
     const juce::Colour titanium { 0xffc6cbce };
     const juce::Colour edge     { 0xff8b9499 };
     const juce::Colour etched   { 0xff5d686e };         // lines in the metal
@@ -34,9 +34,6 @@ namespace ink
     const juce::Colour pace     { 0xff1660b8 };
     const juce::Colour record   { 0xffc02a1e };
 }
-
-/** The can: nearly straight at the header, round at the bottom. */
-juce::Path can (juce::Rectangle<float> area);
 
 /** One beat of an ECG, for the name and the empty paper. 0 to 1 across, the line in the middle. */
 juce::Path heartbeat (juce::Rectangle<float> area);

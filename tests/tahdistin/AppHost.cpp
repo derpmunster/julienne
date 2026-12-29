@@ -174,9 +174,15 @@ int main (int argc, char** argv)
         check (until (counted, 60.0), "the take is loaded and kept after %.1f s", now() - app.started);
         const fs::path recording = recordingIn (kept);
         Sleep (1500);
-        const double busy = app.cpuSeconds();
-        Sleep (4000);
-        const double idle = (app.cpuSeconds() - busy) / 4.0;
+        // Windows counts in steps of 16 ms, so four of them that fell on this program are 1.5 %. What it costs all the
+        // time is there at every look, and whatever is only being finished isn't.
+        double idle = 1.0;
+        for (int look = 0; look < 3 && idle >= 0.01; ++look)
+        {
+            const double busy = app.cpuSeconds();
+            Sleep (4000);
+            idle = std::min (idle, (app.cpuSeconds() - busy) / 4.0);
+        }
         check (idle < 0.01, "%.2f %% of a core while nothing happens", 100.0 * idle);
 
         std::puts ("Started once more, with another file");

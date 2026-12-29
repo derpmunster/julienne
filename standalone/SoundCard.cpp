@@ -111,7 +111,7 @@ juce::String SoundCard::open (Side s)
         close();
         if (s == Side::output)
             return "Windows has no speakers or headphones to play through.";
-        return chosen.input.isNotEmpty() ? chosen.input + " isn't connected. Connect it, or choose another input under Sound."
+        return chosen.input.isNotEmpty() ? chosen.input + " isn't connected. Connect it, or choose another input under Sound card."
                                          : juce::String ("Windows has no input to record from. Connect a sound card or a microphone.");
     }
 
@@ -171,7 +171,7 @@ juce::String SoundCard::whySilent() const
         return {};
     if (inputsAreBlocked())
         return blocked;
-    return "Nothing came in from " + (device != nullptr ? device->getName() : juce::String ("the input")) + ". Is the right one chosen under Sound, and turned up?";
+    return "Nothing came in from " + (device != nullptr ? device->getName() : juce::String ("the input")) + ". Is the right one chosen under Sound card, and turned up?";
 }
 
 void SoundCard::close()

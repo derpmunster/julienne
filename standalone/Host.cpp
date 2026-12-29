@@ -17,6 +17,7 @@ Host::Host (std::unique_ptr<juce::AudioIODeviceType> devices, const juce::File& 
       keeper (session, folder.getChildFile ("Latest take"))
 {
     session.eachSideAnInput = true;
+    session.setSongBpm (remembered.getDoubleValue ("songTempo"));
     session.onChange = [this] { changed(); };
     card.choose ({ remembered.getValue ("input"), remembered.getValue ("output"), remembered.getIntValue ("channel") });
     card.onLost = [this] (const juce::String& why)
@@ -42,6 +43,9 @@ HostTools Host::tools()
     HostTools t;
     t.openSound = [this] (bool recording) { return card.open (recording ? SoundCard::Side::input : SoundCard::Side::output); };
     t.chooseSound = [this] (juce::Component& owner) { showSoundMenu (owner); };
+    t.watchInput = [this] (bool on) { return card.watch (on); };
+    t.watchesInput = [this] { return card.isOpen (SoundCard::Side::input); };
+    t.songTempo = [this] (double bpm) { remembered.setValue ("songTempo", bpm); };
     t.beforeReplacing = [this] (std::function<void()> go) { beforeReplacing (std::move (go)); };
     return t;
 }
