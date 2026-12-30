@@ -177,7 +177,7 @@ These numbers find defects, but they don't say how it sounds. Listening costs ab
 
 For when the player's own pattern isn't tight enough. The same analysis has a second goal for every strum, `grid` and `gridGain` in `Correction.h`, so it can be switched on without a new one:
 
-- **Every strum goes exactly onto the grid**, also the ones that usually come late on purpose, and those without a clear place, which go to the nearest sixteenth or triplet. Only what is much softer than a strum right next to it, or would land on another one, stays with its neighbour.
+- **Every strum goes exactly onto the grid**, also the ones that usually come late on purpose, and those without a clear place. Those go to the nearest sixteenth or triplet, but a place that this player uses all the time attracts more: an eighth that came 60 ms early among nothing but eighths is still an eighth. Without that it became a lone sixteenth, a short note and then a long one, which is what Eetu heard in one of the friend's takes. On made-up lists of loosely played eighths this puts about a third fewer strums in the wrong place. Only what is much softer than a strum right next to it, or would land on another one, stays with its neighbour.
 - **Every strum gets as loud as its place usually is**, by at most 9 dB. With fewer than four strums at a place, the whole take decides. What is more than 12 dB softer is a muted string and stays one.
 - **Julienne's own stretcher fills the time between the strums** (`Stretcher`), as it does for slices. The attacks are still the recording's own, sample by sample, and a gap that keeps its length isn't touched at all.
 
