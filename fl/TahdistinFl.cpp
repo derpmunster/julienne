@@ -186,6 +186,9 @@ public:
             return 0;
         if ((flags & REC_UpdateValue) != 0)
         {
+            const bool cleaning = index == settingNoise || index == settingClicks || index == settingPeaks;
+            if (cleaning && value > 0 && value != valueOf (index))
+                session.set (settingClean, 1.0f);                               // whoever automates an amount wants to hear it
             session.set ((Setting) index, (float) value / (float) flScale);     // the timer sees to the rest
             reported[index] = valueOf (index);
         }
@@ -287,10 +290,10 @@ private:
     }
 
     //==============================================================================
-    static constexpr const char* paramNames[] { "Quantize", "Timing", "Loudness", "Extreme", "Noise", "Clicks", "Peaks", "Play with song" };
+    static constexpr const char* paramNames[] { "Quantize", "Timing", "Loudness", "Extreme", "Noise", "Clicks", "Peaks", "Play with song", "Clean" };
     static_assert (std::size (paramNames) == settingCount);
     static bool isParam (int index) { return index >= 0 && index < settingCount; }
-    static bool isSwitch (int index) { return index == settingOn || index == settingExtreme || index == settingWithSong; }
+    static bool isSwitch (int index) { return index == settingOn || index == settingExtreme || index == settingWithSong || index == settingClean; }
 
     int valueOf (int param) const { return juce::roundToInt ((float) flScale * session.get ((Setting) param)); }
 

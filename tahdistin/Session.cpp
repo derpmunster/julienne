@@ -133,6 +133,8 @@ juce::ValueTree unseal (const void* data, size_t size)
 //==============================================================================
 float Session::standard (Setting s) noexcept
 {
+    if (s == settingNoise || s == settingClicks)            // these wait until somebody asks for cleaning
+        return s == settingNoise ? 0.5f : 0.3f;
     return s == settingTiming || s == settingLoudness || s == settingWithSong ? 1.0f : 0.0f;
 }
 
@@ -227,6 +229,8 @@ void Session::stopRecording()
     incoming = {};
     if (all.size() / 2 < (size_t) incomingRate / 2)         // half a second is a slip of the finger
     {
+        if (! all.empty())
+            error = "That was too short to keep. Press Record and play.";
         if (onChange)
             onChange();
         return;
@@ -335,14 +339,25 @@ void Session::waitUntilLoaded()
 void Session::use (std::shared_ptr<const Source> s)
 {
     if (now.source != nullptr)
-        remember();
+    {
+        if (const Habit h = done(); h.any())
+            last = h;
+        remember (s->recordedAt >= 0.0 || s->path.isEmpty() ? "Record" : "Load");
+    }
+    const int grid = now.grid;
     now = {};
+    now.grid = grid;
+    now.cutsEnds = s->recordedAt < 0.0;                     // what was played with the song lies where it was played
     compare = false;
+    lastEnds = {};
+    lastMoved = 0.0;
     now.cuts = Cuts (s->audio->frames);
     now.source = std::move (s);
     now.songBpm = hostBpm;
-    for (const Setting x : { settingOn, settingNoise, settingClicks, settingPeaks })        // it stays as it came in
+    for (const Setting x : { settingOn, settingClean })     // it stays as it came in
         settings[x] = 0.0f;
+    if (std::exchange (stoppedBySending, false))
+        settings[settingWithSong] = 1.0f;
     changed();
 }
 
@@ -366,15 +381,22 @@ void Session::note()
 {
     ++edits;
     now.known = count().analysis;
-    now.on = settings[settingOn];
-    for (int i = 0; i < 3; ++i)
-        now.amounts[i] = settings[settingNoise + i];
+    for (int i = 0; i < settingCount; ++i)
+        now.values[i] = settings[i];
 }
 
 /** For undo. What is known about the take goes there, and is no longer taken for granted here. */
-void Session::remember()
+void Session::remember (const juce::String& what)
 {
+    lastEnds = {};
+    lastMoved = 0.0;
+    if (joined)
+    {
+        now.known.reset();
+        return;
+    }
     note();
+    now.what = what;
     past.push_back (now);
     now.known.reset();
     future.clear();
@@ -394,13 +416,15 @@ void Session::travel (std::vector<Moment>& from, std::vector<Moment>& to)
     if (from.empty())
         return;
     note();
+    now.what = from.back().what;
     to.push_back (now);
     now = from.back();
     from.pop_back();
-    settings[settingOn] = now.on;
-    if (now.source != to.back().source)                     // the knobs belong to the take, but no step of undo turns them
-        for (int i = 0; i < 3; ++i)
-            settings[settingNoise + i] = now.amounts[i];
+    for (int i = 0; i < settingCount; ++i)
+        if (i != settingWithSong)                           // that one is about the song and not about the take
+            settings[i] = now.values[i];
+    lastEnds = {};
+    lastMoved = 0.0;
     changed();
 }
 
@@ -428,7 +452,8 @@ void Session::order()
     o.recording = now.source->audio;
     o.cuts = now.cuts;
     o.silence = now.silence;
-    o.amounts = { settings[settingNoise], settings[settingClicks], settings[settingPeaks] };
+    if (cleans())
+        o.amounts = { settings[settingNoise], settings[settingClicks], settings[settingPeaks] };
     o.listen = now.listens;
     o.songBpm = now.songBpm;
     o.withSong = now.source->recordedAt >= 0.0;
@@ -443,6 +468,8 @@ void Session::order()
     o.loudness = settings[settingLoudness];
     o.extreme = isOn (settingExtreme);
     o.known = now.known;
+    o.grid = now.grid;
+    o.asPlayed = now.asPlayed;
     workshop.order (std::move (o));
 }
 
@@ -464,12 +491,12 @@ void Session::place()
 
 //==============================================================================
 template <typename Change>
-void Session::cut (Selection s, Change change)
+void Session::cut (const juce::String& what, Selection s, Change change)
 {
     if (now.source == nullptr || ! s.any())
         return;
     const Count before = count();
-    remember();
+    remember (what);
     const Cuts old = now.cuts;
     change (now.cuts, s);
 
@@ -495,11 +522,36 @@ void Session::cut (Selection s, Change change)
     changed();
 }
 
-void Session::remove (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.remove (x.from, x.to); }); }
-void Session::keepOnly (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.keepOnly (x.from, x.to); }); }
-void Session::silence (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.silence (x.from, x.to); }); }
-void Session::fadeIn (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.fadeIn (x.from, x.to); }); }
-void Session::fadeOut (Selection s) { cut (s, [] (Cuts& c, Selection x) { c.fadeOut (x.from, x.to); }); }
+/** When a cut takes away everything between two attempts, the bars of the second one go on from those of the first. */
+void Session::remove (Selection s)
+{
+    double moved = 0.0;
+    if (now.source != nullptr && s.any())
+        if (const Count c = count(); c.sure && c.analysis != nullptr && c.reading < (int) c.analysis->readings.size())
+        {
+            const guitar::Reading& r = c.analysis->readings[(size_t) c.reading];
+            const double rate = now.source->audio->sampleRate;
+            const Pulse p { 0.0, 60.0 / juce::jmax (1.0, r.bpm()), r.beats, 0 };
+            for (const auto& pause : r.pauses)
+                if (s.from / rate < r.beats[(size_t) pause.from] + p.beat && s.to / rate > r.beats[(size_t) pause.to] - 0.5 * p.beat)
+                {
+                    const double end = p.beatAt (s.to / rate), off = std::remainder (end - p.beatAt (s.from / rate), (double) c.beatsInBar);
+                    const int to = juce::roundToInt (p.timeOf (end - off) * rate);
+                    if (to > s.from && to < now.cuts.length())
+                    {
+                        moved = (to - s.to) / rate;
+                        s.to = to;
+                    }
+                }
+        }
+    cut ("Delete", s, [] (Cuts& c, Selection x) { c.remove (x.from, x.to); });
+    lastMoved = moved;
+}
+
+void Session::keepOnly (Selection s) { cut ("Keep only this", s, [] (Cuts& c, Selection x) { c.keepOnly (x.from, x.to); }); }
+void Session::silence (Selection s) { cut ("Silence", s, [] (Cuts& c, Selection x) { c.silence (x.from, x.to); }); }
+void Session::fadeIn (Selection s) { cut ("Fade in", s, [] (Cuts& c, Selection x) { c.fadeIn (x.from, x.to); }); }
+void Session::fadeOut (Selection s) { cut ("Fade out", s, [] (Cuts& c, Selection x) { c.fadeOut (x.from, x.to); }); }
 
 /** The longest piece of it as it is in the recording. */
 clean::Silence Session::noiseIn (Selection s) const
@@ -529,14 +581,76 @@ bool Session::trimEnds()
         return false;
     // Noise finds out best from the silence around the playing what the noise is, so that has to be noted before it goes.
     const clean::Silence noise = now.silence.known() ? now.silence : noiseIn ({ e.noiseFrom, e.noiseTo });
-    cut ({ 0, now.cuts.length() }, [this, &e, &noise] (Cuts& c, Selection)
+    const int length = now.cuts.length();
+    cut ("Trim ends", { 0, length }, [this, &e, &noise] (Cuts& c, Selection)
     {
+        now.withEnds = c;
         if (e.fade > 0)
             c.fadeOut (e.to - e.fade, e.to);
         c.keepOnly (e.from, e.to);
         now.silence = noise;
+        now.withoutEnds = c;
     });
+    const double rate = now.source->audio->sampleRate;
+    lastEnds = { e.from / rate, e.fade > 0 ? (length - e.to) / rate : 0.0 };
     return true;
+}
+
+void Session::restoreEnds()
+{
+    if (now.withoutEnds.all().empty() || ! (now.cuts == now.withoutEnds))
+        return;
+    const Cuts whole = now.withEnds;
+    cut ("Trim ends", { 0, now.cuts.length() }, [&whole] (Cuts& c, Selection) { c = whole; });
+    now.withEnds = now.withoutEnds = {};
+}
+
+void Session::clean (bool on)
+{
+    if (now.source == nullptr)
+        return;
+    remember ("Clean");
+    now.known = past.back().known;
+    joined = true;
+    if (on && get (settingNoise) <= 0.0f && get (settingClicks) <= 0.0f && get (settingPeaks) <= 0.0f)
+        for (const Setting s : { settingNoise, settingClicks })
+            settings[s] = standard (s);
+    settings[settingClean] = on ? 1.0f : 0.0f;
+    now.cleanPressed = on;
+    std::pair<double, double> ends;
+    if (on && now.cutsEnds)
+    {
+        if (trimEnds())
+            ends = lastEnds;
+    }
+    else if (! on)
+        restoreEnds();
+    joined = false;
+    lastEnds = ends;
+    changed();
+}
+
+void Session::setCutsEnds (bool on)
+{
+    if (on == now.cutsEnds)
+        return;
+    if (now.source == nullptr || ! now.cleanPressed)        // it only says what Clean is going to do
+    {
+        now.cutsEnds = on;
+        return changed();
+    }
+    remember ("Cut the empty ends");
+    now.known = past.back().known;
+    now.cutsEnds = on;
+    joined = true;
+    std::pair<double, double> ends;
+    if (on && trimEnds())
+        ends = lastEnds;
+    if (! on)
+        restoreEnds();
+    joined = false;
+    lastEnds = ends;
+    changed();
 }
 
 void Session::learnNoise (Selection s)
@@ -551,11 +665,15 @@ void Session::learnNoise (Selection s)
     }
     if (there == now.silence)
         return;
-    remember();
+    remember (there.known() ? "This is only noise" : "Measure the noise");
     now.silence = there;
     now.known = past.back().known;
-    if (there.known() && settings[settingNoise] <= 0.0f)
-        settings[settingNoise] = 0.7f;
+    if (there.known())                                      // whoever shows the noise wants it gone
+    {
+        if (get (settingNoise) <= 0.0f)
+            settings[settingNoise] = standard (settingNoise);
+        settings[settingClean] = 1.0f;
+    }
     changed();
 }
 
@@ -571,7 +689,7 @@ void Session::detect()
 {
     if (now.source == nullptr)
         return;
-    remember();
+    remember ("Find the beat");
     now.listens = true;
     if (now.source->recordedAt < 0.0)
         now.songBpm = hostBpm;                              // it may have been typed since the take came in
@@ -586,7 +704,7 @@ void Session::quantize (bool on)
 {
     if (now.source == nullptr || on == isQuantized() || (on && ! canQuantize()))
         return;
-    remember();
+    remember ("Quantize");
     now.known = past.back().known;
     now.confirmed = now.confirmed || on;
     now.evenBars = false;
@@ -595,11 +713,103 @@ void Session::quantize (bool on)
     changed();
 }
 
+void Session::setGrid (int places)
+{
+    if (places == now.grid)
+        return;
+    if (now.source != nullptr)
+    {
+        remember ("grid");
+        now.known = past.back().known;
+    }
+    now.grid = places;
+    changed();
+}
+
+bool Session::leaveAsPlayed (Selection s)
+{
+    if (now.source == nullptr || ! s.any())
+        return false;
+    std::vector<clean::Silence> chosen;                      // the selection, as it is in the recording
+    int at = 0;
+    for (const Piece& p : now.cuts.all())
+    {
+        if (const int from = std::max (s.from, at), to = std::min (s.to, at + p.length()); to > from)
+            chosen.push_back ({ p.from + from - at, p.from + to - at });
+        at += p.length();
+    }
+    const auto touches = [&chosen] (const clean::Silence& a) { return std::any_of (chosen.begin(), chosen.end(), [&a] (const clean::Silence& b) { return a.from < b.to && b.from < a.to; }); };
+    const bool takesBack = std::any_of (now.asPlayed.begin(), now.asPlayed.end(), touches);
+    remember (takesBack ? "Quantize this too" : "Leave as played");
+    now.known = past.back().known;
+    std::erase_if (now.asPlayed, touches);
+    if (! takesBack)
+        now.asPlayed.insert (now.asPlayed.end(), chosen.begin(), chosen.end());
+    changed();
+    return ! takesBack;
+}
+
+std::vector<Selection> Session::leftAsPlayed() const
+{
+    std::vector<Selection> out;
+    int at = 0;
+    for (const Piece& p : now.cuts.all())
+    {
+        for (const clean::Silence& s : now.asPlayed)
+            if (const int from = std::max (p.from, s.from), to = std::min (p.to, s.to); to > from)
+            {
+                if (! out.empty() && out.back().to == at + from - p.from)
+                    out.back().to = at + to - p.from;
+                else
+                    out.push_back ({ at + from - p.from, at + to - p.from });
+            }
+        at += p.length();
+    }
+    std::sort (out.begin(), out.end(), [] (const Selection& a, const Selection& b) { return a.from < b.from; });
+    return out;
+}
+
+Habit Session::done() const
+{
+    return { isCleaned(), ! now.withoutEnds.all().empty() && now.cuts == now.withoutEnds, isQuantized() && isShown() && ! shown->preliminary, now.beatsInBar };
+}
+
+void Session::sameAsLast()
+{
+    if (now.source == nullptr || ! last.any())
+        return;
+    remember ("this");
+    joined = true;
+    now.known = past.back().known;
+    std::pair<double, double> ends;
+    if (last.cleaned)
+        settings[settingClean] = 1.0f;
+    now.cleanPressed = last.cleaned;
+    if (last.trimmed && trimEnds())
+        ends = lastEnds;
+    if (last.quantized)
+    {
+        now.known.reset();
+        now.listens = true;
+        if (now.source->recordedAt < 0.0)
+            now.songBpm = hostBpm;
+        now.askedBpm = now.fitBpm = 0.0;
+        now.reading = now.barLater = 0;
+        now.beatsInBar = last.beatsInBar;
+        now.confirmed = true;
+        now.evenBars = now.countedBefore = false;
+        settings[settingOn] = 1.0f;
+    }
+    joined = false;
+    lastEnds = ends;
+    changed();
+}
+
 void Session::chooseReading (int which)
 {
     if (now.source == nullptr || shown == nullptr || shown->preliminary || which < 0 || which >= (int) shown->analysis->readings.size())
         return;
-    remember();
+    remember ("count");
     now.known = past.back().known;
     now.reading = which;
     now.barLater = 0;
@@ -613,7 +823,7 @@ void Session::setBpm (double bpm)
 {
     if (now.source == nullptr || (bpm > 0.0 && (bpm < 30.0 || bpm > 300.0)))
         return;
-    remember();
+    remember ("tempo");
     now.listens = true;
     now.askedBpm = now.fitBpm = juce::jmax (0.0, bpm);              // exactly, also beside a song that is close to it
     now.reading = 0;
@@ -632,7 +842,7 @@ void Session::setBeatsInBar (int n)
     const bool counted = isShown() && shown->correction.bpm > 0.0;          // before that it is only noted
     if (n == (counted ? juce::roundToInt (shown->correction.beatsInBar) : now.beatsInBar))
         return;
-    remember();
+    remember ("beats in a bar");
     now.known = past.back().known;
     now.beatsInBar = n;
     now.confirmed = now.confirmed || counted;
@@ -644,7 +854,7 @@ void Session::moveBar (int beats)
 {
     if (now.source == nullptr || shown == nullptr)
         return;
-    remember();
+    remember ("beat 1");
     now.known = past.back().known;
     now.barLater += beats;
     now.confirmed = true;
@@ -656,7 +866,7 @@ void Session::useSongBpm()
 {
     if (now.source == nullptr || hostBpm <= 0.0)
         return;
-    remember();
+    remember ("song tempo");
     now.known = past.back().known;
     now.fitBpm = hostBpm;
     changed();
@@ -671,7 +881,7 @@ void Session::setStartBar (int bar)
 {
     if (now.source == nullptr || bar < 1 || bar > 9999)
         return;
-    remember();
+    remember ("start bar");
     now.known = past.back().known;
     now.placedByHand = true;
     now.startBeat = (bar - 1) * hostBeatsInBar;
@@ -706,6 +916,41 @@ void Session::set (Setting s, float value)
     settingsChanged = true;
     if (juce::MessageManager::existsAndIsCurrentThread())
         triggerAsyncUpdate();
+}
+
+void Session::adjust (Setting s, float value, bool begins)
+{
+    static constexpr const char* names[] { "Quantize", "How much", "Even loudness", "Aim for", "Noise", "Crackle", "Loud spikes", "Play with song", "Clean" };
+    static_assert (std::size (names) == settingCount);
+    if (juce::exactlyEqual (get (s), value))
+        return;
+    if (begins && now.source != nullptr)
+    {
+        remember (names[s]);
+        now.known = past.back().known;
+    }
+    set (s, value);
+    if (value > 0.0f && (s == settingNoise || s == settingClicks || s == settingPeaks) && now.source != nullptr && ! isOn (settingClean))
+        set (settingClean, 1.0f);                           // turned by hand, so it is meant to be heard
+}
+
+void Session::adjust (const std::vector<std::pair<Setting, float>>& all, const juce::String& name)
+{
+    if (std::all_of (all.begin(), all.end(), [this] (const auto& x) { return juce::exactlyEqual (get (x.first), x.second); }))
+        return;
+    if (now.source != nullptr)
+    {
+        remember (name);
+        now.known = past.back().known;
+    }
+    for (const auto& [s, value] : all)
+        set (s, value);
+}
+
+void Session::stopPlayingWithSong()
+{
+    stoppedBySending = isOn (settingWithSong);
+    set (settingWithSong, 0.0f);
 }
 
 //==============================================================================
@@ -797,14 +1042,14 @@ Selection Session::stretchAt (int frame) const
     const float loud = sorted[sorted.size() * 9 / 10], quiet = sorted[sorted.size() / 50];
     const float limit = std::max (loud * 0.02f, std::min (quiet * 2.5f, loud * 0.1f));
     std::vector<char> plays ((size_t) count, 0);
-    int last = -1000;
+    int before = -1000;
     for (int i = 0; i < count; ++i)                         // a gap is only one after a third of a second
         if (peak[(size_t) i] > limit)
         {
-            if (i - last <= 17)
-                std::fill (plays.begin() + std::max (0, last), plays.begin() + i, (char) 1);
+            if (i - before <= 17)
+                std::fill (plays.begin() + std::max (0, before), plays.begin() + i, (char) 1);
             plays[(size_t) i] = 1;
-            last = i;
+            before = i;
         }
     const int at = juce::jlimit (0, count - 1, frame / step);
     int from = at, to = at;
@@ -869,7 +1114,7 @@ juce::File Session::writeWav (const juce::File& folder)
 bool Session::isWorkedOn() const
 {
     return now.source != nullptr && (! (now.cuts == Cuts (now.source->audio->frames)) || now.silence.known() || now.askedBpm > 0.0 || now.fitBpm > 0.0
-                                     || now.confirmed || now.reading != 0 || now.beatsInBar != 0 || now.barLater != 0 || now.placedByHand);
+                                     || now.confirmed || now.reading != 0 || now.beatsInBar != 0 || now.barLater != 0 || now.placedByHand || ! now.asPlayed.empty());
 }
 
 //==============================================================================
@@ -877,9 +1122,14 @@ Saved Session::saved() const
 {
     juce::ValueTree t ("Tahdistin");
     t.setProperty ("version", stateVersion, nullptr);
-    static constexpr const char* names[] { "on", "timing", "loudness", "extreme", "noise", "clicks", "peaks", "withSong" };
+    static constexpr const char* names[] { "on", "timing", "loudness", "extreme", "noise", "clicks", "peaks", "withSong", "clean" };
     for (int s = 0; s < settingCount; ++s)
         t.setProperty (names[s], get ((Setting) s), nullptr);
+
+    t.setProperty ("grid", now.grid, nullptr);
+    t.setProperty ("stoppedBySending", stoppedBySending, nullptr);
+    if (last.any())
+        t.setProperty ("habit", (last.cleaned ? 1 : 0) + (last.trimmed ? 2 : 0) + (last.quantized ? 4 : 0) + 8 * last.beatsInBar, nullptr);
 
     if (now.source != nullptr)
     {
@@ -895,6 +1145,13 @@ Saved Session::saved() const
         for (const Piece& p : now.cuts.all())
             pieces.insert (pieces.end(), { (double) p.from, (double) p.to, p.in, p.out });
         take.setProperty ("cuts", blockOf (pieces), nullptr);
+        take.setProperty ("cleanPressed", now.cleanPressed, nullptr);
+        take.setProperty ("cutsEnds", now.cutsEnds, nullptr);
+        std::vector<double> asPlayed;
+        for (const clean::Silence& s : now.asPlayed)
+            asPlayed.insert (asPlayed.end(), { (double) s.from, (double) s.to });
+        if (! asPlayed.empty())
+            take.setProperty ("asPlayed", blockOf (asPlayed), nullptr);
         take.setProperty ("noiseFrom", now.silence.from, nullptr);
         take.setProperty ("noiseTo", now.silence.to, nullptr);
         take.setProperty ("songBpm", now.songBpm, nullptr);
@@ -926,6 +1183,11 @@ Saved Session::saved() const
                 reading.setProperty ("first", r.firstBar, nullptr);
                 reading.setProperty ("sure", r.sure, nullptr);
                 reading.setProperty ("short", r.isShort, nullptr);
+                std::vector<double> pauses;
+                for (const auto& p : r.pauses)
+                    pauses.insert (pauses.end(), { (double) p.from, (double) p.to });
+                if (! pauses.empty())
+                    reading.setProperty ("pauses", blockOf (pauses), nullptr);
                 take.appendChild (reading, nullptr);
             }
         }
@@ -963,13 +1225,23 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
     loading = false;
     player.endRecording();
     recording = false;
-    static constexpr const char* names[] { "on", "timing", "loudness", "extreme", "noise", "clicks", "peaks", "withSong" };
+    static constexpr const char* names[] { "on", "timing", "loudness", "extreme", "noise", "clicks", "peaks", "withSong", "clean" };
     for (int s = 0; s < settingCount; ++s)
-        settings[s] = juce::jlimit (0.0f, 1.0f, (float) t.getProperty (names[s], standard ((Setting) s)));
+    {
+        // Up to 0.3.1 there was no switch for cleaning: whatever amounts there were counted.
+        const float missing = s == settingClean ? 1.0f : s == settingNoise || s == settingClicks ? 0.0f : standard ((Setting) s);
+        settings[s] = juce::jlimit (0.0f, 1.0f, (float) t.getProperty (names[s], missing));
+    }
 
     past.clear();
     future.clear();
     now = {};
+    now.grid = juce::jlimit (0, 4, (int) t["grid"]);
+    stoppedBySending = t["stoppedBySending"];
+    const int habit = juce::jlimit (0, 63, (int) t["habit"]);
+    last = { (habit & 1) != 0, (habit & 2) != 0, (habit & 4) != 0, habit / 8 };
+    lastEnds = {};
+    lastMoved = 0.0;
     ++edits;
     editsInWav = (bool) t.getChildWithName ("Take")["hasWav"] ? edits : -1;
     error.clear();
@@ -1011,6 +1283,12 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
                     pieces.push_back ({ (int) n[i], (int) n[i + 1], (float) juce::jlimit (0.0, 1.0, n[i + 2]), (float) juce::jlimit (0.0, 1.0, n[i + 3]) });
             now.cuts = pieces.empty() ? Cuts (s->audio->frames) : Cuts (std::move (pieces));
             now.silence = { juce::jlimit (0, s->audio->frames, (int) take["noiseFrom"]), juce::jlimit (0, s->audio->frames, (int) take["noiseTo"]) };
+            now.cleanPressed = take.getProperty ("cleanPressed", isCleaned());
+            now.cutsEnds = take.getProperty ("cutsEnds", s->recordedAt < 0.0);
+            const std::vector<double> asPlayed = numbersIn (take["asPlayed"]);
+            for (size_t i = 0; i + 1 < asPlayed.size(); i += 2)
+                if (asPlayed[i] >= 0.0 && asPlayed[i + 1] > asPlayed[i] && asPlayed[i + 1] <= most)
+                    now.asPlayed.push_back ({ (int) asPlayed[i], (int) asPlayed[i + 1] });
             now.songBpm = take["songBpm"];
             now.askedBpm = take["askedBpm"];
             now.fitBpm = take["fitBpm"];
@@ -1032,7 +1310,14 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
                     known->strums.push_back ({ strums[i], strums[i + 1], strums[i + 2] });
                 known->fitsSong = take["fitsSong"];
                 for (const auto& r : take)
+                {
                     known->readings.push_back ({ numbersIn (r["beats"]), juce::jlimit (1, 12, (int) r["inBar"]), juce::jmax (0, (int) r["first"]), (bool) r["sure"], (bool) r["short"] });
+                    const std::vector<double> pauses = numbersIn (r["pauses"]);
+                    const double beats = (double) known->readings.back().beats.size();
+                    for (size_t i = 0; i + 1 < pauses.size(); i += 2)
+                        if (pauses[i] >= 0.0 && pauses[i + 1] > pauses[i] && pauses[i + 1] < beats)
+                            known->readings.back().pauses.push_back ({ (int) pauses[i], (int) pauses[i + 1] });
+                }
                 if (! known->readings.empty() && std::is_sorted (known->strums.begin(), known->strums.end(), [] (const auto& a, const auto& b) { return a.seconds < b.seconds; }))
                     now.known = known;
             }

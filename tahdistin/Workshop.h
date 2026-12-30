@@ -72,6 +72,9 @@ struct Order
 
     double fitBpm = 0.0;                        // the tempo that the corrected take gets, 0 = its own or the song's
 
+    int grid = 0;                               // strict places in a beat, 0 = by itself
+    std::vector<clean::Silence> asPlayed;       // parts of the recording whose strums stay as they were played
+
     // How strongly it is corrected
     float timing = 1.0f, loudness = 1.0f;
     bool extreme = false;

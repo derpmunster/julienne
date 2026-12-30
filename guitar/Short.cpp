@@ -141,7 +141,7 @@ std::vector<Reading> countShort (const std::vector<Strum>& strums, double bpm)
     return out;
 }
 
-Correction correctShort (const std::vector<Strum>& strums, const Reading& reading, double songBpm)
+Correction correctShort (const std::vector<Strum>& strums, const Reading& reading, double songBpm, int grid)
 {
     Correction out;
     out.beatsInBar = reading.beatsInBar;
@@ -151,7 +151,7 @@ Correction correctShort (const std::vector<Strum>& strums, const Reading& readin
     out.bpm = songBpm > 0.0 && std::abs (songBpm / own - 1.0) < 0.08 ? songBpm : whole;
     const double beat = 60.0 / out.bpm;
 
-    const int parts = fitAt (strums, reading.beats.front(), length / 3) - tripletsAreRare > fitAt (strums, reading.beats.front(), length / 4) ? 3 : 4;
+    const int parts = grid > 0 ? grid : fitAt (strums, reading.beats.front(), length / 3) - tripletsAreRare > fitAt (strums, reading.beats.front(), length / 4) ? 3 : 4;
 
     // The louder ones choose their places first. No two are in one place, and none overtakes another.
     const size_t count = strums.size();

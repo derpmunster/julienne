@@ -330,13 +330,14 @@ int main()
         t.load (wav);
         settle (t);
         t.set (settingNoise, 0.6f);
+        t.set (settingClean, 1.0f);
         t.set (settingTiming, 0.7f);
         t.load (wav);
         settle (t);
-        check (t.get (settingNoise) <= 0.0f && t.get (settingTiming) > 0.6f && same (t.heard(), t.outcome()->sound->recorded.get()), "the next take isn't cleaned like the one before");
+        check (! t.isCleaned() && t.get (settingNoise) > 0.5f && t.get (settingTiming) > 0.6f && same (t.heard(), t.outcome()->sound->recorded.get()), "the next take isn't cleaned like the one before, but the amounts wait there");
         t.undo();
         settle (t);
-        check (t.get (settingNoise) > 0.5f, "which has its cleaning back when it comes back");
+        check (t.isCleaned(), "which has its cleaning back when it comes back");
     }
 
     std::puts ("A count that the strums don't keep to");
@@ -432,6 +433,174 @@ int main()
         t.undo();
         check (t.cuts().length() == a.frames && ! t.knowsNoise(), "one step to undo");
         settle (t);
+    }
+
+    std::puts ("Two attempts");
+    {
+        // It breaks off in the fifth bar. After a pause it begins again, somewhere within the beat of the first one.
+        const auto again = makeUp (*four, 110.0, 22u);
+        const double beat = 60.0 / 110.0, stops = made.beats[(size_t) made.firstBar + 17] + 0.3 * beat;
+        for (const double pause : { 2.7, 3.1, 3.6 })
+        {
+            AudioData a;
+            a.sampleRate = 44100.0;
+            a.channels = 1;
+            const int first = (int) (stops * 44100.0), waits = first + (int) (pause * 44100.0);
+            a.frames = waits + again.audio.frames;
+            for (int i = 0; i < a.frames; ++i)
+                a.pcmFloat.push_back (i < first ? made.audio.at (0, i) * std::min (1.0f, (float) (first - i) / 4410.0f) : i < waits ? 0.0f : again.audio.at (0, i - waits));
+            tahdistin::Session t;
+            t.load (write (a, "two " + juce::String (pause) + ".wav", 1));
+            settle (t);
+            t.detect();
+            settle (t);
+            const double second = waits / 44100.0;
+            const auto offBar = [&t] (double seconds) { return std::abs (std::remainder (t.pulse().beatAt (seconds + tahdistin::leadSeconds), 4.0)); };
+            const double one = offBar (made.beats[(size_t) made.firstBar + 8]), two = offBar (second + again.beats[(size_t) again.firstBar + 8]);
+            check (one < 0.15 && two < 0.15 && std::abs (t.outcome()->analysis->readings[0].bpm() - 110.0) < 1.5, "with %.1f s between them, each has its own beat 1 (%.2f and %.2f beats off, %.1f BPM)", pause, one, two, t.outcome()->analysis->readings[0].bpm());
+            // From somewhere in the first one's fourth bar to somewhere in the other's fifth.
+            t.chooseReading (0);
+            settle (t);
+            const double from = made.beats[(size_t) made.firstBar + 13] - 0.02, to = second + again.beats[(size_t) again.firstBar + 18] - 0.02;
+            t.remove ({ (int) (from * 44100.0), (int) (to * 44100.0) });
+            settle (t);
+            const double after = again.beats[(size_t) again.firstBar + 32] + second - (t.source()->audio->frames - t.cuts().length()) / 44100.0;
+            check (std::abs (t.cutMoved() + beat) < 0.06 && offBar (made.beats[(size_t) made.firstBar + 8]) < 0.15 && offBar (after) < 0.15, "and when the middle is gone, the bars go on (the cut moved by %.2f s, %.2f beats off)", t.cutMoved(), offBar (after));
+            t.quantize (true);
+            settle (t);
+            check (t.isQuantized() && std::abs (t.outcome()->correction.bpm - 110.0) < 0.6 && t.outcome()->cuts == t.cuts(), "quantized as one take (%.2f BPM)", t.outcome()->correction.bpm);
+            t.undo();
+            t.undo();
+            settle (t);
+            t.quantize (true);
+            settle (t);
+            double least = 1.0;
+            for (size_t i = 1; i < t.outcome()->strums.size(); ++i)
+                least = std::min (least, t.outcome()->strums[i] - t.outcome()->strums[i - 1]);
+            check (t.isQuantized() && least > 0.0 && std::abs (t.outcome()->correction.bpm - 110.0) < 0.6 && offBar (0.0) >= 0.0, "also with the pause still there (%.2f BPM)", t.outcome()->correction.bpm);
+            juce::MemoryBlock block;
+            t.save (block);
+            tahdistin::Session other;
+            check (other.restore (block.getData(), block.getSize()) && settle (other) && same (other.heard(), t.heard()), "and a project keeps it");
+        }
+    }
+
+    std::puts ("Clean, and what undo says");
+    {
+        AudioData a;
+        a.sampleRate = 44100.0;
+        a.channels = 1;
+        Gauss random (5u);
+        a.frames = 2 * 44100 + made.audio.frames + 3 * 44100;
+        for (int i = 0; i < a.frames; ++i)
+            a.pcmFloat.push_back (made.audio.at (0, i - 2 * 44100) + (float) (0.0015 * random()));
+        const juce::File noisy = write (a, "noisy.wav", 1);
+        tahdistin::Session t;
+        t.load (noisy);
+        settle (t);
+        check (! t.isCleaned() && t.cutsEnds() && t.get (settingNoise) > 0.4f && same (t.heard(), t.outcome()->sound->recorded.get()), "a new take is untouched, though the amounts have starting values");
+        t.clean (true);
+        settle (t);
+        check (t.isCleaned() && t.cuts().length() < a.frames - 3 * 44100 && t.endsCut().first > 1.5 && t.endsCut().second > 1.0 && ! same (t.heard(), t.outcome()->sound->recorded.get()), "Clean takes the noise away and cuts the ends (%.1f and %.1f s)", t.endsCut().first, t.endsCut().second);
+        check (t.undoName() == "Clean", "as one step: %s", t.undoName().toRawUTF8());
+        t.setCutsEnds (false);
+        settle (t);
+        check (t.cuts().length() == a.frames && t.isCleaned(), "the ends can come back alone");
+        t.setCutsEnds (true);
+        t.clean (false);
+        settle (t);
+        check (t.cuts().length() == a.frames && ! t.isCleaned() && same (t.heard(), t.outcome()->sound->recorded.get()), "and Clean gives all of it back");
+        while (t.canUndo())
+            t.undo();
+        settle (t);
+        check (t.cuts().length() == a.frames && ! t.isCleaned() && t.redoName() == "Clean", "so does undo");
+        t.adjust (settingTiming, 0.7f, true);
+        t.adjust (settingTiming, 0.6f, false);
+        t.adjust (settingTiming, 0.5f, true);
+        check (t.undoName() == "How much" && t.get (settingTiming) == 0.5f, "an amount is a step");
+        t.undo();
+        check (t.get (settingTiming) == 0.6f, "each turn one");
+        t.undo();
+        check (t.get (settingTiming) == 1.0f && ! t.canUndo(), "and all of them can be taken back");
+        t.adjust (settingNoise, 0.8f, true);
+        check (t.isCleaned() && ! t.isCleanPressed(), "turning an amount by hand cleans");
+        t.undo();
+        check (! t.isCleaned(), "which can be undone");
+
+        // The next take, with the same done to it.
+        t.setSongBpm (110.0);
+        t.adjust ({ { settingTiming, 0.5f }, { settingLoudness, 0.2f } }, "Keep my feel");
+        t.clean (true);
+        settle (t);
+        t.detect();
+        settle (t);
+        t.quantize (true);
+        settle (t);
+        const auto was = t.heard();
+        const std::vector<float> before = was->pcmFloat;
+        t.stopPlayingWithSong();
+        t.load (noisy);
+        settle (t);
+        check (t.isOn (settingWithSong) && t.habit().cleaned && t.habit().quantized && ! t.isCleaned() && ! t.isQuantized(), "the next take plays with the song again, and waits");
+        t.sameAsLast();
+        settle (t);
+        check (t.isQuantized() && t.isCleaned() && t.heard()->pcmFloat == before, "the same as last time gives the same sound");
+        t.undo();
+        settle (t);
+        check (! t.isQuantized() && ! t.isCleaned() && t.cuts().length() == a.frames, "and is one step to undo");
+        t.redo();
+        settle (t);
+
+        // A part left alone, and another grid.
+        const int from = 4 * 44100, to = 8 * 44100;
+        check (t.leaveAsPlayed ({ from, to }) && settle (t) && t.leftAsPlayed().size() == 1 && t.leftAsPlayed()[0] == Selection { from, to }, "a part can be left as it was played");
+        double off = 0.0;
+        const guitar::Move* last = nullptr;
+        for (const auto& m : t.outcome()->correction.moves)
+            if (const double at = m.from - tahdistin::leadSeconds; at >= 4.0 && at < 8.0)
+            {
+                if (last != nullptr)
+                    off = std::max (off, std::abs ((m.to - last->to) - (m.from - last->from)));
+                last = &m;
+            }
+        check (last != nullptr && off < 1.0e-9, "with its own timing");
+        juce::MemoryBlock block;
+        t.save (block);
+        tahdistin::Session other;
+        check (other.restore (block.getData(), block.getSize()) && settle (other) && same (other.heard(), t.heard()) && other.leftAsPlayed().size() == 1 && other.isCleanPressed(), "and a project keeps that");
+        check (! t.leaveAsPlayed ({ from + 44100, from + 44200 }) && t.leftAsPlayed().empty(), "until it is asked for again");
+        t.setGrid (2);
+        t.adjust (settingExtreme, 1.0f, true);
+        t.adjust (settingTiming, 1.0f, true);
+        settle (t);
+        double worst = 0.0;
+        int count = 0;
+        for (const auto& m : t.outcome()->correction.moves)
+            if (const double off8 = std::abs (std::remainder (m.grid - t.outcome()->correction.firstBar, 0.5 * 60.0 / t.outcome()->correction.bpm)); off8 > 0.002)
+                ++count, worst = std::max (worst, off8);
+        check (count <= (int) t.outcome()->correction.moves.size() / 20, "in eighths only (%d are elsewhere)", count);
+    }
+    {
+        // A project from 0.3.1 has amounts and no switch for them.
+        settle (s);
+        s.set (settingClean, 1.0f);
+        s.set (settingNoise, 0.5f);
+        s.set (settingClicks, 0.0f);
+        settle (s);
+        juce::MemoryBlock now;
+        s.save (now);
+        juce::ValueTree old = tahdistin::unseal (now.getData(), now.getSize());
+        old.removeProperty ("clean", nullptr);
+        old.removeProperty ("grid", nullptr);
+        const juce::MemoryBlock sealed = tahdistin::seal (old);
+        tahdistin::Session other;
+        check (other.restore (sealed.getData(), sealed.getSize()) && settle (other) && other.isCleaned() && same (other.heard(), s.heard()), "a project from 0.3.1 is still cleaned");
+        old.setProperty ("noise", 0.0f, nullptr);
+        const juce::MemoryBlock none = tahdistin::seal (old);
+        check (other.restore (none.getData(), none.getSize()) && settle (other) && ! other.isCleaned() && other.get (settingNoise) <= 0.0f, "or isn't, as it was");
+        other.set (settingNoise, 0.5f);
+        settle (other);
+        check (other.isCleaned(), "and its automation still reaches the noise");
     }
 
     std::puts ("WAV");

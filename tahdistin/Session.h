@@ -32,7 +32,15 @@ struct Source
 };
 
 /** The numbers that the host automates, and saved projects remember by their place: only ever add at the end. */
-enum Setting { settingOn, settingTiming, settingLoudness, settingExtreme, settingNoise, settingClicks, settingPeaks, settingWithSong, settingCount };
+enum Setting { settingOn, settingTiming, settingLoudness, settingExtreme, settingNoise, settingClicks, settingPeaks, settingWithSong, settingClean, settingCount };
+
+/** What was done to the last take, to do it to the next one as well. How strongly is in the settings, which stay. */
+struct Habit
+{
+    bool cleaned = false, trimmed = false, quantized = false;
+    int beatsInBar = 0;                             // chosen by hand, 0 = as found
+    bool any() const noexcept { return cleaned || trimmed || quantized; }
+};
 
 /** Everything that is saved, in a form that any thread can write to the disk. */
 struct Saved
@@ -103,6 +111,19 @@ public:
     bool trimEnds();
     /** When it was false: there may be something, but its noise is too loud to be told from the playing. */
     bool endsAreUnclear() const noexcept { return unclearEnds; }
+    /** Takes noise, crackle and spikes away, and the empty ends if they are to go. Or gives all of it back. */
+    void clean (bool);
+    /** Something is taken away now. */
+    bool isCleaned() const noexcept { return now.source != nullptr && cleans(); }
+    /** By that button, and not only because an amount was turned. */
+    bool isCleanPressed() const noexcept { return isCleaned() && now.cleanPressed; }
+    /** Whether clean() cuts the empty ends as well. After it, this cuts them or puts them back at once. */
+    void setCutsEnds (bool);
+    bool cutsEnds() const noexcept { return now.cutsEnds; }
+    /** Seconds that the last change cut from the start and from the end. */
+    std::pair<double, double> endsCut() const noexcept { return lastEnds; }
+    /** Seconds by which the end of the last cut was moved, so that the bars on both sides of it meet. */
+    double cutMoved() const noexcept { return lastMoved; }
     /** Only noise is to be heard there. An empty one: find it yourself again. */
     void learnNoise (Selection);
     bool knowsNoise() const noexcept { return now.silence.known(); }
@@ -126,6 +147,16 @@ public:
     void setBeatsInBar (int);
     void moveBar (int beats);
     void useSongBpm();                              // the same count, but at the song's tempo
+    bool usesSongBpm() const { return now.fitBpm > 0.0 && std::abs (now.fitBpm - hostBpm) < 1.0e-6; }
+    /** Which strict places a beat has: 2, 3 or 4, and 0 for whatever is played. */
+    void setGrid (int);
+    int grid() const noexcept { return now.grid; }
+    /** The strums there stay as they were played. A second time they don't. False if that is what it did. */
+    bool leaveAsPlayed (Selection);
+    std::vector<Selection> leftAsPlayed() const;
+    /** What was done to the take before this one, all at once. */
+    void sameAsLast();
+    const Habit& habit() const noexcept { return last; }
     /** The song's bar that the take's first bar falls on, from 1. */
     int startBar() const;
     void setStartBar (int);
@@ -138,6 +169,12 @@ public:
     //==============================================================================
     // Settings, 0 to 1. Any thread, also the audio thread: from there they take effect with the next catchUp().
     void set (Setting, float);
+    /** By hand, from the window: that can be undone. begins = another step, and not more of the same turn. */
+    void adjust (Setting, float, bool begins);
+    /** Several of them at once, under one name. */
+    void adjust (const std::vector<std::pair<Setting, float>>&, const juce::String& name);
+    /** The take went to the song as a clip, so it doesn't play there as well. The next take does again. */
+    void stopPlayingWithSong();
     void catchUp() { if (settingsChanged) handleAsyncUpdate(); }
     float get (Setting s) const noexcept { return settings[s]; }
     static float standard (Setting) noexcept;
@@ -148,6 +185,9 @@ public:
     bool canRedo() const noexcept { return ! future.empty(); }
     void undo() { travel (past, future); }
     void redo() { travel (future, past); }
+    /** What they take back or do again. */
+    juce::String undoName() const { return past.empty() ? juce::String() : past.back().what; }
+    juce::String redoName() const { return future.empty() ? juce::String() : future.back().what; }
 
     //==============================================================================
     /** The finished take as a WAV that begins on a bar. Empty if it can't be written. */
@@ -201,7 +241,12 @@ private:
         double startBeat = 0.0;
         bool placedByHand = false;
         std::shared_ptr<const Analysis> known;      // only if it is about exactly these cuts
-        float on = 0.0f, amounts[3] {};             // these settings as they were
+        bool cleanPressed = false, cutsEnds = true;
+        Cuts withEnds, withoutEnds;                 // before and after they were cut off, as long as nothing else was cut since
+        int grid = 0;
+        std::vector<clean::Silence> asPlayed;       // in the recording
+        float values[settingCount] {};              // the settings as they were
+        juce::String what;                          // what was done to it then
     };
 
     void handleAsyncUpdate() override;
@@ -212,9 +257,12 @@ private:
     bool steady() const { return isOn (settingOn) || now.evenBars; }
     void note();
     void askAgain();
-    void remember();
+    void remember (const juce::String& what);
+    bool cleans() const noexcept { return isOn (settingClean) && (get (settingNoise) > 0.0f || get (settingClicks) > 0.0f || get (settingPeaks) > 0.0f); }
+    void restoreEnds();
+    Habit done() const;
     void travel (std::vector<Moment>& from, std::vector<Moment>& to);
-    template <typename Change> void cut (Selection, Change);
+    template <typename Change> void cut (const juce::String& what, Selection, Change);
     clean::Silence noiseIn (Selection) const;
     void changed();
     void order();
@@ -231,6 +279,11 @@ private:
     std::atomic<double> hostBpm { 0.0 }, hostBeatsInBar { 4.0 };
 
     bool loading = false, recording = false, compare = false, unclearEnds = false;
+    bool joined = false;                            // what is done now belongs to the step before
+    bool stoppedBySending = false;                  // Play with song
+    Habit last;
+    std::pair<double, double> lastEnds;
+    double lastMoved = 0.0;
     std::vector<float> incoming;
     double incomingRate = 44100.0;
     int takes = 0;                                  // recorded in this instance, for their names

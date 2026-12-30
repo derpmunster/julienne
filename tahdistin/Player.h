@@ -75,8 +75,8 @@ public:
     std::atomic<double> startBeat { 0.0 };          // of the song, where the line of the pulse is played
     std::atomic<bool> click { false };              // only while listening here, never in the song
 
-    /** Listening without the song. */
-    void listen (double fromSeconds);
+    /** Listening without the song, up to the end or to another moment. */
+    void listen (double fromSeconds, double toSeconds = 0.0);
     void stop() { listening = false; }
     bool isListening() const noexcept { return listening; }
     /** Seconds in the version that is heard, below 0 when nothing plays. */
@@ -138,7 +138,7 @@ private:
     double songSeconds = 0.0, lastBeat = 0.0, lastBpm = 0.0, lastLine = 0.0;     // where in the take the song is
 
     std::atomic<bool> listening { false };
-    std::atomic<double> listenFrom { 0.0 };
+    std::atomic<double> listenFrom { 0.0 }, listenTo { 0.0 };      // to: 0 = the end
     std::atomic<int> listenRequests { 0 };
     int listensDone = 0;
     std::atomic<double> shownPosition { -1.0 };
