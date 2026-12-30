@@ -183,6 +183,12 @@ For when the player's own pattern isn't tight enough. The same analysis has a se
 
 The stretcher only gets the strums as hits: it starts afresh at each one, and at the weak ones that `findHits` also lists there is nothing to start. That also used to click, until the stretcher itself was fixed.
 
+## Short licks
+
+In less than five seconds, or with fewer than eight strums or beats, there is nothing to follow and no habit to learn. `Short.cpp` lays even sixteenths or triplets over the strums instead, and the strict grid is the goal. Nothing it finds is ever sure.
+
+Tried on 326 pieces of 2, 3 and 4 seconds, cut from six recordings of known tempo and eight made-up takes: a given tempo always works, the right tempo is the first guess in about two thirds, and among the five or so suggestions in 323. For 2 seconds the finder above found nothing at all, and for 3 seconds it had the tempo among its suggestions in a quarter.
+
 ## Good to know
 
 - **Every GuitarSet take starts on the first beat of a bar, exactly at 0 seconds.** Whoever counts bars from there is right without listening. So `--elsewhere` starts each take from another strum, after a short silence, and `--gate` always does that. The first version, which does count from there, has 13 of 34 bars right without it and 3 with it.

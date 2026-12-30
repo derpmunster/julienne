@@ -21,6 +21,7 @@ struct Reading
     int beatsInBar = 4;             // 3/4 has 3, 6/8 has 2
     int firstBar = 0;               // which of the beats is the first one of a bar
     bool sure = true;               // false: the take is not understood and stays as it was played
+    bool isShort = false;           // a lick of a few beats, see Short.h
 
     double bpm() const noexcept
     {

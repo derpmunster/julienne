@@ -1,4 +1,4 @@
-#include "Beats.h"
+#include "Short.h"
 
 #include "../engine/Fft.h"
 
@@ -27,6 +27,7 @@ constexpr double spread = 5.2;                  // frames a strum may lie off it
 
 // Choosing between readings
 constexpr size_t fewestStrums = 8, fewestBeats = 8;
+constexpr double shortest = 5.0;                // seconds. In less, only the fast tempos have enough beats to be followed
 constexpr double clearlyAhead = 0.8;            // share of the best place for the count, to be sure of it
 constexpr double tempoAhead = 8.0;              // what the best tempo has to be better by, to be sure of it
 constexpr double cutAt = 0.02;                  // seconds: a strum this early means that the recording was trimmed to it
@@ -605,17 +606,24 @@ Reading halved (const Reading& r)
     The numbers behind it are in guitar/README.md. */
 std::vector<Reading> findBeats (const AudioData& audio, const std::vector<Strum>& strums, double songBpm)
 {
-    const std::vector<Reading> nothing { { {}, 4, 0, false } };
-    if (strums.size() < fewestStrums)
-        return nothing;
+    // What is too short to follow is counted as it stands. The result is only a suggestion.
+    auto shortly = [&]
+    {
+        std::vector<Reading> out = countShort (strums, songBpm);
+        if (out.empty())
+            out.push_back ({ {}, 4, 0, false });
+        return out;
+    };
     const double seconds = audio.frames / audio.sampleRate;
+    if (strums.size() < fewestStrums || seconds < shortest)
+        return shortly();
     const std::vector<Clues> clues = findClues (audio, strums);
 
     if (songBpm > 0.0)
     {
         const Tracked t = trackAround (strums, seconds, std::clamp (songBpm, 30.0, 300.0));
         if (t.beats.size() < fewestBeats)
-            return nothing;
+            return shortly();
         std::vector<Reading> out = placeCount (t.beats, seconds, strums, clues).readings;
         if (out[0].beatsInBar == 4)
         {
@@ -639,7 +647,7 @@ std::vector<Reading> findBeats (const AudioData& audio, const std::vector<Strum>
             candidates.back().score += candidates.back().count.fit;
         }
     if (candidates.empty())
-        return nothing;
+        return shortly();
     std::stable_sort (candidates.begin(), candidates.end(), [] (const Candidate& a, const Candidate& b) { return a.score > b.score; });
 
     // The first suggestion is the same tempo with another count, and then come other tempos.

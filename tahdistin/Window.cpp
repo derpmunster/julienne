@@ -50,7 +50,7 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         b.setHelpText (help);
         b.setWantsKeyboardFocus (false);        // the space bar belongs to the host
         b.setMouseClickGrabsKeyboardFocus (false);
-        b.onClick = std::move (action);
+        b.onClick = [this, &b, action = std::move (action)] { answers = &b; hint.clear(); action(); repaint (hintLine()); };
         addAndMakeVisible (b);
     };
     button (load, "load", "Choose a recording. You can also drop one anywhere on this window.", [this] { choose(); });
@@ -325,6 +325,10 @@ juce::String Window::message() const
         return {};
     if (! session.isDetected())
         return "The take is as it came in. Drag on it to select and cut. To quantize it, press Detect or type its tempo.";
+    if (! o->sure && o->analysis->strums.size() < 2)
+        return "There is no beat to find: that takes two strums or more.";
+    if (! o->sure && o->reading < (int) o->analysis->readings.size() && o->analysis->readings[(size_t) o->reading].isShort)
+        return "Too short to be sure of its tempo. Type it, or pick one with Click and Play. Then press Quantize.";
     if (! o->sure)
         return o->analysis->readings.empty() || o->correction.bpm <= 0.0
                    ? "No clear beat was found. If you know the tempo, type it in under Rate."
@@ -674,6 +678,10 @@ void Window::explain (juce::Component* under)
     if (under != &trace)                        // there the line says how the take is doing
         for (auto* c = under; c != nullptr && c != this && text.isEmpty(); c = c->getParentComponent())
             text = c->getHelpText();
+    if (under != nullptr && under == answers)   // it was pressed, and now the line says what came of it
+        text.clear();
+    else if (text.isNotEmpty())
+        answers = nullptr;
     if (hint != text)
     {
         hint = text;
