@@ -19,7 +19,7 @@
 namespace julienne::tahdistin
 {
 
-constexpr double longestTake = 600.0;               // seconds
+constexpr double longestTake = 1800.0;              // seconds: twenty takes of a minute, with all the waiting between them
 
 /** A recording as it came in. Never changes. */
 struct Source
@@ -111,6 +111,26 @@ public:
     bool trimEnds();
     /** When it was false: there may be something, but its noise is too loud to be told from the playing. */
     bool endsAreUnclear() const noexcept { return unclearEnds; }
+    //==============================================================================
+    // Several takes in one recording. Looking for them changes nothing.
+    /** Looks through the take as it is. If one of its takes was kept, through everything there was before that. */
+    void lookForTakes();
+    bool looksForTakes() const noexcept { return ! now.takesIn.all().empty(); }
+    /** nullptr = not asked for, or still looking. */
+    const FoundTakes* takes() const { return looksForTakes() && shown != nullptr && shown->takes != nullptr && shown->takes->in == now.takesIn && juce::exactlyEqual (shown->takes->pause, now.pause) ? shown->takes.get() : nullptr; }
+    /** Seconds without a strum that end a take. 0 = found out from the recording. */
+    void setPause (double);
+    double pause() const noexcept { return now.pause; }
+    /** Removes everything but this one. Then another one takes its place. */
+    void keepTake (int);
+    /** Brings the whole recording back. */
+    void keepAllTakes();
+    /** Which one is kept. -1 = none, or it was cut since. */
+    int keptTake() const noexcept { return now.kept >= 0 && now.cuts == now.keptAs ? now.kept : -1; }
+    /** Where one of them is, as long as all are there. */
+    Selection placeOfTake (int) const;
+
+    //==============================================================================
     /** Takes noise, crackle and spikes away, and the empty ends if they are to go. Or gives all of it back. */
     void clean (bool);
     /** Something is taken away now. */
@@ -254,6 +274,10 @@ private:
         Cuts withEnds, withoutEnds;                 // before and after they were cut off, as long as nothing else was cut since
         int grid = 0;
         std::vector<clean::Silence> asPlayed;       // in the recording
+        Cuts takesIn, keptAs;                       // what was looked through for takes, and what is left with one of them
+        int kept = -1;
+        double pause = 0.0;
+        Heard heard;                                // from all takes, to count the one that is kept
         float values[settingCount] {};              // the settings as they were
         juce::String what;                          // what was done to it then
     };
@@ -295,7 +319,7 @@ private:
     double lastMoved = 0.0;
     std::vector<float> incoming;
     double incomingRate = 44100.0;
-    int takes = 0;                                  // recorded in this instance, for their names
+    int recordings = 0;                             // recorded in this instance, for their names
 
     std::mutex arrivalLock;                         // between the loader and the message thread only
     std::shared_ptr<const Source> arrived;

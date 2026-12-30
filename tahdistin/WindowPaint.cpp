@@ -33,6 +33,7 @@ void Window::layOut()
     before.setBounds (284, rowY, 108, 40);
     after.setBounds (392, rowY, 108, 40);
     trim.setBounds (508, rowY, 116, 40);
+    findTakes.setBounds (632, rowY, 142, 40);
     purposeChip.setBounds (862, rowY, 212, 40);
 
     // What can be done with the selection stands on the paper, and only as long as there is one.
@@ -74,7 +75,7 @@ void Window::showPanel()
     const int y = contentY;
     const bool detail = detailed();
     detailsButton.setButtonText (juce::String ("Details ") + juce::String::charToString (detail ? 0x25c2 : 0x25b8));
-    place (detailsButton, panel != Panel::purposes && panel != Panel::save, 960, 682, 106, 24);
+    place (detailsButton, panel != Panel::purposes && panel != Panel::save && panel != Panel::takes, 960, 682, 106, 24);
 
     const bool asks = panel == Panel::purposes;
     for (int i = 0; i < (int) purposes.size(); ++i)
@@ -109,6 +110,17 @@ void Window::showPanel()
     place (loudness, paces, leftX + 250, y + 58, 230, 44);
     for (int i = 0; i < 4; ++i)
         place (gridSteps[(size_t) i], paces && detail, rightX + 60 + i * 110, y, 110, 38);
+
+    const bool chooses = panel == Panel::takes;
+    int many = 0;
+    for (const auto& b : takeButtons)
+        many += b.isEnabled();
+    const int inRow = many > 28 ? 10 : 7, step = 490 / inRow;
+    for (int i = 0; i < (int) takeButtons.size(); ++i)
+        place (takeButtons[(size_t) i], chooses && i < many, leftX + (i % inRow) * step, y - 4 + (i / inRow) * 38, step - 5, 34);
+    place (keepOne, chooses, rightX, y + 66, 236, 42);
+    place (keepAtOnce, chooses, rightX + 256, y + 72, 244, 30);
+    place (pause, chooses, rightX, y + 114, 280, 34);
 
     const bool keeps = panel == Panel::save, app = host.isApp();
     place (wav, keeps && app && canWriteMp3(), leftX + 90, y, 125, 38);
@@ -189,11 +201,6 @@ void Window::paint (juce::Graphics& g)
     g.setFont (look.type (size, true));
     g.drawFittedText (text, line.reduced (14, 0).withTrimmedBottom (2), juce::Justification::centredLeft, size > 16.0f ? 1 : 2, 1.0f);
 
-    g.setColour (ink::quiet);
-    g.setFont (look.type (17.0f));
-    if (isIdle())
-        g.drawText ("Drag on the paper to cut.", 636, rowY, 220, 40, juce::Justification::centredLeft);
-
     // The tempo, on a line to write on.
     g.setColour (bpm.isEnabled() ? ink::etched : ink::dashes);
     g.fillRect (298, 532, 158, 2);
@@ -223,7 +230,7 @@ void Window::paintPanel (juce::Graphics& g)
     const auto area = panelArea().toFloat().reduced (0.75f);
     juce::Path shape;
     shape.addRoundedRectangle (area, 14.0f);
-    if (panel != Panel::purposes)
+    if (panel != Panel::purposes && panel != Panel::takes)
     {
         const float x = (float) bigX ((int) panel - 1) + 0.5f * (float) bigWidth;
         juce::Path pointer;
@@ -246,6 +253,8 @@ void Window::paintPanel (juce::Graphics& g)
         g.fillPath (shape);
         g.setColour (ink::dashes);
         g.strokePath (shape, juce::PathStrokeType (1.5f));
+        if (panel == Panel::takes)
+            g.fillRect (540, contentY, 1, 144);
     }
 
     const int y = contentY;
@@ -307,6 +316,25 @@ void Window::paintPanel (juce::Graphics& g)
                 say ("Click a number to type it. Key: Q", rightX, y + 124, 380);
             }
             break;
+
+        case Panel::takes:
+        {
+            const FoundTakes* const found = session.takes();
+            if (found == nullptr)
+                say (session.isWorking() && session.looksForTakes() ? "Looking for the takes." : "Press Find takes to see where each take is.", leftX, y, 480, 18.0f);
+            else if (found->parts.size() < 2)
+                say ("There is only one take here, or the pauses between them are shorter than expected.", leftX, y, 480, 18.0f);
+            if (found != nullptr && take >= 0 && take < (int) found->parts.size() && found->parts.size() > 1)
+            {
+                const guitar::FoundTake& t = found->takes.all[(size_t) take];
+                const int seconds = juce::roundToInt (t.to - t.from);
+                say ("Take " + juce::String (take + 1) + ", " + juce::String (seconds / 60) + ":" + juce::String (seconds % 60).paddedLeft ('0', 2), rightX, y - 4, 500, 20.0f, true);
+                say (aboutTake(), rightX, y + 22, 500);
+            }
+            if (found != nullptr)
+                say ("Found with " + juce::String (found->takes.pause, 1) + " s.", rightX + 296, y + 122, 200);
+            break;
+        }
 
         case Panel::save:
             if (host.isApp())

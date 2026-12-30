@@ -1,7 +1,7 @@
 cmake_minimum_required (VERSION 3.25)
 project (Julienne VERSION 0.0.10 LANGUAGES C CXX)
 
-set (TAHDISTIN_VERSION 0.4.0)
+set (TAHDISTIN_VERSION 0.5.0)
 
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,7 +50,8 @@ add_library (julienne_guitar STATIC
     guitar/Corrected.cpp
     guitar/Correction.cpp
     guitar/Short.cpp
-    guitar/Strums.cpp)
+    guitar/Strums.cpp
+    guitar/Takes.cpp)
 target_link_libraries (julienne_guitar PUBLIC julienne_engine)
 if (MSVC)
     target_compile_options (julienne_guitar PRIVATE /W4)
@@ -94,6 +95,7 @@ if (JULIENNE_TESTS)
     add_executable (julienne_guitar_tests tests/guitar/GuitarTests.cpp)
     target_link_libraries (julienne_guitar_tests PRIVATE julienne_guitar Threads::Threads)
     add_test (NAME guitar COMMAND julienne_guitar_tests)
+    add_test (NAME guitar_takes COMMAND julienne_guitar_tests takes)
 
     # Without arguments it checks what cleaning promises. With "in.wav out.wav" it cleans a file to listen to.
     add_executable (tahdistin_clean_tests tests/tahdistin/CleanTests.cpp)
@@ -195,6 +197,7 @@ if (JULIENNE_PLUGIN)
         add_executable (tahdistin_session_tests tests/tahdistin/SessionTests.cpp)
         target_link_libraries (tahdistin_session_tests PRIVATE tahdistin_ui)
         add_test (NAME tahdistin_session COMMAND tahdistin_session_tests)
+        add_test (NAME tahdistin_session_takes COMMAND tahdistin_session_tests takes)
 
         add_executable (tahdistin_app_tests tests/tahdistin/AppTests.cpp)
         target_link_libraries (tahdistin_app_tests PRIVATE tahdistin_host)
@@ -209,10 +212,10 @@ if (JULIENNE_PLUGIN)
         target_link_libraries (tahdistin_window_tests PRIVATE tahdistin_ui)
         if (WIN32)
             add_test (NAME window COMMAND julienne_window_tests)
-            foreach (group IN ITEMS tasks plugin app)
+            foreach (group IN ITEMS tasks takes plugin app)
                 add_test (NAME tahdistin_window_${group} COMMAND tahdistin_window_tests ${group})
             endforeach()
-            set_tests_properties (window tahdistin_window_tasks tahdistin_window_plugin tahdistin_window_app PROPERTIES RUN_SERIAL ON)     # there is only one mouse
+            set_tests_properties (window tahdistin_window_tasks tahdistin_window_takes tahdistin_window_plugin tahdistin_window_app PROPERTIES RUN_SERIAL ON)     # there is only one mouse
         endif()
     endif()
 endif()

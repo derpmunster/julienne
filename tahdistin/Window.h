@@ -73,11 +73,11 @@ public:
 
 private:
     /** Whose amounts the panel shows. */
-    enum class Panel { purposes, clean, find, quantize, save };
+    enum class Panel { purposes, clean, find, quantize, save, takes };
     /** What was done last. The line above the paper tells what came of it, until something else is done. */
-    enum class Event { nothing, words, selected, loading, recorded, purpose, cleaned, uncleaned, trimmed, found, picked, tempo, quantized, unquantized, same, deleted, saved };
+    enum class Event { nothing, words, selected, loading, recorded, purpose, cleaned, uncleaned, trimmed, found, picked, tempo, quantized, unquantized, same, deleted, saved, takes, take };
     /** What to do next. */
-    enum class Next { nothing, purpose, same, clean, find, count, quantize, save };
+    enum class Next { nothing, purpose, same, keep, clean, find, count, quantize, save };
 
     void timerCallback() override { showPlaying(); }
     void mouseDown (const juce::MouseEvent&) override;
@@ -95,6 +95,11 @@ private:
     void playOrStop();
     void cutOut();
     void trimEnds();
+    void lookForTakes();
+    /** To listen to it, or instead of the one that is kept. */
+    void chooseTake (int);
+    void keepTake();
+    juce::String aboutTake() const;
     void pressRecord();
     void replaceTake (std::function<void()>);
     void save();
@@ -154,7 +159,7 @@ private:
     juce::TextButton load { "Load" }, record { "Record" }, cancel { "Cancel" }, undo { "Undo" }, redo;
     Trace trace;
     juce::TextButton closer { "+" }, wider, everything { "All" };
-    juce::TextButton play, metronome { "Metronome" }, before { "Before" }, after { "After" }, trim { "Trim ends" }, purposeChip;
+    juce::TextButton play, metronome { "Metronome" }, before { "Before" }, after { "After" }, trim { "Trim ends" }, findTakes { "Find takes" }, purposeChip;
 
     struct Backing final : juce::Component { void paint (juce::Graphics&) override; } selectionBar;
     juce::TextButton remove { "Delete" }, silence { "Silence" }, fadeIn { "Fade in" }, fadeOut { "Fade out" }, keep { "Keep only this" }, noiseHere { "This is only noise" }, leave { "Leave as played" };
@@ -179,13 +184,17 @@ private:
     std::array<juce::TextButton, 4> gridSteps;
     juce::TextButton wav { "WAV" }, mp3 { "MP3" }, showFile { "Show the file" }, withSongInstead { "Play with song instead" };
 
+    std::array<juce::TextButton, 40> takeButtons;           // the paper has all of them
+    juce::TextButton keepOne, keepAtOnce { "Keep the best at once" };
+    Field pause;
+
     // The last line
     juce::TextButton sound { "Sound card" }, level { "Check my input" }, withSong { "Play with song" };
     Field startBar;
 
     OpenDialog dialog;
     Panel panel = Panel::purposes;
-    std::array<bool, 5> details {};
+    std::array<bool, 6> details {};
     Purpose purpose;                                        // without a name: none was chosen
     Event event = Event::nothing;
     juce::String said;
@@ -195,6 +204,8 @@ private:
     std::shared_ptr<const Source> source;                   // the take that the window knows about
     juce::File file;                                        // that was written last
     std::shared_ptr<const Outcome> zoomedFor;
+    int take = -1;                                          // the one that is looked at
+    const FoundTakes* takesSeen = nullptr;                  // only to notice new ones
     float fit = 1.0f;
     juce::uint32 pressedAt = 0;
     const juce::Component* pressed = nullptr;
@@ -206,7 +217,7 @@ private:
     float shownLevel = 0.0f;
     float loudest = 0.0f;                                   // of the last seconds
     juce::uint32 loudestAt = 0, levelSince = 0;
-    bool dropping = false, dragsOut = false, played = false, quantizeWhenCounted = false, isMp3 = false, recorded = false, listened = false;
+    bool dropping = false, dragsOut = false, played = false, quantizeWhenCounted = false, keepsAtOnce = false, keepWhenFound = false, isMp3 = false, recorded = false, listened = false;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (Window)
 };

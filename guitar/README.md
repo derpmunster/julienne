@@ -10,6 +10,8 @@ This is the quantizer for guitars that were recorded without a click. Tahdistin 
 | `Beats.h` | `findBeats` turns the list into readings of the take, the likeliest first: the beats, the length and start of the bar, and whether it is sure |
 | `Correction.h` | `findCorrection` finds the places that the player keeps coming back to, and says for every strum where it belongs and how much louder or softer it should be |
 | `Corrected.h` | `Splicer` listens to the recording once. Its `plan` says for any timing and loudness from 0 to 100% which part of the recording plays when, and `render` makes the sound of a plan |
+| `Takes.h` | `findTakes` splits a long recording into takes, says which ones are whole, and which one is played best |
+| `Semitones.h` | How loud each of the twelve notes is over time. For chord changes, and to compare takes |
 | `../tools/Quantize.cpp` | `julienne_quantize`, writes a take as played, at 50% and at 100%, with the same click under all three, at 100% with the extreme setting, and both of the last without it |
 | `../tests/guitar/` | The test program, `julienne_guitar_tests` |
 
@@ -27,6 +29,8 @@ build/julienne_guitar_tests made-up                         3/4, 6/8 and 4/4, ma
 build/julienne_guitar_tests guitarset --tempo --takes       real guitarists, a line for every take
 build/julienne_guitar_tests guitarset --gate                good enough to go on?
 build/julienne_guitar_tests guitarset --tempo --correct     how close the corrected strums come to the player's pattern
+build/julienne_guitar_tests rehearsals --takes              long recordings with eight takes each: are they found, and the best one?
+build/julienne_guitar_tests guitarset --rehearsals          the same with real guitarists
 build/julienne_guitar_tests guitarset --tempo --sound       how clean the corrected takes sound: clicks, strokes that come twice, dips
 ```
 
@@ -188,6 +192,31 @@ The stretcher only gets the strums as hits: it starts afresh at each one, and at
 In less than five seconds, or with fewer than eight strums or beats, there is nothing to follow and no habit to learn. `Short.cpp` lays even sixteenths or triplets over the strums instead, and the strict grid is the goal. Nothing it finds is ever sure.
 
 Tried on 326 pieces of 2, 3 and 4 seconds, cut from six recordings of known tempo and eight made-up takes: a given tempo always works, the right tempo is the first guess in about two thirds, and among the five or so suggestions in 323. For 2 seconds the finder above found nothing at all, and for 3 seconds it had the tempo among its suggestions in a quarter.
+
+## The takes in a long recording
+
+A pause ends a take: at least 1.8 s, and at least 2.5 times what lies between slow strums. If the parts have nothing in common in their length, other pauses are tried. A take is whole when it is about as long as most of the others. Up to eight whole takes are counted one by one and vote for the tempo and the bar.
+
+The best take is a whole one with the fewest points lost: 2 for every millisecond that a strum is usually off from where its neighbors want it, measured against the player's own pattern, and up to 60 for every 100% that its notes differ more from the other takes than usual. The second one is there because a wrong chord can be right on the beat.
+
+Measured on 2026-12-31, eight takes in each recording, the first and the last one cut off, others broken off, 2 to 6 s between them, every strum off by 5 to 30 ms:
+
+| | Takes found | The best one chosen | Tempo right |
+| --- | --- | --- | --- |
+| 18 made-up recordings, one take in each with a wrong chord | 144 of 144 | 18, the one with the wrong chord never | 15 |
+| The same, judging set | 144 of 144 | 16, the one with the wrong chord twice | 16 |
+| 24 GuitarSet takes, each repeated and loosened (`--rehearsals`) | 192 of 192 | 21 | 20 |
+| Made-up, 1 to 3 s between takes (`--pause 1`) | 124 of 144 | 18 | 15 |
+
+- The repeated GuitarSet takes have exactly the same notes, which no guitarist manages. **Nobody has tried a real rehearsal yet.**
+- With pauses under 1.8 s neighbors can become one take that is called too long. A shorter pause can be asked for.
+- Most of the wrong tempos are half or double.
+
+## 3/4 or 6/8, and 4/4 with triplets
+
+They have the same strums, so only the accents tell them apart. Without a given tempo `findBeats` compares them, says that it is unsure when neither is clearly stronger, and always offers the other one. In 72 made-up takes of the adjusting set (0 to 36 ms loose, starting anywhere) the first suggestion is right 53 times, one of the others in all 72. Before it was 50 and 64. GuitarSet, which has only 4/4: 123 of 146 as before, and sure but wrong 8 times instead of 10. Gate 1 is unchanged.
+
+A waltz that is pushed ahead of the beat is still taken for a shuffle in 4, and said to be sure.
 
 ## Good to know
 

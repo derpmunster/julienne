@@ -6,6 +6,8 @@
 
       julienne_guitar_tests                      checks the measuring itself, in some seconds
       julienne_guitar_tests made-up              the made-up takes in 3/4, 6/8 and 4/4
+      julienne_guitar_tests takes                checks how it finds takes in a long recording
+      julienne_guitar_tests rehearsals           long recordings with many takes: are they found, and the best one?
       julienne_guitar_tests <GuitarSet folder>   real guitarists; see guitar/README.md
 
     --adjusting     the takes to work with (this is the standard)
@@ -21,16 +23,22 @@
     --gate          the judging set with the song's tempo known, each take starting elsewhere: is the beat good enough to go on?
     --correct       how close the corrected strums come to the player's own pattern, and slipped loudness to what it was
     --sound         how clean the corrected takes sound: clicks, strokes that come twice, dips
+    --rehearsals    every sixth take is played eight times in one recording, each time loosened in another way: is the best one found?
+    --pause S       seconds between two takes of a rehearsal, up to three times as many
     --table         the table of the first version again, and the numbers now next to it (judging set)
   ==============================================================================
 */
 #include "CorrectionScore.h"
 #include "GuitarSet.h"
 #include "MadeUp.h"
+#include "Rehearsal.h"
 #include "Score.h"
 #include "SoundScore.h"
 
+#include "../../guitar/Takes.h"
+
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <mutex>
@@ -45,7 +53,8 @@ namespace
 struct Options
 {
     std::string from;
-    bool judging = false, solos = false, tempo = false, loose = false, elsewhere = false, trueStrums = false, takes = false, table = false, gate = false, correct = false, sound = false;
+    bool judging = false, solos = false, tempo = false, loose = false, elsewhere = false, trueStrums = false, takes = false, table = false, gate = false, correct = false, sound = false, rehearsals = false;
+    double pause = 2.0;
     unsigned seed = 0;
     std::string write;
 };
@@ -454,6 +463,114 @@ void checkStrums()
     check (guitar::findStrums (silence).empty() && guitar::findStrums (AudioData {}).empty(), "none in silence, and none in nothing");
 }
 
+/** Finding the takes in long recordings, and the best one. */
+struct Rehearsed { int all = 0, pieces = 0, found = 0, additional = 0, kinds = 0, best = 0, nearlyBest = 0, wrongBest = 0, tempo = 0, bar = 0; };
+
+struct Rehearsals
+{
+    int count = 0;
+    std::function<Rehearsal (int)> play;
+    std::function<std::string (int)> name;
+};
+
+Rehearsals madeUpRehearsals (bool judging, unsigned seed, int count, double least, double most)
+{
+    const std::vector<Pattern> all = patterns (judging);
+    return { (int) (2 * all.size()),
+             [=] (int i) { const Pattern& p = all[(size_t) i / 2]; return rehearse (p, i % 2 == 0 ? p.slow : p.fast, 1000 * seed + (unsigned) i + (judging ? 500 : 1), count, 20.0, least, most); },
+             [=] (int i) { return std::string (all[(size_t) i / 2].name); } };
+}
+
+/** A real take again and again, each time loosened in another way. */
+Rehearsals realRehearsals (const GuitarSet& set, bool judging, unsigned seed, int count, double least, double most)
+{
+    const std::vector<std::string> names = set.names (judging, false);
+    constexpr size_t every = 6;
+    return { (int) (names.size() / every),
+             [&set, names, seed, count, least, most] (int i)
+             {
+                 const Take take = set.read (names[every * (size_t) i + seed % every]);
+                 Rehearsal out = rehearse ([&take] (int, bool) { return take; }, 1000 * seed + (unsigned) i, count, least, most, false);
+                 out.bpm = 60.0 / take.beatLength();
+                 out.beatsInBar = take.beatsInBar;
+                 return out;
+             },
+             [names, seed] (int i) { return names[every * (size_t) i + seed % every]; } };
+}
+
+Rehearsed measureRehearsals (const Rehearsals& all, bool print)
+{
+    std::vector<std::string> lines ((size_t) all.count);
+    Rehearsed out;
+    std::mutex guard;
+    forEveryTake (all.count, [&] (int i)
+    {
+        const Rehearsal r = all.play (i);
+        const double bpm = r.bpm;
+        const auto began = std::chrono::steady_clock::now();
+        const guitar::Takes t = guitar::findTakes (r.audio, guitar::findStrums (r.audio));
+        const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - began).count();
+        int found = 0, kinds = 0, best = -1;
+        std::string row;
+        for (size_t k = 0; k < r.takes.size(); ++k)
+            for (size_t f = 0; f < t.all.size(); ++f)
+                if ((k == 0 || std::abs (t.all[f].from - r.takes[k].from) < 0.3) && (k + 1 == r.takes.size() || std::abs (t.all[f].to - r.takes[k].to) < 2.0)
+                    && t.all[f].from < r.takes[k].to && t.all[f].to > r.takes[k].from)
+                {
+                    ++found;
+                    kinds += (t.all[f].kind == guitar::FoundTake::Kind::whole) == r.takes[k].whole;
+                    if ((int) f == t.best)
+                        best = (int) k;
+                    if (r.takes[k].whole)
+                        row += " " + std::to_string ((int) (1000.0 * r.takes[k].jitter)) + (r.takes[k].wrong ? "w" : "") + ((int) k == r.best ? "*" : "") + ":" + std::to_string ((int) t.all[f].unevenMs) + "/" + std::to_string ((int) (100 * t.all[f].unlike));
+                }
+        const std::lock_guard lock (guard);
+        ++out.all;
+        out.pieces += (int) r.takes.size();
+        out.found += found;
+        out.additional += (int) t.all.size() - found;
+        out.kinds += kinds;
+        out.best += best == r.best;
+        out.wrongBest += best >= 0 && r.takes[(size_t) best].wrong;
+        const bool tempo = std::abs (t.bpm / bpm - 1.0) < 0.04;
+        out.tempo += tempo;
+        out.bar += tempo && t.beatsInBar == r.beatsInBar;
+        char line[300];
+        std::snprintf (line, sizeof line, "  %-22s %4.0f s, %2d of %2d takes, %d more, pause %.1f, best %s, %5.1f in %d (%5.1f in %d), %.1f s ", all.name (i).c_str(), r.audio.frames / r.audio.sampleRate, found, (int) r.takes.size(),
+                       (int) t.all.size() - found, t.pause, best == r.best ? "right" : best < 0 ? "none " : "WRONG", t.bpm, t.beatsInBar, bpm, r.beatsInBar, took);
+        lines[(size_t) i] = line + row;
+    });
+    if (print)
+        for (const std::string& l : lines)
+            std::puts (l.c_str());
+    std::printf ("  %d recordings: %d of %d takes found, %d that are none, %d rightly called whole or not, the best one %d times (the one with the wrong chord %d times), the tempo %d, with the bar %d\n",
+                 out.all, out.found, out.pieces, out.additional, out.kinds, out.best, out.wrongBest, out.tempo, out.bar);
+    return out;
+}
+
+/** The recordings of 18 rehearsals are made up, and everybody's numbers are known. */
+void checkTakes()
+{
+    std::puts ("The takes in a long recording");
+    const Rehearsed r = measureRehearsals (madeUpRehearsals (false, 0, 8, 2.0, 6.0), false);
+    check (r.found >= 0.98 * r.pieces && r.additional <= 2, std::to_string (r.found) + " of " + std::to_string (r.pieces) + " are found");
+    check (r.kinds >= 0.98 * r.pieces, std::to_string (r.kinds) + " are rightly called whole or not");
+    check (r.best >= r.all - 2, std::to_string (r.best) + " of " + std::to_string (r.all) + " times the best one is chosen");
+    check (r.wrongBest <= 1, "and " + std::to_string (r.wrongBest) + " times one with a wrong chord");
+    check (r.tempo >= 14, std::to_string (r.tempo) + " times they agree on the tempo");
+
+    const Rehearsal one = rehearse (patterns (false).front(), 100.0, 5, 4, 8.0);
+    const auto strums = guitar::findStrums (one.audio);
+    AudioData silence;
+    silence.frames = 100000;
+    silence.pcmFloat.assign (100000, 0.0f);
+    check (guitar::findTakes (silence, {}).all.empty(), "none in silence");
+    const guitar::Takes single = guitar::findTakes (one.audio, strums, 60.0);
+    check (single.all.size() == 1 && single.best == 0, "and one when no pause is long enough");
+    const guitar::Takes stopped = guitar::findTakes (one.audio, strums, 0.0, 0.0, [] { return true; });
+    check (stopped.all.size() == 4, "it can be stopped");
+}
+
 void checkBeats()
 {
     std::puts ("The beat finder on the made-up takes, the tempo given");
@@ -744,6 +861,13 @@ int main (int count, char** arguments)
         return failures;
     }
 
+    if (count == 2 && std::string (arguments[1]) == "takes")
+    {
+        checkTakes();
+        std::printf ("%s: %d failed\n", failures == 0 ? "All good" : "NOT GOOD", failures);
+        return failures;
+    }
+
     try
     {
         Options options;
@@ -768,6 +892,8 @@ int main (int count, char** arguments)
             else if (a == "--sound")        options.sound = true;
             else if (a == "--table")        options.table = true;
             else if (a == "--gate")         options.gate = options.judging = options.tempo = options.elsewhere = true;
+            else if (a == "--rehearsals")   options.rehearsals = true;
+            else if (a == "--pause")        options.pause = std::stod (value());
             else if (a == "--seed")         options.seed = (unsigned) std::stoul (value());
             else if (a == "--write")        options.write = value();
             else if (a.rfind ("--", 0) == 0 || ! options.from.empty())
@@ -799,7 +925,18 @@ int main (int count, char** arguments)
             return 0;
         }
 
+        if (options.from == "rehearsals")
+        {
+            measureRehearsals (madeUpRehearsals (options.judging, options.seed, 8, options.pause, 3.0 * options.pause), options.takes);
+            return 0;
+        }
+
         const GuitarSet set (options.from);
+        if (options.rehearsals)
+        {
+            measureRehearsals (realRehearsals (set, options.judging, options.seed, 8, options.pause, 3.0 * options.pause), options.takes);
+            return 0;
+        }
         if (options.table)
         {
             printTable (set, options);

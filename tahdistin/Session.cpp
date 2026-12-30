@@ -14,7 +14,7 @@ namespace
 
 constexpr int stateMark = 0x54484154;               // "TAHT"
 constexpr int stateVersion = 1;
-constexpr size_t mostPackedBytes = 200u << 20;
+constexpr size_t mostPackedBytes = 600u << 20;      // half an hour in stereo
 constexpr size_t mostMoments = 60, mostSources = 3;  // undo holds that many recordings
 
 /** Most guitars are recorded in mono, whatever the file says. */
@@ -178,7 +178,7 @@ void Session::load (const juce::File& file)
         if (reader == nullptr || reader->sampleRate < 8000.0 || reader->sampleRate > 400000.0 || reader->lengthInSamples <= 0)
             return arrive (nullptr, why.isNotEmpty() ? why : unreadable (file.getFileName()), ticket);
         if ((double) reader->lengthInSamples > longestTake * reader->sampleRate)
-            return arrive (nullptr, file.getFileName() + " is longer than ten minutes.", ticket);
+            return arrive (nullptr, file.getFileName() + " is longer than half an hour.", ticket);
         auto s = made (decode (*reader));
         s->name = file.getFileNameWithoutExtension();
         s->path = file.getFullPathName();
@@ -238,7 +238,7 @@ void Session::stopRecording()
 
     const int ticket = ++wanted;
     loading = true;
-    loader.addJob ([this, ticket, all = std::move (all), rate = incomingRate, from = player.recordedFrom(), name = "Recording " + juce::String (++takes), inputs = eachSideAnInput]
+    loader.addJob ([this, ticket, all = std::move (all), rate = incomingRate, from = player.recordedFrom(), name = "Recording " + juce::String (++recordings), inputs = eachSideAnInput]
     {
         Pcm pcm;
         pcm.sampleRate = rate;
@@ -275,7 +275,7 @@ void Session::timerCallback()
         {
             stopRecording();
             if (full || tooLong)
-                complain (full ? "Recording stopped, because the computer was too busy." : "Recording stopped after ten minutes, the longest take.");
+                complain (full ? "Recording stopped, because the computer was too busy." : "Recording stopped after half an hour, the longest there is.");
         }
         if (onChange)
             onChange();
@@ -469,6 +469,9 @@ void Session::order()
     o.loudness = settings[settingLoudness];
     o.extreme = isOn (settingExtreme);
     o.known = now.known;
+    o.heard = now.heard;
+    o.takesIn = now.takesIn;
+    o.pause = now.pause;
     o.grid = now.grid;
     o.asPlayed = now.asPlayed;
     workshop.order (std::move (o));
@@ -595,6 +598,93 @@ bool Session::trimEnds()
     const double rate = now.source->audio->sampleRate;
     lastEnds = { e.from / rate, e.fade > 0 ? (length - e.to) / rate : 0.0 };
     return true;
+}
+
+//==============================================================================
+void Session::lookForTakes()
+{
+    if (now.source == nullptr || (looksForTakes() && (keptTake() >= 0 || now.cuts == now.takesIn)))
+        return;
+    remember ("Find takes");
+    now.known = past.back().known;
+    now.takesIn = now.cuts;
+    now.kept = -1;
+    now.heard = {};
+    changed();
+}
+
+void Session::setPause (double seconds)
+{
+    seconds = seconds <= 0.0 ? 0.0 : juce::jlimit (0.3, 20.0, seconds);
+    if (juce::approximatelyEqual (seconds, now.pause))
+        return;
+    if (now.source != nullptr)
+    {
+        remember ("pause between takes");
+        now.known = past.back().known;
+    }
+    now.pause = seconds;
+    now.kept = -1;                                          // the same number can be another take now
+    changed();
+}
+
+void Session::keepTake (int which)
+{
+    const FoundTakes* const found = takes();
+    if (found == nullptr || which < 0 || which >= (int) found->parts.size() || which == keptTake())
+        return;
+    const FoundTakes::Part part = found->parts[(size_t) which];
+    const Heard heard { found->takes.bpm, found->takes.beatsInBar };
+    // Noise finds out best from a rest what the noise is, so one is noted before it goes. They lie in what was looked through.
+    clean::Silence noise;
+    if (part.noise.known())
+    {
+        noise.from = now.takesIn.inRecording (part.noise.from);
+        noise.to = std::min (now.takesIn.inRecording (part.noise.to - 1) + 1, noise.from + part.noise.to - part.noise.from);
+    }
+    const bool restarts = ! (now.cuts == now.takesIn);
+    cut ("Keep take " + juce::String (which + 1), { 0, now.cuts.length() }, [&] (Cuts& c, Selection)
+    {
+        c = now.takesIn;
+        if (part.fade > 0)
+            c.fadeOut (part.to - part.fade, part.to);
+        c.keepOnly (part.from, part.to);
+    });
+    if (restarts)                                           // another take isn't what was counted before
+    {
+        now.known.reset();
+        now.reading = now.barLater = 0;
+        now.confirmed = false;
+        settings[settingOn] = 0.0f;
+    }
+    now.kept = which;
+    now.keptAs = now.cuts;
+    now.heard = heard;
+    if (! now.noiseByHand && noise.known())
+        now.silence = noise;
+    changed();
+}
+
+void Session::keepAllTakes()
+{
+    if (keptTake() < 0)
+        return;
+    cut ("Whole recording", { 0, now.cuts.length() }, [this] (Cuts& c, Selection) { c = now.takesIn; });
+    now.kept = -1;
+    now.heard = {};
+    now.known.reset();
+    now.reading = now.barLater = 0;
+    now.confirmed = false;
+    settings[settingOn] = 0.0f;
+    changed();
+}
+
+Selection Session::placeOfTake (int which) const
+{
+    const FoundTakes* const found = takes();
+    if (found == nullptr || which < 0 || which >= (int) found->parts.size() || ! (now.cuts == now.takesIn))
+        return {};
+    return { found->parts[(size_t) which].from, found->parts[(size_t) which].to };
 }
 
 void Session::restoreEnds()
@@ -1151,10 +1241,14 @@ Saved Session::saved() const
         take.setProperty ("recordedAt", now.source->recordedAt, nullptr);
         take.setProperty ("hasWav", hasWav(), nullptr);
 
-        std::vector<double> pieces;
-        for (const Piece& p : now.cuts.all())
-            pieces.insert (pieces.end(), { (double) p.from, (double) p.to, p.in, p.out });
-        take.setProperty ("cuts", blockOf (pieces), nullptr);
+        const auto piecesOf = [] (const Cuts& cuts)
+        {
+            std::vector<double> all;
+            for (const Piece& p : cuts.all())
+                all.insert (all.end(), { (double) p.from, (double) p.to, p.in, p.out });
+            return blockOf (all);
+        };
+        take.setProperty ("cuts", piecesOf (now.cuts), nullptr);
         take.setProperty ("cleanPressed", now.cleanPressed, nullptr);
         take.setProperty ("cutsEnds", now.cutsEnds, nullptr);
         std::vector<double> asPlayed;
@@ -1162,6 +1256,14 @@ Saved Session::saved() const
             asPlayed.insert (asPlayed.end(), { (double) s.from, (double) s.to });
         if (! asPlayed.empty())
             take.setProperty ("asPlayed", blockOf (asPlayed), nullptr);
+        if (looksForTakes())
+        {
+            take.setProperty ("takesIn", piecesOf (now.takesIn), nullptr);
+            take.setProperty ("pause", now.pause, nullptr);
+            take.setProperty ("kept", keptTake(), nullptr);
+            take.setProperty ("heardBpm", now.heard.bpm, nullptr);
+            take.setProperty ("heardInBar", now.heard.beatsInBar, nullptr);
+        }
         take.setProperty ("noiseFrom", now.silence.from, nullptr);
         take.setProperty ("noiseByHand", now.noiseByHand, nullptr);
         take.setProperty ("noiseTo", now.silence.to, nullptr);
@@ -1286,15 +1388,30 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
             s->recordedAt = take["recordedAt"];
             now.source = s;
             if (s->name.startsWith ("Recording "))
-                takes = juce::jmax (takes, s->name.getTrailingIntValue());      // the next one gets a number of its own
+                recordings = juce::jmax (recordings, s->name.getTrailingIntValue());      // the next one gets a number of its own
 
-            std::vector<Piece> pieces;
-            const std::vector<double> n = numbersIn (take["cuts"]);
             const double most = s->audio->frames;
-            for (size_t i = 0; i + 3 < n.size(); i += 4)
-                if (n[i] >= 0.0 && n[i + 1] > n[i] && n[i + 1] <= most)
-                    pieces.push_back ({ (int) n[i], (int) n[i + 1], (float) juce::jlimit (0.0, 1.0, n[i + 2]), (float) juce::jlimit (0.0, 1.0, n[i + 3]) });
-            now.cuts = pieces.empty() ? Cuts (s->audio->frames) : Cuts (std::move (pieces));
+            const auto cutsIn = [most] (const juce::var& v)
+            {
+                std::vector<Piece> pieces;
+                const std::vector<double> n = numbersIn (v);
+                for (size_t i = 0; i + 3 < n.size(); i += 4)
+                    if (n[i] >= 0.0 && n[i + 1] > n[i] && n[i + 1] <= most)
+                        pieces.push_back ({ (int) n[i], (int) n[i + 1], (float) juce::jlimit (0.0, 1.0, n[i + 2]), (float) juce::jlimit (0.0, 1.0, n[i + 3]) });
+                return Cuts (std::move (pieces));
+            };
+            now.cuts = cutsIn (take["cuts"]);
+            if (now.cuts.all().empty())
+                now.cuts = Cuts (s->audio->frames);
+            if (now.takesIn = cutsIn (take["takesIn"]); looksForTakes())
+            {
+                now.pause = juce::jlimit (0.0, 20.0, (double) take["pause"]);
+                now.kept = take["kept"];
+                now.keptAs = now.cuts;
+                now.heard = { juce::jlimit (0.0, 400.0, (double) take["heardBpm"]), juce::jlimit (0, 7, (int) take["heardInBar"]) };
+                if (now.heard.beatsInBar < 2)
+                    now.heard = {};
+            }
             now.silence = { juce::jlimit (0, s->audio->frames, (int) take["noiseFrom"]), juce::jlimit (0, s->audio->frames, (int) take["noiseTo"]) };
             now.noiseByHand = now.silence.known() && (bool) take.getProperty ("noiseByHand", true);
             now.cleanPressed = take.getProperty ("cleanPressed", isCleaned());

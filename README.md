@@ -47,13 +47,16 @@ The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/)
 
 | Where | What it does |
 | --- | --- |
-| Load, Record | A file of up to ten minutes, phone recordings (M4A) too, or a take from the mixer track together with the song |
+| Load, Record | A file of up to half an hour, phone recordings (M4A) too, or a take from the mixer track together with the song |
 | What is this recording for? | Just clean it, Keep my feel, Sit with the drums, or Tight to the grid. It only sets where the amounts start. Same as last take does it all in one press, and My own keeps your amounts by name |
 | The paper | Drag to select, jumping to the beats. Delete, Silence, Fade, Keep only this, Leave as played. The recording never changes, and everything can be undone |
+| Find takes | For a recording in which the same thing is played many times: shows where each take is, which ones are whole, and which one is played best. Press a number to hear another one. Keep only this take removes the rest, and Undo brings it back. Looking changes nothing |
 | Clean | Takes away noise (hiss, static, hum), crackle and loud spikes, and cuts the empty ends. Trim ends does only the last of these |
 | Find the beat | Finds the tempo and the bars. Or type the tempo, or tap it. Press a count to hear it with the metronome |
 | Quantize | Moves the strums to where you usually play them, or exactly onto the grid, as far as you want. A second press takes it back |
 | Save, Send to Playlist | The finished take as a WAV or an MP3 from the app, or as an audio clip in FL Studio, where it can also play in its place in the song |
+
+![Fourteen takes in one recording, numbered above the trace. The best one is selected, and Keep only take 2 removes the rest](docs/tahdistin-takes.png)
 
 How well it hears strums and beats is measured in [guitar/README.md](guitar/README.md). It doesn't correct live playing.
 

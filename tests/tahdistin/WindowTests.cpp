@@ -13,7 +13,7 @@
 #include "../../tahdistin/Window.h"
 
 #include "../Check.h"
-#include "../guitar/MadeUp.h"
+#include "../guitar/Rehearsal.h"
 
 #include <ctime>
 #include <string>
@@ -122,6 +122,12 @@ struct Mouse
             if (c->getComponentID() == "count" && --n == 0)
                 return c;
         return nullptr;
+    }
+    void pressTake (int n)                  // from 1
+    {
+        for (auto* const c : window.getChildren())
+            if (c->getComponentID() == "take" && --n == 0)
+                return click (c->getBounds().getCentre().toFloat());
     }
     void pressCount (int n) { click (countNo (n)->getBounds().getCentre().toFloat()); }
     bool on (const char* id) { return dynamic_cast<juce::Button&> (find (id)).getToggleState(); }
@@ -292,12 +298,13 @@ double offBeat (const tahdistin::Session& s)
     return off.empty() ? 1000.0 : off[off.size() / 2];
 }
 
+void clicksOf (const char* task, const Bench& b, int most) { check (b.mouse.clicks <= most, "%s: %d clicks, and %d are allowed", task, b.mouse.clicks, most); }
+
 /** They are done as somebody who has never seen the window would: always the blue button, unless the task asks for something else. */
 void testTasks()
 {
     using namespace tahdistin;
     const auto song = makeUp (patternOf (false, 4), 110.0, 7u);
-    const auto clicksOf = [] (const char* task, const Bench& b, int most) { check (b.mouse.clicks <= most, "%s: %d clicks, and %d are allowed", task, b.mouse.clicks, most); };
     {
         std::puts ("Task 1: tidy a phone recording");
         Bench b (true);
@@ -452,6 +459,98 @@ void testTasks()
         b.settle();
         check (! b.session.isQuantized() && b.session.source() != nullptr && ! b.session.isDetected(), "one Undo takes all of it back: %s", b.says().toRawUTF8());
     }
+}
+
+/** Eight takes of the same piece in one recording, the first and the last one cut off. */
+void testTakes()
+{
+    using namespace tahdistin;
+    const Rehearsal r = rehearse (patternOf (false, 4), 92.0, 3u, 8, 14.0);
+    const juce::File file = takeFile (r.audio);
+    {
+        std::puts ("Task 6: the best one of many takes");
+        Bench b (true);
+        b.drop (file);
+        const int whole = b.session.cuts().length();
+        check (! b.session.looksForTakes() && ! b.mouse.find ("take").isVisible(), "nothing looks for them unasked");
+        b.mouse.press ("trim");
+        b.settle();
+        check (b.says().contains ("Press Find takes") && b.session.cuts().length() == whole, "Trim ends says what to do: %s", b.says().toRawUTF8());
+        b.mouse.press ("findTakes");
+        b.settle();
+        check (b.says().startsWith ("8 takes") && b.says().contains ("Number " + juce::String (r.best + 1)) && b.session.cuts().length() == whole, "%s", b.says().toRawUTF8());
+        check (filled (b.window) == juce::StringArray { "keepTake" } && b.window.paper().selection().any(), "keeping the best one is next");
+        b.mouse.press ("keepTake");
+        b.settle();
+        check (b.session.keptTake() == r.best && b.session.cuts().length() < whole / 4 && b.says().startsWith ("Only take"), "%s", b.says().toRawUTF8());
+        b.mouse.press ("find");
+        b.settle();
+        b.mouse.press ("quantize");
+        b.settle();
+        check (b.session.isQuantized() && std::abs (b.bpm() / 92.0 - 1.0) < 0.03 && filled (b.window) == juce::StringArray { "send" }, "it goes on like any take: %s", b.says().toRawUTF8());
+        --b.mouse.clicks;                           // Trim ends was only tried
+        clicksOf ("Task 6", b, 5);
+    }
+    {
+        std::puts ("Another take than the best one");
+        Bench b;
+        b.drop (file);
+        const int whole = b.session.cuts().length();
+        b.window.key (juce::KeyPress ('k', {}, 'k'));
+        b.settle();
+        check (b.session.takes() != nullptr && b.mouse.on ("findTakes"), "K looks for them");
+        const int other = r.best == 2 ? 3 : 2;
+        b.mouse.pressTake (other + 1);
+        pump (60);
+        const Selection s = b.session.placeOfTake (other), chosen = b.window.paper().selection();
+        check (b.session.player.isListening() && chosen.from == s.from && chosen.to == s.to && b.mouse.text ("keepTake") == "Keep only take " + juce::String (other + 1), "a number plays it and selects it");
+        pump (520);
+        b.mouse.pressTake (other + 1);
+        check (! b.session.player.isListening(), "and stops it");
+        const Selection first = b.session.placeOfTake (4);
+        const auto strip = b.window.paper().getPosition().toFloat() + juce::Point<float> (b.window.paper().xOf (leadSeconds + (first.from + first.to) / 88200.0), 36.0f);
+        b.mouse.click (strip);
+        check (b.mouse.text ("keepTake") == "Keep only take 5", "so does the strip above the trace: %s", b.mouse.text ("keepTake").toRawUTF8());
+        b.session.player.stop();
+        b.mouse.press ("keepTake");
+        b.settle();
+        const int length = b.session.cuts().length();
+        check (b.session.keptTake() == 4, "%s", b.says().toRawUTF8());
+        b.mouse.pressTake (r.best + 1);
+        b.settle();
+        check (b.session.keptTake() == r.best && b.session.cuts().length() != length, "then a number swaps it: %s", b.says().toRawUTF8());
+        pump (520);
+        b.mouse.press ("keepTake");
+        b.settle();
+        check (b.session.keptTake() < 0 && b.session.cuts().length() == whole, "and once more has everything back: %s", b.says().toRawUTF8());
+        b.mouse.press ("undo");
+        b.settle();
+        check (b.session.keptTake() == r.best, "Undo: %s", b.says().toRawUTF8());
+    }
+    {
+        std::puts ("Keep the best at once");
+        HostTools tools;
+        tools.preferences = file.getSiblingFile (file.getFileNameWithoutExtension() + " preferences.xml");
+        Bench b (true, tools);
+        b.drop (file);
+        b.mouse.press ("findTakes");
+        b.settle();
+        check (! b.mouse.on ("keepAtOnce"), "is off until somebody wants it");
+        b.mouse.press ("keepAtOnce");
+        Bench c (true, tools);
+        c.drop (file);
+        c.mouse.press ("findTakes");
+        c.settle();
+        check (c.mouse.on ("keepAtOnce") && c.session.keptTake() == r.best, "then one press is enough: %s", c.says().toRawUTF8());
+        const int kept = c.session.cuts().length();
+        c.mouse.press ("undo");
+        c.settle();
+        check (c.session.cuts().length() > 3 * kept, "with Undo: %s", c.says().toRawUTF8());
+        c.mouse.press ("keepAtOnce");
+        check (! c.mouse.on ("keepAtOnce"), "and off again");
+        tools.preferences.deleteFile();
+    }
+    file.deleteFile();
 }
 
 /** What the plugin's window has: everything but the sound card. */
@@ -906,10 +1005,12 @@ int main (int argc, char** argv)
     const std::string only = argc > 1 ? argv[1] : "";
     if (only.empty() || only == "tasks")
         testTasks();
+    if (only.empty() || only == "takes")
+        testTakes();
 
     // What the system itself takes for a window with nothing in it.
     double empty = 0.0;
-    if (only != "tasks")
+    if (only != "tasks" && only != "takes")
     {
         juce::Component nothing;
         nothing.setSize (tahdistin::Window::width, tahdistin::Window::height);

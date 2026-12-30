@@ -17,6 +17,7 @@
 #include "Player.h"
 
 #include "../guitar/Corrected.h"
+#include "../guitar/Takes.h"
 
 #include <condition_variable>
 #include <functional>
@@ -50,6 +51,30 @@ struct Count
     or if hardly anything is left. */
 std::shared_ptr<const Analysis> carried (const Count&, const Cuts& before, const Cuts& after, double sampleRate);
 
+/** What most takes of a recording agree on. It helps to count one of them. */
+struct Heard
+{
+    double bpm = 0.0;                           // 0 = nothing
+    int beatsInBar = 0;
+    bool operator== (const Heard&) const = default;
+};
+
+/** The takes in a long recording. */
+struct FoundTakes
+{
+    /** What to keep of the recording to have one of them alone, in frames of it as it was looked through. */
+    struct Part
+    {
+        int from = 0, to = 0, fade = 0;         // fade: at its end
+        clean::Silence noise;                   // the longest rest behind it, if there is one
+    };
+
+    Cuts in;                                    // what was looked through
+    double pause = 0.0;                         // as asked for
+    guitar::Takes takes;
+    std::vector<Part> parts;                    // one for each of takes.all
+};
+
 struct Order
 {
     // What the take is
@@ -80,6 +105,10 @@ struct Order
     float timing = 1.0f, loudness = 1.0f;
     bool extreme = false;
     std::shared_ptr<const Analysis> known;      // from a project, for exactly these cuts
+    Heard heard;                                // when this is one of several takes
+
+    Cuts takesIn;                               // where to look for takes, which may be more than `cuts`. Empty = nobody asked
+    double pause = 0.0;                         // that ends a take, 0 = find out
 };
 
 /** The highest and lowest sample of every 64, to draw a long take in no time. */
@@ -104,10 +133,11 @@ struct Outcome
     guitar::Correction correction;              // in seconds of the sound, silence included
     std::vector<double> strums;                 // where they are now, one for each of correction.moves
     clean::Report report;
+    std::shared_ptr<const FoundTakes> takes;    // nullptr = not asked for, or not known yet
 };
 
 /** The song's tempo is a help only if the take was played at it. Otherwise the take speaks for itself. */
-Analysis analyse (const AudioData&, double songBpm, bool withSong, double askedBpm);
+Analysis analyse (const AudioData&, double songBpm, bool withSong, double askedBpm, const Heard& = {});
 
 class Workshop
 {
@@ -128,6 +158,7 @@ private:
     void run();
     void preview (const Order&, int number);
     std::shared_ptr<const Outcome> work (const Order&, int number);
+    std::shared_ptr<const FoundTakes> lookForTakes (const Order&, int number) const;
     bool outdated (int number) const { return number != wanted; }
 
     Player& player;
@@ -152,6 +183,7 @@ private:
     guitar::Correction correction;
     int reading = 0, beatsInBar = 4, firstBar = 0;      // as in the outcome
     std::vector<double> beats;                          // of the reading, in seconds of the sound
+    std::shared_ptr<const FoundTakes> takes;
     void count (Sound&) const;
     std::unique_ptr<guitar::Splicer> splicer;
     std::unique_ptr<guitar::Stretcher> stretcher;

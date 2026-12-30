@@ -193,7 +193,7 @@ void CaseLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const j
         g.setColour (b.getToggleState() ? (card ? ink::paper : ink::lit) : ink::control.withAlpha (down ? 1.0f : 0.6f));
         g.fillPath (shape);
     }
-    if (! b.isEnabled())
+    if (! b.isEnabled() || (is["faded"] && ! b.getToggleState()))
     {
         juce::Path dashed;
         const float dashes[] { 4.0f, 3.5f };
@@ -202,7 +202,7 @@ void CaseLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const j
         g.fillPath (dashed);
         return;
     }
-    if (is["asks"])
+    if (is["asks"] || (is["chip"] && b.getToggleState()))
     {
         shape.clear();
         const auto a = whole.reduced (1.5f);
@@ -255,8 +255,10 @@ void CaseLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over
     }
 
     // What is on carries a lamp with a tick before its name.
-    const float size = f.getHeightInPoints(), lamp = on && ! filled && ! is["plain"] ? juce::jmin (22.0f, size + 1.0f) : 0.0f, gap = lamp > 0.0f ? 8.0f : 0.0f;
-    area = area.reduced (is["plain"] ? 0.0f : 6.0f, 0.0f);
+    const bool star = is["best"];
+    const float size = f.getHeightInPoints(), lamp = star ? 12.0f : on && ! filled && ! is["plain"] && ! is["chip"] ? juce::jmin (22.0f, size + 1.0f) : 0.0f;
+    const float gap = star ? 3.0f : lamp > 0.0f ? 8.0f : 0.0f;
+    area = area.reduced (is["plain"] ? 0.0f : is["chip"] ? 3.0f : 6.0f, 0.0f);
     float wide = widthOf (f, b.getButtonText());
     if (wide + lamp + gap > area.getWidth() && size > 16.0f)
     {
@@ -264,7 +266,16 @@ void CaseLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over
         wide = widthOf (f, b.getButtonText());
     }
     auto line = is["plain"] && is["right"] ? area : area.withSizeKeepingCentre (juce::jmin (area.getWidth(), wide + lamp + gap + 1.0f), area.getHeight());
-    if (lamp > 0.0f)
+    if (star)
+    {
+        const auto middle = line.removeFromLeft (lamp).getCentre();
+        juce::Path p;
+        p.addStar ({ middle.x, middle.y + 0.5f }, 5, 0.22f * lamp, 0.54f * lamp);
+        g.setColour (ink::pace);
+        g.fillPath (p);
+        line.removeFromLeft (gap);
+    }
+    else if (lamp > 0.0f)
     {
         const auto round = line.removeFromLeft (lamp).withSizeKeepingCentre (lamp, lamp);
         g.setColour (b.isEnabled() ? ink::pace : ink::faint);
