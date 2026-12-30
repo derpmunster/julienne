@@ -529,6 +529,7 @@ void testRecording (const Cable& cable)
     guitar->stop();
     pump (500);
     const auto ear = listenTo (cable.type, cable.in, 1.0);      // so that the cable has got rid of what it still had
+    pump (1000);
     app.record (2.0);
     check (app.problem().contains ("Nothing came in"), "without a guitar: %s", app.problem().toRawUTF8());
 }
