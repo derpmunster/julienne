@@ -1,4 +1,4 @@
-#include "Correction.h"
+#include "Short.h"
 
 #include <array>
 
@@ -550,6 +550,18 @@ void findEvenLoudness (const AudioData& audio, const Take& take, Correction& out
 
 Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm)
 {
+    if (reading.isShort)
+    {
+        Correction out = correctShort (strums, reading, songBpm);
+        if (! out.moves.empty())
+        {
+            Take take;
+            take.strums = strums;
+            findEvenLoudness (audio, take, out);
+        }
+        return out;
+    }
+
     Correction out;
     out.beatsInBar = reading.beatsInBar;
     if (strums.size() < 8 || reading.beats.size() < 4)

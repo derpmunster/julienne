@@ -277,9 +277,12 @@ int main()
     window.filesDropped ({ file.getFullPathName() }, 100, 100);
     settle();
     check (session.outcome() != nullptr && ! session.isDetected() && mouse.find ("send").isEnabled() && ! mouse.find ("quantize").isEnabled(), "a dropped take is there as it came in");
+    mouse.send (mouse.at (1.0), 0);             // the real pointer may rest on any button
+    pump (30);
     check (window.message().contains ("Detect"), "and the line says how to go on: %s", window.message().toRawUTF8());
     mouse.press ("detect");
     settle();
+    check (window.message().startsWith ("Nothing is moved yet"), "the line tells what came of it, with the mouse still there: %s", window.message().toRawUTF8());
     check (session.outcome()->sure && ! mouse.find ("detect").isVisible() && ! session.isQuantized() && window.message().contains ("Quantize"), "Detect counts it");
     mouse.press ("quantize");
     settle();

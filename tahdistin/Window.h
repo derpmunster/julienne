@@ -112,6 +112,7 @@ private:
 
     OpenDialog dialog;
     juce::String hint, sent;
+    juce::Component* answers = nullptr;             // the button that was just pressed, while the mouse is still on it
     double songBpm = 0.0;
     float shownLevel = 0.0f;
     float loudest = 0.0f;                                   // of the last seconds, only followed in the app

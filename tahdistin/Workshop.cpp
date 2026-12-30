@@ -88,6 +88,7 @@ Analysis analyse (const AudioData& audio, double songBpm, bool withSong, double 
     const bool same = near (own, songBpm, 0.04) || near (own, 2.0 * songBpm, 0.04) || near (own, 0.5 * songBpm, 0.04);
     for (const guitar::Reading& r : out.readings)
         out.fitsSong = out.fitsSong || same || near (r.bpm(), songBpm, 0.04);
+    out.fitsSong = out.fitsSong || (out.readings.front().isShort && songBpm > 0.0);        // a lick says little about its own tempo
     if (out.fitsSong)
     {
         out.readings = guitar::findBeats (audio, out.strums, songBpm);
@@ -140,6 +141,7 @@ std::shared_ptr<const Analysis> carried (const Count& count, const Cuts& before,
         guitar::Reading r;
         r.beatsInBar = used ? count.beatsInBar : old.beatsInBar;
         r.sure = used || old.sure;
+        r.isShort = old.isShort;
         const int first = used ? count.firstBar : old.firstBar;
         const double beat = 60.0 / std::max (1.0, old.bpm());
         std::vector<int> votes ((size_t) r.beatsInBar, 0);      // where the bar begins, if this beat keeps its place in it

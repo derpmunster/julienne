@@ -297,6 +297,41 @@ int main()
         check (t.get (settingNoise) > 0.5f, "which has its cleaning back when it comes back");
     }
 
+    std::puts ("Licks");
+    {
+        // Two seconds, as of a lick: too few beats to follow.
+        AudioData lick;
+        lick.sampleRate = 44100.0;
+        lick.channels = 1;
+        lick.frames = 2 * 44100;
+        const int begins = (int) (made.beats[(size_t) made.firstBar] * 44100.0) - 500;
+        for (int i = 0; i < lick.frames; ++i)
+            lick.pcmFloat.push_back (made.audio.at (0, begins + i));
+        tahdistin::Session t;
+        t.load (write (lick, "lick.wav", 1));
+        settle (t);
+        t.detect();
+        settle (t);
+        const auto& found = t.outcome()->analysis->readings;
+        check (! t.outcome()->sure && t.canQuantize() && std::any_of (found.begin(), found.end(), [] (const auto& r) { return std::abs (r.bpm() / 110.0 - 1.0) < 0.05; }), "the right tempo is among the %d suggestions", (int) found.size());
+        t.setBpm (110.0);
+        settle (t);
+        check (t.outcome()->sure && std::abs (t.outcome()->correction.bpm - 110.0) < 1.0e-9 && ! t.isQuantized(), "a typed tempo is taken");
+        t.quantize (true);
+        settle (t);
+        double off = 0.0;
+        for (const auto& m : t.outcome()->correction.moves)
+            off = std::max (off, std::abs (std::remainder ((m.to - t.outcome()->correction.firstBar) * 110.0 / 60.0, 0.25)));
+        check (t.isQuantized() && off < 1.0e-6 && ! same (t.heard(), t.outcome()->sound->clean.get()), "and Quantize puts every strum on it");
+        juce::MemoryBlock block;
+        t.save (block);
+        tahdistin::Session other;
+        check (other.restore (block.getData(), block.getSize()) && settle (other) && same (other.heard(), t.heard()), "a project keeps that");
+        t.remove ({ 60000, lick.frames });
+        settle (t);
+        check (t.outcome() != nullptr && t.isShown(), "and it can be cut");
+    }
+
     std::puts ("Ends");
     {
         // The same take after two seconds of waiting, and with three more at the end. Not quite silent, as in any room.

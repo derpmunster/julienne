@@ -1,7 +1,7 @@
 cmake_minimum_required (VERSION 3.25)
 project (Julienne VERSION 0.0.10 LANGUAGES C CXX)
 
-set (TAHDISTIN_VERSION 0.3.0)
+set (TAHDISTIN_VERSION 0.3.1)
 
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,6 +49,7 @@ add_library (julienne_guitar STATIC
     guitar/Beats.cpp
     guitar/Corrected.cpp
     guitar/Correction.cpp
+    guitar/Short.cpp
     guitar/Strums.cpp)
 target_link_libraries (julienne_guitar PUBLIC julienne_engine)
 if (MSVC)

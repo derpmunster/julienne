@@ -904,6 +904,7 @@ Saved Session::saved() const
                 reading.setProperty ("inBar", r.beatsInBar, nullptr);
                 reading.setProperty ("first", r.firstBar, nullptr);
                 reading.setProperty ("sure", r.sure, nullptr);
+                reading.setProperty ("short", r.isShort, nullptr);
                 take.appendChild (reading, nullptr);
             }
         }
@@ -1009,7 +1010,7 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
                     known->strums.push_back ({ strums[i], strums[i + 1], strums[i + 2] });
                 known->fitsSong = take["fitsSong"];
                 for (const auto& r : take)
-                    known->readings.push_back ({ numbersIn (r["beats"]), juce::jlimit (1, 12, (int) r["inBar"]), juce::jmax (0, (int) r["first"]), (bool) r["sure"] });
+                    known->readings.push_back ({ numbersIn (r["beats"]), juce::jlimit (1, 12, (int) r["inBar"]), juce::jmax (0, (int) r["first"]), (bool) r["sure"], (bool) r["short"] });
                 if (! known->readings.empty() && std::is_sorted (known->strums.begin(), known->strums.end(), [] (const auto& a, const auto& b) { return a.seconds < b.seconds; }))
                     now.known = known;
             }
