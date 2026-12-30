@@ -441,7 +441,7 @@ juce::String Window::nameOf (int i) const
     const juce::String bpmOf = juce::String (juce::roundToInt (r.bpm()));
     if (i == 0 || r.beatsInBar != first.beatsInBar || std::abs (r.bpm() / juce::jmax (1.0, first.bpm()) - 1.0) > 0.04)
         return bpmOf + " in " + juce::String (r.beatsInBar);
-    // The same tempo: then beat 1 is on another beat, or all beats are between those of the first.
+    // The same tempo: then beat 1 is on another beat, or all beats are parts of a beat away from those of the first.
     if (r.beats.empty() || first.beats.empty() || first.firstBar >= (int) first.beats.size() || r.firstBar >= (int) r.beats.size())
         return bpmOf + ", other bars";
     double off = std::remainder ((r.beats[(size_t) r.firstBar] - first.beats[(size_t) first.firstBar]) * r.bpm() / 60.0, (double) r.beatsInBar);
@@ -449,8 +449,8 @@ juce::String Window::nameOf (int i) const
     off = std::abs (off);
     if (off > 0.12 && off < 0.9)
     {
-        juce::String part = " a little";
-        for (const auto& [size, name] : { std::pair (0.25, " 1/4 beat"), std::pair (1.0 / 3.0, " 1/3 beat"), std::pair (0.5, " 1/2 beat"), std::pair (2.0 / 3.0, " 2/3 beat"), std::pair (0.75, " 3/4 beat") })
+        juce::String part = " 1/6";
+        for (const auto& [size, name] : { std::pair (0.25, " 1/4"), std::pair (1.0 / 3.0, " 1/3"), std::pair (0.5, " 1/2"), std::pair (2.0 / 3.0, " 2/3"), std::pair (0.75, " 3/4") })
             if (std::abs (off - size) < 0.05)
                 part = name;
         return bpmOf + "," + part + where;
@@ -615,7 +615,7 @@ void Window::refresh()
         if (! there)
             continue;
         const bool chosen = o->sure && o->reading == i;
-        b.setButtonText ((session.player.isListening() && o->reading == i ? sign (0x25a0) + " " : juce::String()) + nameOf (i));
+        b.setButtonText (nameOf (i));
         on (b, chosen);
         says (b, "next", then == Next::count && o->reading == i);
     }
@@ -633,6 +633,8 @@ void Window::refresh()
     on (feel, ! session.isOn (settingExtreme));
     on (grid, session.isOn (settingExtreme));
     const bool isShort = known && ! o->analysis->readings.empty() && o->analysis->readings[(size_t) o->reading].isShort;
+    feel.setHelpText (isShort ? "This is too short to show where you usually play, so strums go to the grid either way."
+                              : "Strums go to where you usually play them. Your swing and your push stay.");
     for (size_t i = 0; i < gridSteps.size(); ++i)
     {
         gridSteps[i].setEnabled (session.isOn (settingExtreme) || isShort);
@@ -741,6 +743,8 @@ juce::String Window::answer() const
         return "Loading the recording.";
     if (session.source() == nullptr)
         return "Nothing is loaded yet.";
+    if (session.compares())
+        return "This is how it was recorded. Press After to hear what you did to it.";
     if (event == Event::words)
         return said;
 
@@ -792,7 +796,7 @@ juce::String Window::answer() const
         case Event::trimmed:     return cut.substring (0, 1).toUpperCase() + cut.substring (1) + ". Undo brings " + (start > 0.05 && end > 0.05 ? "them" : "it") + " back.";
         case Event::unquantized: return "Quantize is off. The strums are where you played them.";
         case Event::deleted:
-            return "Deleted " + few (cutSeconds) + ". What came after it moved up." + (std::abs (session.cutMoved()) >= 0.005 ? " The cut went " + few (std::abs (session.cutMoved())) + (session.cutMoved() > 0.0 ? " later" : " earlier") + ", so that the bars meet." : juce::String());
+            return "Deleted " + few (cutSeconds) + " and closed the gap. Press Play to hear it." + (std::abs (session.cutMoved()) >= 0.005 ? " The cut went " + few (std::abs (session.cutMoved())) + (session.cutMoved() > 0.0 ? " later" : " earlier") + ", so that the bars meet." : juce::String());
         case Event::picked:
             if (isCounted() && session.player.isListening())
                 return "Playing " + tempo (o->correction.bpm) + ", counted in " + juce::String (juce::roundToInt (o->correction.beatsInBar)) + ". If the click fits, press Quantize.";
@@ -1101,6 +1105,7 @@ void Window::cutOut()
     cutSeconds = (s.to - s.from) / session.source()->audio->sampleRate;
     trace.select ({});                                  // what moves up into its place wasn't selected
     session.remove (s);
+    trace.setCursor (juce::jmax (0.0, session.toHeard (s.from) - 2.0));     // Play then lets one hear how the two sides meet
     tell (Event::deleted);
 }
 

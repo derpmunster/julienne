@@ -928,7 +928,7 @@ void Session::set (Setting s, float value)
 
 void Session::adjust (Setting s, float value, bool begins)
 {
-    static constexpr const char* names[] { "Quantize", "How much", "Even loudness", "Aim for", "Noise", "Crackle", "Loud spikes", "Play with song", "Clean" };
+    static constexpr const char* names[] { "Quantize", "amount", "loudness", "aim", "Noise", "Crackle", "Loud spikes", "Play with song", "Clean" };
     static_assert (std::size (names) == settingCount);
     if (juce::exactlyEqual (get (s), value))
         return;

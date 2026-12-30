@@ -399,6 +399,7 @@ void testTasks()
         b.settle();
         check (std::abs ((was - b.session.cuts().length()) / 44100.0 - (to - from)) < 0.1 && b.says().startsWith ("Deleted"), "%s", b.says().toRawUTF8());
         check (! b.mouse.find ("delete").isVisible(), "and the buttons for it are gone");
+        check (std::abs (b.window.paper().cursor() - (leadSeconds + from - 0.03 - 2.0)) < 0.1, "Play begins two seconds before the cut");
         ++b.mouse.clicks;
         clicksOf ("Task 4", b, 4);
         b.mouse.press ("find");

@@ -25,6 +25,7 @@ public:
 
     Selection selection() const noexcept { return selected; }
     void select (Selection);
+    void setCursor (double seconds) { place = seconds; repaint(); }
     double cursor() const noexcept { return place; }        // seconds: where listening begins
 
     /** Seconds of what is heard to pixels and back. */

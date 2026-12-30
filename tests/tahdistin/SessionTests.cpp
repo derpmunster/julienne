@@ -517,7 +517,7 @@ int main()
         t.adjust (settingTiming, 0.7f, true);
         t.adjust (settingTiming, 0.6f, false);
         t.adjust (settingTiming, 0.5f, true);
-        check (t.undoName() == "How much" && t.get (settingTiming) == 0.5f, "an amount is a step");
+        check (t.undoName() == "amount" && t.get (settingTiming) == 0.5f, "an amount is a step");
         t.undo();
         check (t.get (settingTiming) == 0.6f, "each turn one");
         t.undo();
@@ -554,16 +554,16 @@ int main()
         // A part left alone, and another grid.
         const int from = 4 * 44100, to = 8 * 44100;
         check (t.leaveAsPlayed ({ from, to }) && settle (t) && t.leftAsPlayed().size() == 1 && t.leftAsPlayed()[0] == Selection { from, to }, "a part can be left as it was played");
-        double off = 0.0;
+        double apart = 0.0;
         const guitar::Move* last = nullptr;
         for (const auto& m : t.outcome()->correction.moves)
             if (const double at = m.from - tahdistin::leadSeconds; at >= 4.0 && at < 8.0)
             {
                 if (last != nullptr)
-                    off = std::max (off, std::abs ((m.to - last->to) - (m.from - last->from)));
+                    apart = std::max (apart, std::abs ((m.to - last->to) - (m.from - last->from)));
                 last = &m;
             }
-        check (last != nullptr && off < 1.0e-9, "with its own timing");
+        check (last != nullptr && apart < 1.0e-9, "with its own timing");
         juce::MemoryBlock block;
         t.save (block);
         tahdistin::Session other;
