@@ -580,6 +580,18 @@ void checkCorrection()
     check (known.moves.size() == list.size() && offGrid < 1.0e-6, "with the extreme setting every one of them is exactly on the grid, the late off-beats too");
     check (known.moves.size() == list.size() && std::abs (known.moves[41].grid - known.moves[40].grid - 0.070) < 1.0e-6, "and the scratch still goes along with its strum");
 
+    // Nothing but eighths. One comes so early that a sixteenth is nearer, and somebody adds a real sixteenth.
+    std::vector<guitar::Strum> even;
+    for (int i = 0; i < 64; ++i)
+        even.push_back ({ 0.3 + 0.5 * beat * i, i % 2 == 0 ? 1.0 : 0.7, 0.0 });
+    even[33].seconds -= 0.067;
+    even.insert (even.begin() + 51, { even[50].seconds + 0.115, 0.7, 0.0 });
+    const auto placeOf = [&] (const guitar::Correction& c, size_t i) { return c.moves.size() == even.size() ? (c.moves[i].grid - c.firstBar) / beat : 0.0; };
+    const guitar::Correction now = guitar::findCorrection (silence, even, reading), then = guitar::findCorrection (silence, even, reading, 0.0, true);
+    check (std::abs (placeOf (now, 33) - 16.5) < 1.0e-6, "an early eighth among eighths goes to its own place, and not to the sixteenth before it");
+    check (std::abs (placeOf (now, 51) - 25.25) < 1.0e-6, "a sixteenth that was meant stays one");
+    check (std::abs (placeOf (then, 33) - 16.25) < 1.0e-6, "a project from before sounds as it did");
+
     std::puts ("The correction on the made-up takes, played loosely");
     std::vector<Take> takes = madeUpTakes (false);
     std::vector<double> half, most, slipsBefore, slipsAfter, touched;

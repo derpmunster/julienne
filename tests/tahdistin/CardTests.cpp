@@ -529,6 +529,7 @@ void testRecording (const Cable& cable)
     guitar->stop();
     pump (500);
     const auto ear = listenTo (cable.type, cable.in, 1.0);      // so that the cable has got rid of what it still had
+    pump (1000);
     app.record (2.0);
     check (app.problem().contains ("Nothing came in"), "without a guitar: %s", app.problem().toRawUTF8());
 }
@@ -585,6 +586,7 @@ void testListening (const Cable& cable)
         const double refused = app.press (juce::KeyPress::spaceKey);
         check (! app.session().player.isListening() && app.problem().contains ("can't be opened"), "the space bar says after %.0f ms: %s", refused, app.problem().toRawUTF8());
     }
+    pump (200);                                         // as fast as a finger, not as fast as a key that is held down
     app.press (juce::KeyPress::spaceKey);
     const bool plays = until ([&] { return app.session().player.position() > 0.5; }, 5.0);
     check (plays, "after that it plays again %s", app.problem().toRawUTF8());

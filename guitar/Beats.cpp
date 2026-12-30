@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <utility>
 
 namespace julienne::guitar
@@ -677,6 +678,177 @@ std::vector<Reading> findBeats (const AudioData& audio, const std::vector<Strum>
         out.back().sure = false;
     }
     out[0].sure = out[0].sure && candidates.size() > 1 && candidates[0].score > candidates[1].score + tempoAhead;
+    return out;
+}
+
+namespace
+{
+
+/** The first strum of every attempt. */
+std::vector<size_t> attemptsIn (const std::vector<Strum>& strums)
+{
+    std::vector<size_t> out { 0 };
+    if (strums.size() < 2 * fewestStrums)
+        return out;
+    std::vector<double> apart;
+    for (size_t i = 1; i < strums.size(); ++i)
+        apart.push_back (strums[i].seconds - strums[i - 1].seconds);
+    std::vector<double> sorted = apart;
+    std::sort (sorted.begin(), sorted.end());
+    const double least = std::max (1.8, 2.5 * sorted[sorted.size() * 9 / 10]);      // whoever lets chords ring isn't pausing
+    for (size_t i = 0; i < apart.size(); ++i)
+        if (apart[i] > least && i + 1 - out.back() >= (size_t) fewestStrums && strums.size() - i - 1 >= (size_t) fewestStrums)
+            out.push_back (i + 1);
+    return out;
+}
+
+AudioData partOf (const AudioData& a, int from, int to)
+{
+    AudioData out;
+    out.sampleRate = a.sampleRate;
+    out.channels = a.channels;
+    out.frames = to - from;
+    const auto first = (long) from * a.channels, last = (long) to * a.channels;
+    if (a.is16Bit())
+        out.pcm16.assign (a.pcm16.begin() + first, a.pcm16.begin() + last);
+    else
+        out.pcmFloat.assign (a.pcmFloat.begin() + first, a.pcmFloat.begin() + last);
+    return out;
+}
+
+/** Beats at any distance from the first one. */
+double timeOf (const std::vector<double>& beats, double at)
+{
+    const size_t i = (size_t) std::clamp ((int) std::floor (at), 0, (int) beats.size() - 2);
+    return beats[i] + (at - (double) i) * (beats[i + 1] - beats[i]);
+}
+
+struct Attempt
+{
+    AudioData audio;
+    std::vector<Strum> strums;
+    double begins = 0.0;
+    std::map<int, std::vector<Reading>> known;              // by the tempo that was asked for
+
+    const std::vector<Reading>& at (double bpm)
+    {
+        const auto [found, isNew] = known.try_emplace ((int) std::lround (1000.0 * bpm));
+        if (isNew)
+            found->second = findBeats (audio, strums, bpm);
+        return found->second;
+    }
+};
+
+/** The next attempt behind `out`, which goes up to its last strum. False if the bars can't meet in the pause. */
+bool append (Reading& out, double lastStrum, const Reading& next, const Attempt& attempt)
+{
+    const double length = 60.0 / out.bpm();
+    while (out.beats.size() > 3 && out.beats.back() > lastStrum + 0.1 * length)
+        out.beats.pop_back();
+    size_t skipped = 0;
+    while (skipped + 3 < next.beats.size() && next.beats[skipped + 1] < attempt.strums.front().seconds + 0.1 * length)
+        ++skipped;
+    const int before = (int) out.beats.size() - 1 - out.firstBar, after = (int) skipped - next.firstBar, inBar = out.beatsInBar;
+    const double pause = next.beats[skipped] + attempt.begins - out.beats.back();
+    int beats = (int) std::floor (pause / length + 0.1);
+    while (beats > 0 && (before + beats - after) % inBar != 0)
+        --beats;                                            // rather a beat less than one more: the pause has room to get shorter
+    if (beats <= 0)
+        return false;
+    const int from = (int) out.beats.size() - 1;
+    const double last = out.beats.back();
+    for (int b = 1; b < beats; ++b)
+        out.beats.push_back (last + pause * b / beats);
+    out.pauses.push_back ({ from, from + beats });
+    for (size_t b = skipped; b < next.beats.size(); ++b)
+        out.beats.push_back (next.beats[b] + attempt.begins);
+    return true;
+}
+
+} // namespace
+
+std::vector<Reading> findBeatsOfAttempts (const AudioData& audio, const std::vector<Strum>& strums, double songBpm)
+{
+    const std::vector<size_t> first = attemptsIn (strums);
+    auto asOne = [&] { return findBeats (audio, strums, songBpm); };
+    if (first.size() < 2)
+        return asOne();
+
+    std::vector<Attempt> attempts (first.size());
+    size_t longest = 0;
+    auto cutBefore = [&] (size_t strum) { return std::max (0, (int) ((strums[strum].seconds - 0.1) * audio.sampleRate)); };
+    for (size_t i = 0; i < first.size(); ++i)
+    {
+        const size_t end = i + 1 < first.size() ? first[i + 1] : strums.size();
+        const int from = i == 0 ? 0 : cutBefore (first[i]), to = end < strums.size() ? cutBefore (end) : audio.frames;
+        attempts[i].audio = partOf (audio, from, to);
+        attempts[i].begins = from / audio.sampleRate;
+        for (size_t s = first[i]; s < end; ++s)
+        {
+            attempts[i].strums.push_back (strums[s]);
+            attempts[i].strums.back().seconds -= attempts[i].begins;
+        }
+        if (attempts[i].strums.size() > attempts[longest].strums.size())
+            longest = i;
+    }
+
+    // The longest one says most about the tempo, and the others are counted at that.
+    const std::vector<Reading> main = attempts[longest].at (songBpm);
+    if (main.front().beats.size() < 4 || main.front().isShort)
+        return asOne();
+    std::vector<Reading> out;
+    for (const Reading& r : main)
+    {
+        const double bpm = r.bpm();
+        if (r.beats.size() < 4 || bpm <= 0.0)
+            continue;
+        Reading all;
+        all.beatsInBar = r.beatsInBar;
+        all.sure = r.sure;
+        bool good = true;
+        for (size_t i = 0; i < attempts.size() && good; ++i)
+        {
+            Attempt& a = attempts[i];
+            Reading mine = r;
+            if (i != longest)
+            {
+                mine = a.at (bpm).front();
+                if (good = mine.beats.size() >= 4 && std::abs (mine.bpm() / bpm - 1.0) < 0.15; ! good)
+                    break;
+                // Whoever says that the count starts elsewhere in one attempt means it for all of them.
+                const Reading& usual = main.front();
+                double later = 0.0;
+                if (std::abs (usual.bpm() / bpm - 1.0) < 0.04)
+                    later = std::fmod (beatAt (usual.beats, timeOf (r.beats, r.firstBar)) - usual.firstBar + 4.0 * r.beatsInBar, (double) r.beatsInBar);
+                const int whole = (int) std::floor (later + 0.02);
+                const double part = later - whole;
+                mine.firstBar = ((mine.firstBar + whole) % r.beatsInBar + r.beatsInBar) % r.beatsInBar;
+                if (part > 0.04)
+                {
+                    std::vector<double> moved;
+                    for (size_t b = 0; b + 1 < mine.beats.size(); ++b)
+                        moved.push_back (timeOf (mine.beats, (double) b + part));
+                    mine.beats = std::move (moved);
+                }
+                all.sure = all.sure && a.at (bpm).front().sure && mine.beatsInBar == r.beatsInBar;
+            }
+            if (i == 0)
+            {
+                all.beats = mine.beats;
+                all.firstBar = mine.firstBar;
+            }
+            else
+                good = append (all, attempts[i - 1].begins + attempts[i - 1].strums.back().seconds, mine, a);
+        }
+        if (good)
+            out.push_back (std::move (all));
+        else if (&r == &main.front())
+            break;
+    }
+    if (out.size() < 2)
+        return asOne();
+    for (size_t i = 1; i < out.size(); ++i)
+        out[i].sure = false;
     return out;
 }
 

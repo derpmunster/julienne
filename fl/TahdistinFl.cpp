@@ -186,6 +186,9 @@ public:
             return 0;
         if ((flags & REC_UpdateValue) != 0)
         {
+            const bool cleaning = index == settingNoise || index == settingClicks || index == settingPeaks;
+            if (cleaning && value > 0 && value != valueOf (index))
+                session.set (settingClean, 1.0f);                               // whoever automates an amount wants to hear it
             session.set ((Setting) index, (float) value / (float) flScale);     // the timer sees to the rest
             reported[index] = valueOf (index);
         }
@@ -247,12 +250,28 @@ private:
         };
         tools.menu = [this] (Setting s, juce::Component& owner) { showMenu (s, owner); };
 
+        tools.preferences = Preferences::standardFile();
+
         window = std::make_unique<Window> (session, std::move (tools));
         window->onSetting = [this] (Setting) { report(); };
+        if (const auto* const display = displayOf (parent))
+            window->fitInto (display->userBounds.reduced (8.0f, 0.0f).withTrimmedTop (56.0f));     // FL's frame and title around it
         window->setTopLeftPosition (0, 0);
         window->addToDesktop (0, parent);
         window->setVisible (true);
         EditorHandle = (decltype (EditorHandle)) window->getWindowHandle();
+    }
+
+    /** The screen that FL shows it on. */
+    static const juce::Displays::Display* displayOf ([[maybe_unused]] void* parent)
+    {
+        const juce::Displays& all = juce::Desktop::getInstance().getDisplays();
+       #if JUCE_WINDOWS
+        if (RECT r {}; GetWindowRect ((HWND) parent, &r))
+            if (const auto* const there = all.getDisplayForPoint (juce::Point<int> ((int) r.left, (int) r.top), true))
+                return there;
+       #endif
+        return all.getPrimaryDisplay();
     }
 
     void closeEditor()
@@ -287,10 +306,10 @@ private:
     }
 
     //==============================================================================
-    static constexpr const char* paramNames[] { "Quantize", "Timing", "Loudness", "Extreme", "Noise", "Clicks", "Peaks", "Play with song" };
+    static constexpr const char* paramNames[] { "Quantize", "Timing", "Loudness", "Exactly on the grid", "Noise", "Crackle", "Loud spikes", "Play with song", "Clean" };
     static_assert (std::size (paramNames) == settingCount);
     static bool isParam (int index) { return index >= 0 && index < settingCount; }
-    static bool isSwitch (int index) { return index == settingOn || index == settingExtreme || index == settingWithSong; }
+    static bool isSwitch (int index) { return index == settingOn || index == settingExtreme || index == settingWithSong || index == settingClean; }
 
     int valueOf (int param) const { return juce::roundToInt ((float) flScale * session.get ((Setting) param)); }
 

@@ -89,9 +89,10 @@ const Sound* Player::hold()
     }
 }
 
-void Player::listen (double fromSeconds)
+void Player::listen (double fromSeconds, double toSeconds)
 {
     listenFrom = fromSeconds;
+    listenTo = toSeconds;
     ++listenRequests;
     listening = true;
 }
@@ -288,7 +289,7 @@ void Player::process (const float* in, float* out, int frames, const SongTime& s
         }
         else
             seconds = head.sound != nullptr ? head.at / takeRate : (double) listenFrom;
-        if (const AudioData* a = now->clean.get(); a == nullptr || seconds * takeRate >= a->frames)
+        if (const AudioData* a = now->clean.get(); a == nullptr || seconds * takeRate >= a->frames || (listenTo > 0.0 && seconds >= listenTo))
         {
             listening = false;
             listens = false;

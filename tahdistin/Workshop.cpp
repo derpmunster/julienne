@@ -73,17 +73,17 @@ Analysis analyse (const AudioData& audio, double songBpm, bool withSong, double 
     out.strums = guitar::findStrums (audio);
     if (askedBpm > 0.0)
     {
-        out.readings = guitar::findBeats (audio, out.strums, askedBpm);
+        out.readings = guitar::findBeatsOfAttempts (audio, out.strums, askedBpm);
         out.fitsSong = near (askedBpm, songBpm, 0.04);
         return out;
     }
     if (withSong && songBpm > 0.0)
     {
-        out.readings = guitar::findBeats (audio, out.strums, songBpm);
+        out.readings = guitar::findBeatsOfAttempts (audio, out.strums, songBpm);
         out.fitsSong = true;
         return out;
     }
-    out.readings = guitar::findBeats (audio, out.strums, 0.0);
+    out.readings = guitar::findBeatsOfAttempts (audio, out.strums, 0.0);
     const double own = out.readings.front().bpm();
     const bool same = near (own, songBpm, 0.04) || near (own, 2.0 * songBpm, 0.04) || near (own, 0.5 * songBpm, 0.04);
     for (const guitar::Reading& r : out.readings)
@@ -91,7 +91,7 @@ Analysis analyse (const AudioData& audio, double songBpm, bool withSong, double 
     out.fitsSong = out.fitsSong || (out.readings.front().isShort && songBpm > 0.0);        // a lick says little about its own tempo
     if (out.fitsSong)
     {
-        out.readings = guitar::findBeats (audio, out.strums, songBpm);
+        out.readings = guitar::findBeatsOfAttempts (audio, out.strums, songBpm);
         if (! same)
             out.readings.front().sure = false;      // it could be chance
     }
@@ -144,6 +144,7 @@ std::shared_ptr<const Analysis> carried (const Count& count, const Cuts& before,
         r.isShort = old.isShort;
         const int first = used ? count.firstBar : old.firstBar;
         const double beat = 60.0 / std::max (1.0, old.bpm());
+        std::vector<int> now (old.beats.size(), -1);            // where each beat is afterwards
         std::vector<int> votes ((size_t) r.beatsInBar, 0);      // where the bar begins, if this beat keeps its place in it
         for (size_t b = 0; b < old.beats.size(); ++b)
         {
@@ -159,8 +160,12 @@ std::shared_ptr<const Analysis> carried (const Count& count, const Cuts& before,
                 r.beats.push_back (at - 0.5 * since);
             const int place = (((int) b - first) % r.beatsInBar + r.beatsInBar) % r.beatsInBar;
             ++votes[(size_t) ((((int) r.beats.size() - place) % r.beatsInBar + r.beatsInBar) % r.beatsInBar)];
+            now[b] = (int) r.beats.size();
             r.beats.push_back (at);
         }
+        for (const auto& p : old.pauses)
+            if (now[(size_t) p.from] >= 0 && now[(size_t) p.to] > now[(size_t) p.from])
+                r.pauses.push_back ({ now[(size_t) p.from], now[(size_t) p.to] });
         r.firstBar = (int) (std::max_element (votes.begin(), votes.end()) - votes.begin());
         if (used && (r.beats.size() < 4 || out->strums.size() < 4))
             return nullptr;
@@ -319,9 +324,10 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         steps = 0;
     if (! (o.amounts == was.amounts) || (o.amounts.noise > 0.0f && ! (o.silence == was.silence)))
         steps &= ~(cleaned | corrected);
-    if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.songBpm != was.songBpm || o.withSong != was.withSong)
+    if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.askedRoughly != was.askedRoughly || o.songBpm != was.songBpm || o.withSong != was.withSong)
         steps &= ~(analysed | corrected);
-    if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm || o.asBefore != was.asBefore)
+    if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm || o.asBefore != was.asBefore
+        || o.grid != was.grid || ! (o.asPlayed == was.asPlayed))
         steps &= ~corrected;
     was = o;
     const int lead = (int) (leadSeconds * o.recording->sampleRate);
@@ -412,7 +418,17 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
             firstBar = r.firstBar;
             beats = r.beats;
             // A take that was meant for the song gets exactly the song's tempo.
-            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0, o.asBefore);
+            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.fitBpm < 0.0 || o.askedRoughly ? 0.0 : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0, o.asBefore, o.grid);
+            std::vector<std::pair<double, double>> parts;
+            int at = lead;
+            for (const Piece& p : o.cuts.all())
+            {
+                for (const clean::Silence& s : o.asPlayed)
+                    if (const int from = std::max (p.from, s.from), to = std::min (p.to, s.to); to > from)
+                        parts.emplace_back ((at + from - p.from) / cut->sampleRate, (at + to - p.from) / cut->sampleRate);
+                at += p.length();
+            }
+            guitar::leaveAsPlayed (correction, parts);
         }
         steps |= corrected;
     }

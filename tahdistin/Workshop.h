@@ -63,14 +63,18 @@ struct Order
     double songBpm = 0.0;                       // of the project, 0 = unknown
     bool withSong = false;                      // recorded while the song played, so that is its tempo
     double askedBpm = 0.0;                      // typed by hand, 0 = none
+    bool askedRoughly = false;                  // tapped by hand
     int reading = 0;                            // which suggestion
     bool confirmed = false;                     // by a click on it
     int beatsInBar = 0;                         // 0 = as found
     int barLater = 0;                           // beats that the bar was moved by hand
 
-    bool asBefore = false;                      // counted up to 0.3.1: a count that the strums don't keep to moves nothing
+    bool asBefore = false;                      // counted up to 0.3.1: see findCorrection
 
     double fitBpm = 0.0;                        // the tempo that the corrected take gets, 0 = its own or the song's
+
+    int grid = 0;                               // strict places in a beat, 0 = by itself
+    std::vector<clean::Silence> asPlayed;       // parts of the recording whose strums stay as they were played
 
     // How strongly it is corrected
     float timing = 1.0f, loudness = 1.0f;

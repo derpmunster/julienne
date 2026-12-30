@@ -23,9 +23,22 @@ struct Reading
     bool sure = true;               // false: the take is not understood and stays as it was played
     bool isShort = false;           // a lick of a few beats, see Short.h
 
+    /** Between two attempts nobody plays, so the beats there are only filled in: from the last one of the first attempt to
+        the first one of the next. They aren't as long as the others. */
+    struct Pause { int from = 0, to = 0; bool operator== (const Pause&) const = default; };
+    std::vector<Pause> pauses {};
+
     double bpm() const noexcept
     {
-        return beats.size() > 2 ? 60.0 * (double) (beats.size() - 1) / (beats.back() - beats.front()) : 0.0;
+        if (beats.size() < 3)
+            return 0.0;
+        double count = (double) (beats.size() - 1), seconds = beats.back() - beats.front();
+        for (const Pause& p : pauses)
+        {
+            count -= p.to - p.from;
+            seconds -= beats[(size_t) p.to] - beats[(size_t) p.from];
+        }
+        return seconds > 0.0 ? 60.0 * count / seconds : 0.0;
     }
 };
 
@@ -33,5 +46,9 @@ struct Reading
     With the song's tempo, the first three suggestions are other places for the count, and then come double and half the
     tempo (in bars of four). Without it, they are one other count and two other tempos. Only the first can be sure. */
 std::vector<Reading> findBeats (const AudioData&, const std::vector<Strum>&, double songBpm);
+
+/** The same, but a take that breaks off and begins again after a pause is counted attempt by attempt: nobody comes in on
+    the beat of the one before. Each gets its own beat 1, and the pause gets as many beats as make the bars go on. */
+std::vector<Reading> findBeatsOfAttempts (const AudioData&, const std::vector<Strum>&, double songBpm);
 
 } // namespace julienne::guitar

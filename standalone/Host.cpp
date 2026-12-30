@@ -99,8 +99,8 @@ void Host::beforeReplacing (std::function<void()> go)
         return;
     ask ("Save " + take->name + " first?",
          "It isn't saved as a WAV yet. Once there is a new take, only Undo brings this one back, and only until you close Tahdistin.\n\n"
-         "Save as WAV puts it in " + Session::standardFolder().getFullPathName() + ".",
-         { "Save as WAV", "Don't save", "Cancel" },
+         "Save puts it in " + Session::standardFolder().getFullPathName() + ".",
+         { "Save", "Don't save", "Cancel" },
          [self = juce::WeakReference<Host> (this), go = std::move (go)] (int answer)
          {
              if (self == nullptr)

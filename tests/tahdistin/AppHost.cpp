@@ -109,12 +109,12 @@ struct Program
         PostMessageW (window(), WM_KEYUP, (WPARAM) key, 1 | (LPARAM) MapVirtualKeyW ((UINT) key, 0) << 16 | (LPARAM) 3 << 30);
     }
 
-    /** On a window of 980 x 612. */
+    /** On a window of 1100 x 764. */
     void click (int x, int y)
     {
         RECT r {};
         GetClientRect (window(), &r);
-        POINT p { x * r.right / 980, y * r.bottom / 612 };
+        POINT p { x * r.right / 1100, y * r.bottom / 764 };
         const LPARAM at = MAKELPARAM (p.x, p.y);
         ClientToScreen (window(), &p);
         SetCursorPos (p.x, p.y);
@@ -133,8 +133,8 @@ double difference (const Picture& a, const Picture& b)
     if (a.width != b.width || a.height != b.height || a.pixels.empty())
         return 1.0;
     size_t all = 0, other = 0;
-    for (int y = a.height * 125 / 612; y < a.height * 365 / 612; ++y)
-        for (int x = a.width * 25 / 980; x < a.width * 955 / 980; ++x, ++all)
+    for (int y = a.height * 170 / 764; y < a.height * 340 / 764; ++y)
+        for (int x = a.width * 25 / 1100; x < a.width * 1075 / 1100; ++x, ++all)
         {
             const size_t i = (size_t) y * (size_t) a.width + (size_t) x;
             other += (a.pixels[i] & 0xffffff) != (b.pixels[i] & 0xffffff) ? 1 : 0;
@@ -197,8 +197,8 @@ int main (int argc, char** argv)
         Sleep (1500);
         check (! counted(), "as it came in");
         const double asked = now();
-        app.click (89, 513);                            // Detect
-        checkTime ([&] { return until (counted, 60.0); }, asked, "Detect finds its beat, and that is kept too after %.1f s");
+        app.click (417, 472);                           // Find the beat
+        checkTime ([&] { return until (counted, 60.0); }, asked, "Find the beat works, and that is kept too after %.1f s");
         const fs::path recording = recordingIn (kept);
         Sleep (1500);
         const Picture one = pictureOf (app.window());
@@ -223,7 +223,7 @@ int main (int argc, char** argv)
         if (! picture.empty())
             savePicture (before, picture);
         check (difference (one, before) > 0.01, "and shows it (%.0f %% of its picture is different)", 100.0 * difference (one, before));
-        check (std::abs (before.width * 612 - before.height * 980) <= 980, "the case fills the window, %d x %d", before.width, before.height);
+        check (std::abs (before.width * 764 - before.height * 1100) <= 1100, "the case fills the window, %d x %d", before.width, before.height);
 
         const double closed = now();
         PostMessageW (app.window(), WM_CLOSE, 0, 0);

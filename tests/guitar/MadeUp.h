@@ -106,7 +106,7 @@ private:
     size_t write = 0;
 };
 
-inline Take makeUp (const Pattern& pattern, double bpm, unsigned seed)
+inline Take makeUp (const Pattern& pattern, double bpm, unsigned seed, double seconds = 24.0)
 {
     constexpr double sampleRate = 44100.0;
     // Frets of open chords from the lowest string up, -1 = not played.
@@ -120,7 +120,7 @@ inline Take makeUp (const Pattern& pattern, double bpm, unsigned seed)
     take.beatsInBar = pattern.beatsInBar;
     const double pickup = pattern.pickup / pattern.eighthsInBeat;       // beats
     const int early = (int) std::ceil (pickup);
-    const int bars = std::max (8, (int) std::lround (24.0 * bpm / 60.0 / pattern.beatsInBar));
+    const int bars = std::max (8, (int) std::lround (seconds * bpm / 60.0 / pattern.beatsInBar));
     take.firstBar = early % pattern.beatsInBar;
 
     // The beats, with a tempo that wanders by up to 2 percent.

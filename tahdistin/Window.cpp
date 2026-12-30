@@ -1,4 +1,5 @@
 #include "Window.h"
+#include "PhoneFile.h"
 
 namespace julienne::tahdistin
 {
@@ -6,184 +7,309 @@ namespace julienne::tahdistin
 namespace
 {
 
-// The groups below the paper: where they begin and how wide they are.
-constexpr int groupTop = 424, groupX[] { 34, 390, 582, 774 }, groupWidth[] { 338, 174, 174, 172 };
-constexpr const char* groupNames[] { "Rate", "Pacing", "Cleaning", "Song" }, *appGroupNames[] { "Rate", "Pacing", "Cleaning", "Sound and song" };
-
 // The level is held for a while to be read, and turns itself off when it was forgotten.
 constexpr juce::uint32 holdsLoudest = 4000, levelLasts = 5 * 60 * 1000;        // ms
+constexpr juce::uint32 twice = 500;            // ms: a second press so soon is a double-click, and not another wish
 constexpr float tooLoud = 0.99f;
 constexpr double noTempo = 29.0;               // the song's, one below the slowest there is
+constexpr int gridPlaces[] { 0, 2, 4, 3 };
+
+juce::String length (double seconds)
+{
+    const int s = juce::roundToInt (seconds);
+    return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
+}
+
+juce::String tempo (double bpm) { return juce::String (bpm, std::abs (bpm - std::round (bpm)) < 0.05 ? 0 : 1); }
+juce::String percent (float v) { return juce::String (juce::roundToInt (100.0f * v)) + " %"; }
+juce::String few (double seconds) { return juce::String (seconds, seconds < 0.95 ? 2 : 1) + " s"; }
 
 } // namespace
 
-ArrowButton::ArrowButton (bool f) : juce::Button (f ? "Redo" : "Undo"), forwards (f) {}
-
-void ArrowButton::paintButton (juce::Graphics& g, bool over, bool down)
-{
-    getLookAndFeel().drawButtonBackground (g, *this, ink::control, over, down);
-    juce::Path arrow;
-    arrow.startNewSubPath (-6.0f, -2.0f);
-    arrow.lineTo (2.0f, -2.0f);
-    arrow.addCentredArc (2.0f, 2.0f, 4.0f, 4.0f, 0.0f, 0.0f, juce::MathConstants<float>::pi);
-    arrow.lineTo (-2.0f, 6.0f);
-    arrow.startNewSubPath (-2.0f, -6.0f);
-    arrow.lineTo (-6.0f, -2.0f);
-    arrow.lineTo (-2.0f, 2.0f);
-    g.setColour (ink::text.withAlpha (isEnabled() ? 1.0f : 0.35f));
-    g.strokePath (arrow, juce::PathStrokeType (1.8f), juce::AffineTransform::scale (forwards ? -1.0f : 1.0f, 1.0f).translated (getLocalBounds().toFloat().getCentre()));
-}
-
 //==============================================================================
-Window::Window (Session& s, HostTools tools) : session (s), host (std::move (tools)), trace (s, look)
+Window::Window (Session& s, HostTools tools) : session (s), host (std::move (tools)), preferences (host.preferences), trace (s, look)
 {
     setLookAndFeel (&look);
     setOpaque (true);
     const bool app = host.isApp();
-    trace.inMixer = ! app;
 
-    auto button = [this] (juce::Button& b, const char* id, const char* help, std::function<void()> action)
+    // Loading, recording and undo.
+    button (load, "load", juce::String ("Choose a recording. You can also drop one anywhere on this window.") + (app ? " Key: Ctrl+O" : ""), [this] { choose(); });
+    button (record, "record", app ? "Record what you play. R starts it, the space bar ends it." : "Record what comes into this mixer track, together with the song.", [this] { pressRecord(); });
+    button (cancel, "cancel", "Don't record after all. Key: Esc", [this] { session.stopRecording(); });
+    button (undo, "undo", "Take back the last thing that you did. Key: Ctrl+Z", [this] { travel (true); });
+    button (redo, "redo", "Do again what was taken back. Key: Ctrl+Y", [this] { travel (false); });
+
+    // The paper and what one listens with.
+    trace.onClick = [this] { choose(); };
+    trace.onSelect = [this]
     {
-        b.setComponentID (id);
-        b.setHelpText (help);
-        b.setWantsKeyboardFocus (false);        // the space bar belongs to the host
-        b.setMouseClickGrabsKeyboardFocus (false);
-        b.onClick = [this, &b, action = std::move (action)] { answers = &b; hint.clear(); action(); repaint (hintLine()); };
-        addAndMakeVisible (b);
-    };
-    button (load, "load", "Choose a recording. You can also drop one anywhere on this window.", [this] { choose(); });
-    button (record, "record", app ? "Record what you play. R starts it, and the space bar ends it. The input is chosen under Sound card."
-                                  : "Record what comes into this mixer slot. It starts together with the song.", [this] { pressRecord(); });
-    button (undo, "undo", "Undo the last cut, count or take.", [this] { session.undo(); });
-    button (redo, "redo", "Bring back what was undone.", [this] { session.redo(); });
-    button (toPlaylist, "send", app ? "Save the finished take as a WAV file. You can also drag it from this button into another program."
-                                    : "Put the finished take on the Playlist as an audio clip. You can also drag it there from this button.", [this] { if (! dragsOut) send(); });
-    if (app)
-        toPlaylist.setButtonText ("Save as WAV");
-    toPlaylist.setColour (juce::TextButton::buttonColourId, ink::pace);
-
-    button (play, "play", app ? "Listen from the blue mark. The space bar does the same. Click on the ruler or the paper to move the mark."
-                              : "Listen from the blue mark, without the song. Click on the ruler or the paper to move the mark.", [this] { playOrStop(); });
-    button (click, "click", "A click on the beats while you listen here, to hear whether the count is right.", [this] { session.player.click = ! session.player.click; refresh(); });
-    button (compare, "compare", "Hear and see the take as it was recorded, before cleaning and quantizing.", [this] { session.setCompare (! session.compares()); });
-    button (remove, "delete", "Take the selection out. What comes after it moves up, and stays on the beat. The Delete key does the same.", [this] { cutOut(); });
-    button (silence, "silence", "Make the selection silent. What comes after it stays where it is.", [this] { session.silence (trace.selection()); });
-    button (fadeIn, "fadeIn", "Fade in from the start of the selection to its end.", [this] { session.fadeIn (trace.selection()); });
-    button (fadeOut, "fadeOut", "Fade out from the start of the selection to its end.", [this] { session.fadeOut (trace.selection()); });
-    button (keep, "keep", "Delete everything except the selection.", [this] { const Selection chosen = trace.selection(); trace.select ({}); session.keepOnly (chosen); trace.showAll(); });
-    button (noiseHere, "noiseHere", "Select a place with nothing but noise. Noise then removes exactly that sound.", [this]
-    {
-        session.learnNoise (session.knowsNoise() && ! trace.selection().any() ? Selection() : trace.selection());
-    });
-
-    button (trim, "trim", "Cut off the empty start before the first note and the leftover tail after the last one. Undo brings them back.", [this] { trimEnds(); });
-
-    // The rate.
-    bpm.setComponentID ("bpm");
-    bpm.setHelpText ("The tempo of the take. Click to type it, or press Detect. Clear it to let Tahdistin find it again.");
-    bpm.setFont (look.font (52.0f, true));
-    bpm.setBorderSize ({});
-    bpm.setEditable (true, false, true);
-    bpm.setJustificationType (juce::Justification::centredLeft);
-    bpm.onEditorShow = [this] { if (auto* e = bpm.getCurrentTextEditor()) { e->setInputRestrictions (6, "0123456789.,"); e->setJustification (juce::Justification::centredLeft); } };
-    bpm.onTextChange = [this]
-    {
-        const double typed = bpm.getText().replaceCharacter (',', '.').getDoubleValue();
-        const auto o = session.outcome();
-        if (o == nullptr || std::abs (typed - o->correction.bpm) > 0.004)
-            session.setBpm (typed);
+        if (trace.selection().any() && event != Event::selected)
+            tell (Event::selected);
+        else if (! trace.selection().any() && event == Event::selected)
+            tell (Event::nothing);
         refresh();
     };
-    addAndMakeVisible (bpm);
-    button (detect, "detect", "Find the tempo and the bars. Nothing in the take changes.", [this] { session.detect(); });
-    for (int i = 0; i < (int) counts.size(); ++i)
-        button (counts[(size_t) i], "count", "Another way to count the take. Play it with the click and pick the one that sounds right.", [this, i] { session.chooseReading (i); });
-    button (fit, "fit", "Keep the count, but give the take exactly the song's tempo.", [this] { session.useSongBpm(); });
-    button (earlier, "earlier", "Beat 1 comes a beat earlier.", [this] { session.moveBar (-1); });
-    button (later, "later", "Beat 1 comes a beat later.", [this] { session.moveBar (1); });
-
-    auto field = [this] (Field& slider, const char* id, const char* name, double from, double to, const char* help)
-    {
-        slider.setComponentID (id);
-        slider.setName (name);
-        slider.setHelpText (help);
-        slider.setSliderStyle (juce::Slider::LinearBar);
-        slider.setRange (from, to, 1.0);
-        slider.setWantsKeyboardFocus (false);
-        addAndMakeVisible (slider);
-    };
-    field (inBar, "inBar", "Beats in a bar", 2.0, 7.0, "How many beats a bar has: 4 for most songs, 3 for a waltz, 2 for 6/8.");
-    inBar.setChangeNotificationOnlyOnRelease (true);
-    inBar.onValueChange = [this] { session.setBeatsInBar (juce::roundToInt (inBar.getValue())); };
-
-    auto amount = [&] (Field& slider, Setting setting, const char* id, const char* name, const char* help)
-    {
-        field (slider, id, name, 0.0, 100.0, help);
-        slider.setTextValueSuffix (" %");
-        slider.getProperties().set ("amount", true);
-        slider.setDoubleClickReturnValue (true, 100.0 * Session::standard (setting));
-        slider.onValueChange = [this, &slider, setting] { session.set (setting, (float) (slider.getValue() / 100.0)); if (onSetting) onSetting (setting); };
-    };
-    amount (timing, settingTiming, "timing", "Timing", "How far Quantize moves strums to where you usually play them. 0 is as played.");
-    amount (loudness, settingLoudness, "loudness", "Loudness", "How far Quantize brings strums that are too loud or too soft to the usual level.");
-    timing.getProperties().set ("pacing", true);
-    loudness.getProperties().set ("pacing", true);
-    amount (noise, settingNoise, "noise", "Noise", "Hiss, static and mains hum. Double-click for none.");
-    amount (clicks, settingClicks, "clicks", "Clicks", "Clicks, crackle and pops. Too much of it dulls the pick. Double-click for none.");
-    amount (peaks, settingPeaks, "peaks", "Peaks", "Brings single strokes that stick out down to the rest. Double-click for none.");
-
-    auto toggle = [&] (juce::TextButton& b, Setting setting, const char* id, const char* help)
-    {
-        button (b, id, help, [this, setting]
-        {
-            session.set (setting, session.isOn (setting) ? 0.0f : 1.0f);
-            if (onSetting)
-                onSetting (setting);
-            refresh();
-        });
-    };
-    button (on, "quantize", "Move the strums onto the beat, as far as Timing and Loudness say. Press it again to have them back as you played them.", [this]
-    {
-        session.quantize (! session.isQuantized());
-        if (onSetting)
-            onSetting (settingOn);
-    });
-    toggle (extreme, settingExtreme, "extreme", "Quantize puts every strum exactly on the grid and evenly loud, instead of where you usually play it.");
-    toggle (withSong, settingWithSong, "withSong", "The take plays in its place in the song, instead of this mixer slot's input.");
-    field (startBar, "startBar", "Starts in bar", 1.0, 999.0, "The song's bar that the take's first bar plays in.");
-    startBar.setChangeNotificationOnlyOnRelease (true);
-    startBar.setSkewFactorFromMidPoint (40.0);
-    startBar.onValueChange = [this] { session.setStartBar (juce::roundToInt (startBar.getValue())); };
-    if (app)
-    {
-        withSong.setVisible (false);
-        startBar.setVisible (false);
-        button (sound, "sound", "Choose where your guitar is plugged in, and where you listen.", [this] { host.chooseSound (sound); });
-        button (level, "level", "See how loud your guitar comes in before you record. It shows at IN, at the top left, and is never heard.", [this] { pressLevel(); });
-        field (songTempo, "songTempo", "Song tempo", noTempo, 300.0, "The tempo of the song that the take is for. It helps to find the beat. Clear it if there is none.");
-        songTempo.textFromValueFunction = [] (double v) { return v <= noTempo ? juce::String ("None") : juce::String (v, std::abs (v - std::round (v)) < 0.005 ? 0 : 2) + " BPM"; };
-        songTempo.valueFromTextFunction = [] (const juce::String& t) { return t.replaceCharacter (',', '.').getDoubleValue(); };
-        songTempo.setRange (noTempo, 300.0, 0.01);
-        songTempo.dragsWholeNumbers = true;
-        songTempo.setScrollWheelEnabled (false);
-        songTempo.updateText();
-        songTempo.setSliderSnapsToMousePosition (false);
-        songTempo.setChangeNotificationOnlyOnRelease (true);
-        songTempo.setDoubleClickReturnValue (true, noTempo);
-        songTempo.onValueChange = [this]
-        {
-            const double typed = songTempo.getValue() <= noTempo ? 0.0 : songTempo.getValue();
-            session.setSongBpm (typed);
-            host.songTempo (typed);
-            refresh();
-        };
-    }
-
-    trace.onClick = [this] { choose(); };
-    trace.onSelect = [this] { showSelection(); };
     trace.onPlace = [this] (double t) { if (session.player.isListening()) session.player.listen (t); };
     trace.onKey = [this] (const juce::KeyPress& k) { return key (k); };
     addAndMakeVisible (trace);
+    button (wider, "wider", "See more of the take at once. Key: -", [this] { trace.zoom (2.0, 0.5f * (float) trace.getWidth()); refresh(); });
+    button (closer, "closer", "See less of the take, but larger. Key: +", [this] { trace.zoom (0.5, 0.5f * (float) trace.getWidth()); refresh(); });
+    button (everything, "all", "See the whole take.", [this] { trace.showAll(); refresh(); });
+    wider.setButtonText (juce::String::charToString (0x2212));
+    button (play, "play", "Listen from the blue mark, or to what is selected. Key: space bar", [this] { playOrStop(); });
+    button (metronome, "click", "A click on the beats while you listen here, never in the song. Key: M", [this] { session.player.click = ! session.player.click; refresh(); });
+    button (before, "before", "Hear and see it as it was recorded. Key: B switches between the two.", [this] { session.setCompare (true); });
+    button (after, "after", "Hear and see it with everything that you did. Key: B switches between the two.", [this] { session.setCompare (false); });
+    button (trim, "trim", "Cut off what is empty before the first note and after the last one. Key: E", [this] { trimEnds(); });
+    button (purposeChip, "purpose", "What this recording is for. It only sets where the amounts start.", [this] { open (Panel::purposes); });
+
+    // What can be done with a selection.
+    addChildComponent (selectionBar);
+    button (remove, "delete", "Take it out. What comes after it moves up and stays on the beat. Key: Delete", [this] { cutOut(); });
+    const auto onSelection = [this] (const juce::String& done, auto act)
+    {
+        return [this, done, act]
+        {
+            const Selection chosen = trace.selection();
+            (session.*act) (chosen);
+            tell (Event::words, done + " " + few (session.toHeard (chosen.to) - session.toHeard (chosen.from)) + ". Undo takes it back.");
+        };
+    };
+    button (silence, "silence", "Make it silent. What comes after it stays where it is.", onSelection ("Silenced", &Session::silence));
+    button (fadeIn, "fadeIn", "Let it grow from silence.", onSelection ("Faded in over", &Session::fadeIn));
+    button (fadeOut, "fadeOut", "Let it fade to silence.", onSelection ("Faded out over", &Session::fadeOut));
+    button (keep, "keep", "Delete everything except this part.", [this]
+    {
+        const Selection chosen = trace.selection();
+        trace.select ({});
+        session.keepOnly (chosen);
+        trace.showAll();
+        tell (Event::words, "Only the selected part is left. Undo brings the rest back.");
+    });
+    button (noiseHere, "noiseHere", "Nobody plays here: Clean then removes exactly this sound.", [this]
+    {
+        session.learnNoise (trace.selection());
+        trace.select ({});
+        open (Panel::clean);
+        tell (Event::cleaned, "Now this sound is taken out of the whole take.");
+    });
+    button (leave, "leave", "Quantize doesn't touch this part. Press it again to quantize it too.", [this]
+    {
+        const bool left = session.leaveAsPlayed (trace.selection());
+        tell (Event::words, left ? "This part stays as you played it, whatever Quantize does." : "Quantize works on this part too.");
+    });
+
+    // The four.
+    button (clean, "clean", "Take noise and crackle away, and cut the empty ends. Press again to have them back. Key: C", [this] { pressClean(); });
+    button (find, "find", "Look for the tempo and the bars. Nothing in the recording changes. Key: F", [this] { findBeat(); });
+    button (quantize, "quantize", "Move the strums onto the beat. Press again to have them as you played them. Key: Q", [this] { pressQuantize(); });
+    button (send, "send", app ? "Save it as a new file. You can also drag it from here into another program. Key: Ctrl+S"
+                              : "Put it on the Playlist as an audio clip. You can also drag it there from here.", [this] { if (! dragsOut) save(); });
+    for (auto* b : { &clean, &find, &quantize, &send })
+        b->getProperties().set ("size", 23.0f);
+    button (cleanMore, "cleanMore", "Show how much Clean takes away. Nothing happens by that.", [this] { open (Panel::clean); });
+    button (quantizeMore, "quantizeMore", "Show how far Quantize moves the strums. Nothing happens by that.", [this] { open (Panel::quantize); });
+    button (sendMore, "sendMore", "Show how it is saved. Nothing happens by that.", [this] { open (Panel::save); });
+    for (auto* b : { &cleanMore, &quantizeMore, &sendMore })
+    {
+        b->getProperties().set ("size", 16.0f);
+        b->getProperties().set ("plain", true);
+    }
+    button (tapButton, "tap", "Tap it in time with your playing, four times or more. Key: T", [this] { tap(); });
+
+    bpm.setComponentID ("bpm");
+    bpm.setHelpText ("The tempo of the take. Click to type it, if you know it.");
+    bpm.setFont (look.type (24.0f, true));
+    bpm.setBorderSize ({});
+    bpm.setEditable (true, false, false);           // what was typed counts, also without Enter
+    bpm.setJustificationType (juce::Justification::centredLeft);
+    bpm.setColour (juce::TextEditor::highlightColourId, ink::pace.withAlpha (0.25f));
+    bpm.onEditorShow = [this]
+    {
+        if (auto* e = bpm.getCurrentTextEditor())
+        {
+            e->setInputRestrictions (6, "0123456789.,");
+            e->setJustification (juce::Justification::centredLeft);
+        }
+        refresh();
+    };
+    // Later: what was typed is handed over only after this, and a refresh would overwrite it.
+    bpm.onEditorHide = [this] { juce::MessageManager::callAsync ([w = juce::WeakReference<Window> (this)] { if (w != nullptr) w->refresh(); }); };
+    bpm.onTextChange = [this] { typeTempo (bpm.getText()); };
+    addAndMakeVisible (bpm);
+
+    // The panel: what it is for.
+    button (detailsButton, "details", "Finer controls for the same thing.", [this]
+    {
+        auto& d = details[(size_t) panel];
+        d = ! d;
+        preferences.set ("details" + juce::String ((int) panel), d);
+        refresh();
+    });
+    detailsButton.getProperties().set ("plain", true);
+    detailsButton.getProperties().set ("right", true);
+    detailsButton.getProperties().set ("size", 18.0f);
+    for (size_t i = 0; i < details.size(); ++i)
+        details[i] = preferences.get ("details" + juce::String ((int) i));
+    for (size_t i = 0; i < purposes.size(); ++i)
+    {
+        const Purpose& p = standardPurposes()[i];
+        purposes[i].setButtonText (p.name);
+        purposes[i].getProperties().set ("card", p.about);
+        button (purposes[i], "for", "It only sets where the amounts start. Nothing in the recording changes yet.", [this, i] { choosePurpose (standardPurposes()[i]); });
+    }
+    button (same, "same", "Do to this take what you did to the last one. One Undo takes it all back.", [this]
+    {
+        session.sameAsLast();
+        open (session.habit().quantized ? Panel::quantize : Panel::clean);
+        tell (Event::same);
+        reported (settingOn);
+    });
+    button (own, "own", "Starting amounts that you saved by a name of your own.", [this] { showOwn(); });
+    own.setButtonText (juce::String ("My own ") + juce::String::charToString (0x25be));
+    ownName.setComponentID ("ownName");
+    ownName.setHelpText ("Type a name and press Enter. Esc calls it off.");
+    ownName.setFont (look.type (18.0f, true));
+    ownName.setEditable (true, false, false);
+    ownName.setColour (juce::Label::backgroundColourId, ink::paper);
+    ownName.setColour (juce::Label::outlineColourId, ink::pace);
+    ownName.onEditorHide = [this]
+    {
+        juce::MessageManager::callAsync ([w = juce::WeakReference<Window> (this)]
+        {
+            if (w == nullptr)
+                return;
+            const juce::String name = w->ownName.getText().trim().substring (0, 40);
+            w->ownName.setVisible (false);
+            w->ownName.setText ({}, juce::dontSendNotification);
+            if (name.isNotEmpty())
+                w->saveOwn (name);
+            w->refresh();
+        });
+    };
+    addChildComponent (ownName);
+
+    // Clean.
+    amount (noise, settingNoise, "noise", "Noise", "Hiss, static and mains hum. Too much removal dulls the pick.");
+    amount (clicks, settingClicks, "clicks", "Crackle", "Clicks, crackle and pops. Too much removal dulls the pick.");
+    amount (peaks, settingPeaks, "peaks", "Loud spikes", "Brings single strokes that stick out down to the rest.");
+    ends.getProperties().set ("tick", true);
+    button (ends, "ends", "Whether Clean also cuts what is empty before the first note and after the last one.", [this]
+    {
+        session.setCutsEnds (! session.cutsEnds());
+        if (session.isCleanPressed())
+            tell (Event::cleaned);
+        refresh();
+    });
+    button (fromRecording, "fromRecording", "Tahdistin finds places without playing by itself.", [this]
+    {
+        if (! session.isNoiseChosen())
+            return;
+        session.learnNoise ({});
+        tell (Event::cleaned, "The noise is measured from the whole recording.");
+    });
+    button (fromSelection, "fromSelection", "Drag over a place where nobody plays, then press this.", [this]
+    {
+        if (trace.selection().any())
+        {
+            session.learnNoise (trace.selection());
+            trace.select ({});
+            tell (Event::cleaned, "Now this sound is taken out of the whole take.");
+        }
+        else if (! session.isNoiseChosen())
+            tell (Event::words, "First drag over a place on the paper where nobody plays.");
+    });
+
+    // The beat.
+    for (size_t i = 0; i < counts.size(); ++i)
+        button (counts[i], "count", "Hear the take with the metronome counted like this. Press again to stop. Key: " + juce::String ((int) i + 1), [this, i] { pickCount ((int) i); });
+    field (inBar, "inBar", "Beats in a bar", 2.0, 7.0, "4 for most songs, 3 for a waltz, 2 for 6/8. Click to type, or drag.");
+    inBar.setChangeNotificationOnlyOnRelease (true);
+    inBar.onValueChange = [this] { session.setBeatsInBar (juce::roundToInt (inBar.getValue())); tell (Event::picked); reported (settingOn); };
+    button (earlier, "earlier", "The strong beat comes one beat earlier. Key: [", [this] { moveBar (-1); });
+    button (later, "later", "The strong beat comes one beat later. Key: ]", [this] { moveBar (1); });
+    earlier.setButtonText (juce::String::charToString (0x25c2) + " Beat 1");
+    later.setButtonText (juce::String ("Beat 1 ") + juce::String::charToString (0x25b8));
+    field (songTempo, "songTempo", "Song tempo", noTempo, 300.0, app ? "The tempo of the song that this is for, if there is one." : "FL Studio's tempo.");
+    songTempo.textFromValueFunction = [] (double v) { return v <= noTempo ? juce::String ("None") : juce::String (v, std::abs (v - std::round (v)) < 0.005 ? 0 : 2); };
+    songTempo.valueFromTextFunction = [] (const juce::String& t) { return t.replaceCharacter (',', '.').getDoubleValue(); };
+    songTempo.setRange (noTempo, 300.0, 0.01);
+    songTempo.dragsWholeNumbers = true;
+    songTempo.setScrollWheelEnabled (false);
+    songTempo.updateText();
+    songTempo.setSliderSnapsToMousePosition (false);
+    songTempo.setChangeNotificationOnlyOnRelease (true);
+    songTempo.setDoubleClickReturnValue (true, noTempo);
+    songTempo.onValueChange = [this]
+    {
+        const double typed = songTempo.getValue() <= noTempo ? 0.0 : songTempo.getValue();
+        session.setSongBpm (typed);
+        if (host.songTempo)
+            host.songTempo (typed);
+        refresh();
+    };
+    exactly.getProperties().set ("tick", true);
+    button (exactly, "exactly", "Give the take exactly the song's tempo, so they stay together to the end.", [this]
+    {
+        session.useSongBpm (! exactly.getToggleState());
+        tell (Event::tempo);
+    });
+
+    // Quantize.
+    button (feel, "feel", "Strums go to where you usually play them. Your swing and your push stay.", [this] { toggle (settingExtreme, false); });
+    button (grid, "grid", "Strums go exactly onto the beat and its parts, and get evenly loud.", [this] { toggle (settingExtreme, true); });
+    amount (timing, settingTiming, "timing", "How much", "How far each strum moves to its place. 100 is all the way.");
+    amount (loudness, settingLoudness, "loudness", "Even loudness", "How far strums that are too loud or too soft come to the usual level.");
+    timing.getProperties().set ("pacing", true);
+    loudness.getProperties().set ("pacing", true);
+    constexpr const char* gridNames[] { "Auto", "8ths", "16ths", "Triplets" };
+    for (size_t i = 0; i < gridSteps.size(); ++i)
+    {
+        gridSteps[i].setButtonText (gridNames[i]);
+        button (gridSteps[i], "step", "How finely The grid divides a beat. Auto takes what you play.", [this, i] { session.setGrid (gridPlaces[i]); refresh(); });
+    }
+
+    // Save.
+    isMp3 = canWriteMp3() && preferences.get ("mp3");
+    button (wav, "wav", "Keeps every detail. For FL Studio and other music programs.", [this] { saveAs (false); });
+    button (mp3, "mp3", "A small file, to send to a friend.", [this] { saveAs (true); });
+    button (showFile, "showFile", "Open the folder that it is in.", [this] { if (file.exists()) file.revealToUser(); });
+    button (withSongInstead, "withSongInstead", "The take plays from here again, and FL Studio can automate its amounts.", [this]
+    {
+        toggle (settingWithSong, true);
+        tell (Event::words, "It plays with the song from here. Mute the clip on the Playlist, or you hear it twice.");
+    });
+    for (auto* b : std::initializer_list<juce::TextButton*> { &before, &fromRecording, &feel, &gridSteps[0], &wav })
+        b->getProperties().set ("segment", 0);
+    for (auto* b : { &gridSteps[1], &gridSteps[2] })
+        b->getProperties().set ("segment", 1);
+    for (auto* b : std::initializer_list<juce::TextButton*> { &after, &fromSelection, &grid, &gridSteps[3], &mp3 })
+        b->getProperties().set ("segment", 2);
+
+    // The last line.
+    withSong.getProperties().set ("tick", true);
+    if (app)
+    {
+        button (sound, "sound", "Choose where your guitar is plugged in, and where you listen.", [this] { host.chooseSound (sound); });
+        button (level, "level", "See how loud your guitar comes in, before you record. You don't hear it.", [this] { pressLevel(); });
+    }
+    else
+    {
+        button (withSong, "withSong", "It plays in its place in the song, instead of what comes into this track.", [this] { toggle (settingWithSong, ! session.isOn (settingWithSong)); });
+        field (startBar, "startBar", "Starts in bar", 1.0, 999.0, "The song's bar that the first bar of the take plays in.");
+        startBar.setChangeNotificationOnlyOnRelease (true);
+        startBar.setSkewFactorFromMidPoint (40.0);
+        startBar.onValueChange = [this] { session.setStartBar (juce::roundToInt (startBar.getValue())); };
+    }
+
+    // As it was left.
+    std::vector<Purpose> mine;
+    if (const Purpose* const p = purposeNamed (session.purpose, mine))
+        purpose = *p;
+    source = session.source();
+    if (source != nullptr)
+        panel = session.isQuantized() ? Panel::quantize : session.isDetected() ? Panel::find : session.isCleaned() ? Panel::clean : Panel::purposes;
 
     sendLookAndFeelChange();                    // the sliders made their text boxes before they had our look
     addMouseListener (this, true);
@@ -199,311 +325,776 @@ Window::~Window()
     setLookAndFeel (nullptr);
 }
 
+juce::TextButton& Window::button (juce::TextButton& b, const char* id, const juce::String& help, std::function<void()> action)
+{
+    b.setComponentID (id);
+    b.setHelpText (help);
+    b.setWantsKeyboardFocus (false);            // the space bar belongs to the host
+    b.setMouseClickGrabsKeyboardFocus (false);
+    const bool often = &b == &tapButton || &b == &undo || &b == &redo || &b == &earlier || &b == &later || &b == &closer || &b == &wider;
+    b.onClick = [this, &b, often, action = std::move (action)]
+    {
+        const juce::uint32 now = juce::Time::getMillisecondCounter();
+        const bool again = ! often && pressed == &b && now - pressedAt < twice;
+        pressed = &b;
+        pressedAt = now;
+        if (again)
+            return;
+        takeTyped();
+        if (&b != &tapButton)
+            takeTaps();
+        action();
+        repaintLines();
+    };
+    addAndMakeVisible (b);
+    return b;
+}
+
+void Window::field (Field& slider, const char* id, const char* name, double from, double to, const juce::String& help)
+{
+    slider.setComponentID (id);
+    slider.setName (name);
+    slider.setHelpText (help);
+    slider.setSliderStyle (juce::Slider::LinearBar);
+    slider.setRange (from, to, 1.0);
+    slider.setWantsKeyboardFocus (false);
+    addAndMakeVisible (slider);
+}
+
+void Window::amount (Field& slider, Setting setting, const char* id, const char* name, const juce::String& help)
+{
+    field (slider, id, name, 0.0, 100.0, help);
+    slider.setTextValueSuffix (" %");
+    slider.getProperties().set ("amount", true);
+    slider.setDoubleClickReturnValue (true, 100.0 * Session::standard (setting));
+    slider.onHold = [this] (bool) { turning = nullptr; };
+    slider.onValueChange = [this, &slider, setting] { turn (slider, setting); };
+}
+
+/** One turn is one step to undo, whether it was dragged, scrolled or typed. */
+void Window::turn (Field& slider, Setting setting)
+{
+    const juce::uint32 now = juce::Time::getMillisecondCounter();
+    const bool begins = turning != &slider || (! slider.isMouseButtonDown (true) && now - turnedAt > 700);
+    turning = &slider;
+    turnedAt = now;
+    const bool cleaned = session.isCleaned();
+    session.adjust (setting, (float) (slider.getValue() / 100.0), begins);
+    if (session.isCleaned() != cleaned)
+        reported (settingClean);
+    reported (setting);
+    refresh();
+}
+
+void Window::reported (Setting s) { if (onSetting) onSetting (s); }
+
+void Window::toggle (Setting setting, bool on)
+{
+    session.adjust (setting, on ? 1.0f : 0.0f, true);
+    reported (setting);
+    refresh();
+}
+
+void Window::travel (bool back)
+{
+    const juce::String what = back ? session.undoName() : session.redoName();
+    back ? session.undo() : session.redo();
+    source = session.source();                  // an older one isn't a new take
+    quantizeWhenCounted = false;
+    tell (Event::words, (back ? "Taken back: " : "Done again: ") + what + ".");
+    for (const Setting s : { settingOn, settingClean })
+        reported (s);
+}
+
+//==============================================================================
+bool Window::isIdle() const { return session.source() != nullptr && ! session.isRecording(); }
+bool Window::isCounted() const { return isIdle() && session.isShown() && session.outcome()->correction.bpm > 0.0; }
+bool Window::isBusyCounting() const { return isIdle() && session.isDetected() && session.isWorking() && ! session.isLoading(); }
+bool Window::isSaved() const { return file != juce::File() && savedEdition == session.edition() && session.source() != nullptr; }
+
+Window::Next Window::next() const
+{
+    if (! isIdle() || session.isLoading() || isSaved())
+        return Next::nothing;
+    const auto o = session.outcome();
+    if (session.isQuantized())
+        return Next::save;
+    if (session.isDetected())
+    {
+        if (isCounted())
+            return o->sure || o->analysis->readings.size() < 2 ? Next::quantize : Next::count;
+        return Next::nothing;
+    }
+    if (session.isCleaned())
+        return purpose.name.isEmpty() || ! purpose.quantizes ? Next::save : Next::find;
+    if (session.habit().any() && ! session.isWorkedOn())
+        return Next::same;
+    if (purpose.name.isNotEmpty())
+        return purpose.quantizes ? Next::find : Next::clean;
+    return Next::purpose;
+}
+
+juce::String Window::nameOf (int i) const
+{
+    const auto& readings = session.outcome()->analysis->readings;
+    const guitar::Reading &r = readings[(size_t) i], &first = readings[0];
+    const juce::String bpmOf = juce::String (juce::roundToInt (r.bpm()));
+    if (i == 0 || r.beatsInBar != first.beatsInBar || std::abs (r.bpm() / juce::jmax (1.0, first.bpm()) - 1.0) > 0.04)
+        return bpmOf + " in " + juce::String (r.beatsInBar);
+    // The same tempo: then beat 1 is on another beat, or all beats are parts of a beat away from those of the first.
+    if (r.beats.empty() || first.beats.empty() || first.firstBar >= (int) first.beats.size() || r.firstBar >= (int) r.beats.size())
+        return bpmOf + ", other bars";
+    double off = std::remainder ((r.beats[(size_t) r.firstBar] - first.beats[(size_t) first.firstBar]) * r.bpm() / 60.0, (double) r.beatsInBar);
+    const juce::String where = off > 0.0 ? " later" : " earlier";
+    off = std::abs (off);
+    if (off > 0.12 && off < 0.9)
+    {
+        juce::String part = " 1/6";
+        for (const auto& [size, name] : { std::pair (0.25, " 1/4"), std::pair (1.0 / 3.0, " 1/3"), std::pair (0.5, " 1/2"), std::pair (2.0 / 3.0, " 2/3"), std::pair (0.75, " 3/4") })
+            if (std::abs (off - size) < 0.05)
+                part = name;
+        return bpmOf + "," + part + where;
+    }
+    if (std::abs (off - 1.0) <= 0.12)
+        return bpmOf + ", beat 1" + where;
+    if (off > 1.0)
+        return bpmOf + ", " + juce::String (off, std::abs (off - std::round (off)) < 0.12 ? 0 : 1) + " beats" + where;
+    return bpmOf + ", other bars";
+}
+
+juce::String Window::habitName() const
+{
+    const Habit& h = session.habit();
+    juce::StringArray parts;
+    if (h.cleaned)
+        parts.add ("clean");
+    if (h.trimmed)
+        parts.add ("trim ends");
+    if (h.quantized)
+        parts.add ("quantize " + percent (session.get (settingTiming)));
+    return parts.isEmpty() ? juce::String ("Same as last take") : "Same as last take: " + parts.joinIntoString (", ");
+}
+
 //==============================================================================
 void Window::refresh()
 {
-    const auto o = session.outcome();
-    const bool there = session.source() != nullptr, recording = session.isRecording(), idle = there && ! recording;
-    const bool known = idle && o != nullptr && ! o->preliminary && session.isShown();
-    const bool counted = idle && o != nullptr && session.isShown() && o->correction.bpm > 0.0;
+    // Something new to look at?
+    if (session.isRecording())
+    {
+        recorded = true;
+        file = juce::File();
+    }
+    if (session.source() != source && ! session.isRecording())
+    {
+        source = session.source();
+        file = juce::File();
+        quantizeWhenCounted = false;
+        taps.clear();
+        zoomedFor = nullptr;
+        panel = Panel::purposes;
+        event = recorded ? Event::recorded : Event::loading;
+    }
+    if (! session.isRecording() && ! session.isLoading())
+        recorded = false;
+    if (! session.isWorking() && isIdle())
+    {
+        if (std::exchange (quantizeWhenCounted, false) && ! session.isQuantized() && session.canQuantize())
+        {
+            session.quantize (true, purpose.exactly);
+            reported (settingOn);
+            tell (Event::quantized);
+            return;
+        }
+        showBars();
+    }
 
-    const bool waiting = recording && session.player.recording() == Player::Recording::waiting;
+    const auto o = session.outcome();
+    const bool idle = isIdle() && ! session.isLoading(), known = idle && o != nullptr && ! o->preliminary && session.isShown(), counted = isCounted();
+    const Next then = next();
+    const auto says = [] (juce::Component& c, const char* what, bool yes)
+    {
+        if ((bool) c.getProperties()[what] != yes)
+        {
+            c.getProperties().set (what, yes);
+            c.repaint();
+        }
+    };
+    const auto on = [] (juce::Button& b, bool yes) { b.setToggleState (yes, juce::dontSendNotification); };
+    const auto sign = [] (juce::juce_wchar c) { return juce::String::charToString (c); };
+
+    // The header
+    const bool recording = session.isRecording(), waiting = recording && session.player.recording() == Player::Recording::waiting;
     record.setButtonText (! recording ? "Record" : waiting ? "Start now" : "Stop");
     record.setColour (juce::TextButton::buttonColourId, recording ? ink::record : ink::control);
+    cancel.setVisible (waiting);
     load.setEnabled (! recording);
-    undo.setEnabled (! recording && session.canUndo());
+    const bool back = ! recording && session.canUndo();
+    undo.setEnabled (back);
+    undo.setButtonText (sign (0x21b6) + " Undo" + (back && session.undoName().isNotEmpty() ? " " + session.undoName() : juce::String()));
     redo.setEnabled (! recording && session.canRedo());
-    toPlaylist.setEnabled (known);
-    sound.setEnabled (! recording);
-    level.setEnabled (! recording);
-    songTempo.setValue (session.songBpm() > 0.0 ? session.songBpm() : noTempo, juce::dontSendNotification);
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &play, &compare, &withSong, &startBar })
-        c->setEnabled (idle);
-    click.setEnabled (counted);
-    play.setButtonText (session.player.isListening() ? "Stop" : "Play");
-    click.setToggleState (session.player.click, juce::dontSendNotification);
-    compare.setToggleState (session.compares(), juce::dontSendNotification);
+    redo.setButtonText (sign (0x21b7));
 
-    // The count.
+    // Listening
+    const bool different = idle && (session.isCleaned() || session.isQuantized());
+    for (auto* b : { &closer, &wider, &everything })
+        b->setEnabled (idle);
+    play.setEnabled (idle);
+    play.setButtonText (session.player.isListening() ? sign (0x25a0) + " Stop" : sign (0x25b6) + " Play");
+    metronome.setEnabled (counted);
+    on (metronome, session.player.click);
+    before.setEnabled (different || session.compares());
+    after.setEnabled (different || session.compares());
+    on (before, session.compares());
+    on (after, different && ! session.compares());
+    trim.setEnabled (idle && session.isShown());
+    purposeChip.setVisible (session.source() != nullptr);
+    purposeChip.setEnabled (idle);
+    purposeChip.setButtonText ((purpose.name.isEmpty() ? juce::String ("For what?") : purpose.name) + " " + sign (0x25be));
+
+    // The four
+    clean.setEnabled (idle);
+    on (clean, session.isCleanPressed());
+    find.setEnabled (idle);
+    on (find, counted);
+    quantize.setEnabled (idle && (session.isQuantized() || (session.canQuantize() && counted) || isBusyCounting() || taps.size() >= 4 || bpm.isBeingEdited()));
+    on (quantize, session.isQuantized());
+    send.setEnabled (known);
+    const bool saved = isSaved();
+    on (send, saved);
+    send.setButtonText (host.isApp() ? (saved ? "Saved" : "Save") : (saved ? "Sent" : "Send to Playlist"));
+    says (clean, "next", then == Next::clean);
+    says (find, "next", then == Next::find);
+    says (quantize, "next", then == Next::quantize);
+    says (send, "next", then == Next::save);
+    const juce::String more = " " + sign (0x25be);
+    juce::StringArray removed;
+    if (session.isCleaned())
+        for (const auto& [name, s] : { std::pair ("noise ", settingNoise), std::pair ("crackle ", settingClicks), std::pair ("spikes ", settingPeaks) })
+            if (session.get (s) > 0.0f)
+                removed.add (name + percent (session.get (s)));
+    juce::String takesAway = removed.joinIntoString (", ");
+    cleanMore.setButtonText ((removed.isEmpty() ? juce::String ("Noise, crackle, empty ends") : takesAway.substring (0, 1).toUpperCase() + takesAway.substring (1)) + more);
+    quantizeMore.setButtonText ((session.isQuantized() ? percent (session.get (settingTiming)) + " of the way, loudness " + percent (session.get (settingLoudness)) : juce::String ("Move the strums onto the beat")) + more);
+    sendMore.setButtonText ((host.isApp() ? "A new file, to keep or send" : "As an audio clip, on a bar line") + more);
+    tapButton.setEnabled (idle);
     bpm.setEnabled (idle);
-    if (! bpm.isBeingEdited())
-        bpm.setText (counted ? juce::String (o->correction.bpm, 1) : juce::String ("--"), juce::dontSendNotification);
+    if (! bpm.isBeingEdited() && taps.size() < 4)
+        bpm.setText (counted ? juce::String (o->correction.bpm, 1) : juce::String(), juce::dontSendNotification);
+
+    // What it is for
+    for (size_t i = 0; i < purposes.size(); ++i)
+    {
+        purposes[i].setEnabled (idle);
+        on (purposes[i], idle && purpose.name == standardPurposes()[i].name);
+        says (purposes[i], "asks", then == Next::purpose);
+    }
+    same.setEnabled (idle && session.habit().any());
+    same.setButtonText (habitName());
+    says (same, "next", then == Next::same);
+
+    // Amounts, gray as long as nothing is done with them
+    for (const auto& [slider, setting] : { std::pair (&timing, settingTiming), std::pair (&loudness, settingLoudness), std::pair (&noise, settingNoise), std::pair (&clicks, settingClicks), std::pair (&peaks, settingPeaks) })
+    {
+        if (! slider->isMouseButtonDown (true))
+            slider->setValue (100.0 * session.get (setting), juce::dontSendNotification);
+        says (*slider, "live", idle && (setting == settingTiming || setting == settingLoudness ? session.isQuantized() : session.isCleaned()));
+    }
+    on (ends, session.cutsEnds());
+    on (fromRecording, ! session.isNoiseChosen());
+    on (fromSelection, session.isNoiseChosen());
+    fromRecording.setEnabled (idle);
+    fromSelection.setEnabled (idle);
+
+    // The count
     const int readings = known ? (int) o->analysis->readings.size() : 0;
-    int same = 0;
     for (int i = 0; i < (int) counts.size(); ++i)
     {
         juce::TextButton& b = counts[(size_t) i];
-        const double tempo = i < readings ? o->analysis->readings[(size_t) i].bpm() : 0.0, first = readings > 0 ? o->analysis->readings[0].bpm() : 0.0;
-        b.setVisible (tempo > 0.0);
-        if (tempo <= 0.0)
+        const bool there = i < readings && o->analysis->readings[(size_t) i].bpm() > 0.0;
+        b.setEnabled (there);
+        if (! there)
             continue;
-        b.setButtonText (std::abs (tempo / first - 1.0) < 0.04 ? "Count " + juce::String (++same) : juce::String (juce::roundToInt (tempo)));
-        b.setToggleState (o->sure && o->reading == i, juce::dontSendNotification);
-        b.getProperties().set ("asks", ! o->sure);
-        b.repaint();
+        const bool chosen = o->sure && o->reading == i;
+        b.setButtonText (nameOf (i));
+        on (b, chosen);
+        says (b, "next", then == Next::count && o->reading == i);
     }
-    detect.setVisible (idle && ! session.isWorking() && ! counts[0].isVisible());
     inBar.setEnabled (known);
     inBar.setValue (counted ? o->correction.beatsInBar : session.beatsInBar() > 0 ? session.beatsInBar() : 4.0, juce::dontSendNotification);
     earlier.setEnabled (counted);
     later.setEnabled (counted);
-    const double song = session.songBpm(), away = counted && song > 0.0 ? std::abs (o->correction.bpm / song - 1.0) : 0.0;
-    fit.setVisible (counted && o->sure && away > 0.00002 && away < 0.08);
-    fit.setButtonText ("Fit to " + juce::String (song, std::abs (song - std::round (song)) < 0.005 ? 0 : 2));
+    const double song = session.songBpm();
+    songTempo.setValue (song > 0.0 ? song : noTempo, juce::dontSendNotification);
+    songTempo.setEnabled (host.isApp());
+    exactly.setEnabled (counted && session.canUseSongBpm());
+    on (exactly, counted && song > 0.0 && std::abs (o->correction.bpm / song - 1.0) < 0.00002);
 
-    on.setToggleState (session.isQuantized(), juce::dontSendNotification);
-    on.setEnabled (idle && (session.isQuantized() || session.canQuantize()));
-    extreme.setToggleState (session.isOn (settingExtreme), juce::dontSendNotification);
-    withSong.setToggleState (session.isOn (settingWithSong), juce::dontSendNotification);
-    for (const auto& [slider, setting] : { std::pair (&timing, settingTiming), std::pair (&loudness, settingLoudness), std::pair (&noise, settingNoise), std::pair (&clicks, settingClicks), std::pair (&peaks, settingPeaks) })
-        if (! slider->isMouseButtonDown (true))
-            slider->setValue (100.0 * session.get (setting), juce::dontSendNotification);
+    // Quantize
+    on (feel, ! session.isOn (settingExtreme));
+    on (grid, session.isOn (settingExtreme));
+    const bool isShort = known && ! o->analysis->readings.empty() && o->analysis->readings[(size_t) o->reading].isShort;
+    feel.setHelpText (isShort ? "This is too short to show where you usually play, so strums go to the grid either way."
+                              : "Strums go to where you usually play them. Your swing and your push stay.");
+    for (size_t i = 0; i < gridSteps.size(); ++i)
+    {
+        gridSteps[i].setEnabled (session.isOn (settingExtreme) || isShort);
+        on (gridSteps[i], session.grid() == gridPlaces[i]);
+    }
+
+    // Save
+    on (wav, ! isMp3);
+    on (mp3, isMp3);
+    withSongInstead.setEnabled (! session.isOn (settingWithSong));
+    says (showFile, "asks", saved);
+
+    // The last line
+    sound.setEnabled (! recording);
+    level.setEnabled (! recording);
+    on (withSong, session.isOn (settingWithSong));
+    withSong.setEnabled (idle);
+    startBar.setEnabled (idle);
     startBar.setValue (session.startBar(), juce::dontSendNotification);
 
+    listened = session.player.isListening();
     trace.refresh();
-    showSelection();
+    layOut();
     repaint();
 }
 
-void Window::showSelection()
+/** Once after a long take was counted: near enough to see whether the strums are on the beats. */
+void Window::showBars()
 {
-    const bool can = trace.selection().any() && ! session.isRecording() && session.isShown();
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &remove, &silence, &fadeIn, &fadeOut, &keep })
-        c->setEnabled (can);
-    const bool forget = session.knowsNoise() && ! trace.selection().any();
-    noiseHere.setButtonText (forget ? "Forget noise" : "Use as noise");
-    noiseHere.setEnabled (can || (forget && ! session.isRecording()));
-    trim.setEnabled (session.source() != nullptr && ! session.isRecording() && session.isShown());
-    repaint (hintLine());
+    const auto o = session.outcome();
+    if (! isCounted() || o->preliminary || ! session.isDetected() || o == zoomedFor)
+        return;
+    const bool first = zoomedFor == nullptr;
+    zoomedFor = o;
+    const double beat = 60.0 / o->correction.bpm;
+    if (! first || ! trace.showsAll() || (event != Event::found && event != Event::tempo && event != Event::same && event != Event::quantized) || trace.seconds() < 40.0 * beat)
+        return;
+    const double bar = beat * juce::jmax (1.0, o->correction.beatsInBar);
+    trace.show (juce::jmax (0.0, trace.cursor() - 0.25 * beat), 6.0 * bar);
 }
 
+//==============================================================================
 void Window::showPlaying()
 {
     trace.showPlaying();
-    if (session.player.isListening() != (play.getButtonText() == "Stop"))
-        play.setButtonText (session.player.isListening() ? "Stop" : "Play");
+    if (session.player.isListening() != listened)
+        refresh();
     if (const bool now = session.player.position() >= 0.0; now != played)
     {
         played = now;
-        repaint (34, 24, 110, 56);
+        repaint (leads());
     }
     if (const float now = std::sqrt (juce::jmin (1.0f, session.player.inputLevel())); std::abs (now - shownLevel) > 0.01f)
     {
         shownLevel = now;
-        repaint (34, 24, 110, 56);
+        repaint (leads());
     }
-    if (host.isApp())
-        followLevel();
+    followLevel();
     if (const double now = session.songBpm(); std::abs (now - songBpm) > 1.0e-6)
     {
         songBpm = now;
         refresh();
     }
+    if (! taps.empty())
+    {
+        const double since = juce::Time::getMillisecondCounterHiRes() - taps.back();
+        const double beat = taps.size() > 1 ? (taps.back() - taps.front()) / (double) (taps.size() - 1) : 2000.0;
+        if (taps.size() >= 4 ? since > juce::jmax (700.0, 1.6 * beat) : since > 2500.0)
+            takeTaps();
+    }
+}
+
+void Window::open (Panel p)
+{
+    panel = p;
+    refresh();
+}
+
+void Window::tell (Event e, const juce::String& what, bool isWrong)
+{
+    event = e;
+    said = what;
+    bad = isWrong;
+    refresh();
+}
+
+void Window::repaintLines()
+{
+    repaint (answerLine());
+    repaint (hintLine());
 }
 
 //==============================================================================
-juce::String Window::message() const
+bool Window::isBad() const { return session.problem().isNotEmpty() || (bad && event == Event::words) || (levelMessage().isNotEmpty() && loudest >= tooLoud); }
+juce::String Window::message() const { return answer(); }
+
+juce::String Window::answer() const
 {
     if (session.problem().isNotEmpty())
         return session.problem();
-    if (const juce::String advice = levelMessage(); advice.isNotEmpty() && (session.isRecording() || hint.isEmpty() || hint == level.getHelpText()))
+    if (const juce::String advice = levelMessage(); advice.isNotEmpty())
         return advice;
-    if (hint.isNotEmpty())
-        return hint;
     if (session.isRecording())
-        return record.getHelpText();
+        return session.player.recording() == Player::Recording::waiting ? "Ready to record with the song. Esc calls it off." : "Recording. Press Stop when you are done.";
+    if (session.isLoading())
+        return "Loading the recording.";
     if (session.source() == nullptr)
-        return trace.getHelpText();
+        return "Nothing is loaded yet.";
+    if (session.compares())
+        return "This is how it was recorded. Press After to hear what you did to it.";
+    if (event == Event::words)
+        return said;
+
     const auto o = session.outcome();
-    if (session.isWorking())
-        return session.isLoading() ? "Loading the take" : ! session.isDetected() ? "Working on the take" : o == nullptr || ! o->sure ? "Listening for the beat" : session.isQuantized() ? "Quantizing the take" : "Working on the take";
-    if (sent.isNotEmpty())
-        return sent;
+    if (session.isWorking() && event != Event::selected)
+        return event == Event::cleaned ? "Cleaning." : event == Event::quantized || event == Event::same ? "Quantizing." : session.isDetected() && (o == nullptr || o->preliminary || event == Event::found) ? "Listening for the beat." : "One moment.";
+    if (o == nullptr)
+        return "One moment.";
+
+    const double lengthNow = session.cuts().length() / session.source()->audio->sampleRate;
+    const auto [start, end] = session.endsCut();
+    const juce::String cut = few (start + end) + (start > 0.05 && end > 0.05 ? " of empty ends are cut" : start > 0.05 ? " of empty start is cut" : " of empty end is cut");
+    switch (event)
+    {
+        case Event::selected:
+            return trace.selection().any() ? few (session.toHeard (trace.selection().to) - session.toHeard (trace.selection().from)) + " selected. Play stops at its end. Drag an edge to change it." : standing();
+        case Event::loading:
+            return next() == Next::same ? "Loaded. Do the same as to the last take, or choose what this one is for."
+                 : purpose.name.isEmpty() ? "Loaded. What is it for? Choose below, or go straight to a button." : "Loaded. " + purpose.name + ", as before. " + standing();
+        case Event::recorded:
+        {
+            const juce::String what = "Recorded, " + length (lengthNow);
+            if (session.source()->recordedAt >= 0.0)
+                return what + " from bar " + juce::String (session.startBar()) + ". It plays with the song, as you played it.";
+            return what + ". " + (next() == Next::purpose ? "What is it for? Choose below, or go straight to a button." : "Nothing in it is changed.");
+        }
+        case Event::purpose:
+            return purpose.name + ". Nothing has changed yet. Press " + (session.isDetected() && isCounted() ? "Quantize" : purpose.quantizes ? "Find the beat" : "Clean") + " when you are ready.";
+        case Event::cleaned:
+        {
+            if (! session.isCleaned())
+                break;
+            juce::StringArray parts;
+            if (o->report.humHz > 0)
+                parts.add ("The hum is gone");
+            else if (session.get (settingNoise) > 0.0f)
+                parts.add ("There is less noise");
+            if (o->report.clicks > 0)
+                parts.add (juce::String (o->report.clicks) + (o->report.clicks == 1 ? " click is mended" : " clicks are mended"));
+            if (start + end > 0.05)
+                parts.add (cut);
+            juce::String all = parts.joinIntoString (", ");
+            if (parts.size() > 1)
+                all = parts.joinIntoString (", ", 0, parts.size() - 1) + ", and " + parts[parts.size() - 1];
+            const juce::String unclear = session.cutsEnds() && session.isCleanPressed() && session.endsAreUnclear() ? " The ends stay: the noise there is as loud as playing." : "";
+            return (said.isNotEmpty() ? said + " " : "Cleaned. ") + (all.isEmpty() ? juce::String() : all.substring (0, 1).toUpperCase() + all.substring (1) + ".") + (unclear.isEmpty() ? juce::String (" Press Before to compare.") : unclear);
+        }
+        case Event::uncleaned:   return "Clean is off. This is how it sounded before.";
+        case Event::trimmed:     return cut.substring (0, 1).toUpperCase() + cut.substring (1) + ". Undo brings " + (start > 0.05 && end > 0.05 ? "them" : "it") + " back.";
+        case Event::unquantized: return "Quantize is off. The strums are where you played them.";
+        case Event::deleted:
+            return "Deleted " + few (cutSeconds) + " and closed the gap. Press Play to hear it." + (std::abs (session.cutMoved()) >= 0.005 ? " The cut went " + few (std::abs (session.cutMoved())) + (session.cutMoved() > 0.0 ? " later" : " earlier") + ", so that the bars meet." : juce::String());
+        case Event::picked:
+            if (isCounted() && session.player.isListening())
+                return "Playing " + tempo (o->correction.bpm) + ", counted in " + juce::String (juce::roundToInt (o->correction.beatsInBar)) + ". If the click fits, press Quantize.";
+            break;
+        case Event::saved:
+            if (! isSaved())
+                break;
+            if (! said.isEmpty())
+                return said;
+            return "Saved in Documents, in the folder Tahdistin.";
+        case Event::nothing: case Event::words: case Event::found: case Event::tempo: case Event::quantized: case Event::same: break;
+    }
+    return standing();
+}
+
+juce::String Window::standing() const
+{
+    const auto o = session.outcome();
     if (o == nullptr)
         return {};
     if (! session.isDetected())
-        return "The take is as it came in. Drag on it to select and cut. To quantize it, press Detect or type its tempo.";
+        return session.isCleaned() ? "Cleaned. Press Before to compare."
+             : next() == Next::same ? "Do the same as to the last take, or choose what this one is for."
+             : purpose.name.isEmpty() ? "What is it for? Choose below, or go straight to a button."
+             : juce::String ("Press ") + (purpose.quantizes ? "Find the beat" : "Clean") + " when you are ready.";
+    const auto& readings = o->analysis->readings;
     if (! o->sure && o->analysis->strums.size() < 2)
         return "There is no beat to find: that takes two strums or more.";
-    if (! o->sure && o->reading < (int) o->analysis->readings.size() && o->analysis->readings[(size_t) o->reading].isShort)
-        return "Too short to be sure of its tempo. Type it, or pick one with Click and Play. Then press Quantize.";
+    if (readings.empty() || o->correction.bpm <= 0.0)
+        return "No clear beat was found. Type the tempo, or press Tap in time with your playing.";
+
+    const juce::String count = tempo (o->correction.bpm) + ", counted in " + juce::String (juce::roundToInt (o->correction.beatsInBar));
+    const double song = session.songBpm(), away = song > 0.0 ? std::abs (o->correction.bpm / song - 1.0) : 0.0;
+    const juce::String apart = "The song is at " + tempo (song) + ", so they won't stay together.";
+    if (session.isQuantized())
+    {
+        // How far: only while that says something. A slow drift that was taken out adds up over a long take.
+        std::vector<double> moved;
+        for (size_t i = 0; i < juce::jmin (o->strums.size(), o->correction.moves.size()); ++i)
+            if (const double by = std::abs (o->strums[i] - o->correction.moves[i].from); by > 0.001)
+                moved.push_back (by);
+        std::sort (moved.begin(), moved.end());
+        const int most = moved.empty() ? 0 : 5 * (int) std::ceil (moved[(size_t) (0.8 * (double) (moved.size() - 1))] * 200.0);
+        const juce::String all = juce::String ((int) moved.size()) + (moved.size() == 1 ? " strum" : " strums") + " moved";
+        juce::String text = event == Event::same ? "Same as last take: " + tempo (o->correction.bpm) + " in " + juce::String (juce::roundToInt (o->correction.beatsInBar)) + ", quantized at " + percent (session.get (settingTiming)) + ". " + all + "."
+                                                 : "Quantized. " + all + (most > 0 && most <= 60 && moved.size() > 3 ? ", most by less than " + juce::String (most) + " ms." : juce::String ("."));
+        return text + " " + (away >= 0.08 ? apart : juce::String ("Press Before to compare."));
+    }
     if (! o->sure)
-        return o->analysis->readings.empty() || o->correction.bpm <= 0.0
-                   ? "No clear beat was found. If you know the tempo, type it in under Rate."
-                   : "The beat isn't clear. Turn on Click, press Play and pick the count that fits. Then press Quantize.";
-    if (! session.isQuantized())
-        return "Nothing is moved yet. Click and Play let you hear if the count is right. Then press Quantize.";
-    if (session.songBpm() > 0.0 && std::abs (o->correction.bpm / session.songBpm() - 1.0) >= 0.08)
-        return "The take is at " + juce::String (o->correction.bpm, 1) + " BPM and the song at " + juce::String (session.songBpm(), 1) + ", so they won't stay together.";
-    if (o->report.humHz > 0.0 && ! trace.selection().any())
-        return "Removed mains hum at " + juce::String (juce::roundToInt (o->report.humHz)) + " Hz.";
-    return trace.getHelpText();
+    {
+        if (readings[(size_t) o->reading].isShort)
+            return "Too short to be sure. It may be " + count + ". Type the tempo, tap it, or press a count to hear it.";
+        return "It may be " + count + ". Does it fit? Press a count to hear it with the metronome.";
+    }
+    if (away >= 0.08)
+        return "It is " + count + ". " + apart;
+    return count + (song > 0.0 && away < 0.00002 ? ", the same as the song" : "") + ". Next: Quantize.";
 }
 
-void Window::paint (juce::Graphics& g)
+juce::String Window::explanation() const
 {
-    // The case fills the window, with its header on top.
-    g.setGradientFill (juce::ColourGradient::vertical (ink::titanium.brighter (0.25f), 88.0f, ink::titanium.darker (0.04f), (float) height));
-    g.fillAll();
-    g.setColour (ink::resin);
-    g.fillRect (0, 0, width, 88);
-    g.setColour (ink::edge);
-    g.fillRect (0.0f, 88.0f, (float) width, 1.5f);
-
-    // Two leads come in from the side: what enters, and what goes out.
-    g.setFont (look.font (13.0f, true));
-    for (int i = 0; i < 2; ++i)
-    {
-        const float y = 28.0f + 26.0f * (float) i;
-        const juce::Rectangle<float> bore (0.0f, y, 106.0f, 18.0f);
-        const float full = i == 0 ? shownLevel : played ? 1.0f : 0.0f;
-        g.setColour (ink::bore);
-        g.fillRoundedRectangle (bore.withLeft (-8.0f), 4.0f);
-        g.setColour (i == 0 && shownLevel >= 0.995f ? ink::record : ink::paper);
-        if (full > 0.02f)
-            g.fillRoundedRectangle (juce::Rectangle<float> (12.0f, y + 5.0f, 90.0f * full, 8.0f), 3.0f);
-        if (const float held = i == 0 ? std::sqrt (juce::jmin (1.0f, loudest)) : 0.0f; held > 0.02f)       // how far it came
-        {
-            g.setColour (loudest >= tooLoud ? ink::record : ink::paper);
-            g.fillRect (12.0f + 90.0f * held - 2.0f, y + 3.0f, 2.0f, 12.0f);
-        }
-        g.setColour (ink::edge);
-        g.fillEllipse (juce::Rectangle<float> (12.0f, 12.0f).withCentre ({ 116.0f, y + 9.0f }));       // the screw that holds it
-        g.setColour (ink::resin);
-        g.drawLine (112.5f, y + 9.0f, 119.5f, y + 9.0f, 2.0f);
-        g.setColour (ink::text);
-        g.drawText (i == 0 ? "IN" : "OUT", juce::Rectangle<float> (126.0f, y, 30.0f, 18.0f), juce::Justification::centredLeft);
-    }
-
-    // Engraved: whose take this is.
-    const auto name = juce::Rectangle<int> (176, 24, 250, 52);
-    g.setColour (ink::text);
-    if (const auto& s = session.source())
-    {
-        auto lines = name;
-        g.setFont (look.font (19.0f, true));
-        g.drawText (s->name, lines.removeFromTop (28).withTrimmedTop (4), juce::Justification::bottomLeft);
-        const int seconds = juce::roundToInt (session.cuts().length() / s->audio->sampleRate);
-        g.setColour (ink::quiet);
-        g.setFont (look.font (14.0f));
-        g.drawText (juce::String (seconds / 60) + ":" + juce::String (seconds % 60).paddedLeft ('0', 2) + (s->audio->channels == 1 ? ", mono, " : ", stereo, ") + juce::String (s->audio->sampleRate / 1000.0, 1) + " kHz",
-                    lines.withHeight (20), juce::Justification::centredLeft);
-    }
-    else
-    {
-        g.setFont (look.font (27.0f, true));
-        g.drawText ("Tahdistin", name, juce::Justification::centredLeft);
-        g.strokePath (heartbeat ({ 296.0f, 30.0f, 84.0f, 34.0f }), juce::PathStrokeType (2.0f, juce::PathStrokeType::curved));
-    }
-
-    // The groups, divided by milled grooves.
-    for (int i = 0; i < 4; ++i)
-    {
-        g.setColour (ink::quiet);
-        g.setFont (look.font (14.0f, true));
-        g.drawText ((host.isApp() ? appGroupNames : groupNames)[i], groupX[i], groupTop, groupWidth[i], 18, juce::Justification::centredLeft);
-        if (i > 0)
-        {
-            g.setColour (ink::edge);
-            g.fillRect (groupX[i] - 10, groupTop + 2, 1, 136);
-        }
-    }
-    g.setColour (ink::quiet);
-    g.setFont (look.font (16.0f, true));
-    const int digits = juce::GlyphArrangement::getStringWidthInt (look.font (52.0f, true), bpm.getText());
-    g.drawText ("BPM", bpm.getX() + digits + 8, bpm.getBottom() - 27, 40, 20, juce::Justification::centredLeft);
-
-    if (session.source() != nullptr)            // its name moves down here once the take's is on the header
-    {
-        g.setColour (ink::text);
-        g.setFont (look.font (19.0f, true));
-        g.drawText ("Tahdistin", groupX[3], groupTop + 106, 90, 28, juce::Justification::centredLeft);
-        g.strokePath (heartbeat ({ (float) groupX[3] + 96.0f, (float) groupTop + 107.0f, 60.0f, 24.0f }), juce::PathStrokeType (1.75f, juce::PathStrokeType::curved));
-    }
-
-    auto line = hintLine();
-    g.setColour (ink::quiet);
-    g.setFont (look.font (14.0f));
-    if (session.songBpm() > 0.0 && ! host.isApp())
-        g.drawText ("Song " + juce::String (session.songBpm(), 2) + " BPM", line.removeFromRight (120), juce::Justification::centredRight);
-    g.setColour (session.problem().isNotEmpty() ? ink::record.darker (0.25f) : ink::text);
-    g.drawText (message(), line, juce::Justification::centredLeft);
-}
-
-void Window::paintOverChildren (juce::Graphics& g)
-{
-    if (dropping)
-    {
-        g.setColour (ink::pace);
-        g.drawRect (trace.getBounds(), 4);
-    }
-}
-
-void Window::resized()
-{
-    int x = 436;
-    for (const auto& [c, w] : std::initializer_list<std::pair<juce::Component*, int>> { { &load, 62 }, { &record, 88 } })
-    {
-        c->setBounds (x, 32, w, 34);
-        x += w + 8;
-    }
-    undo.setBounds (712, 32, 34, 34);
-    redo.setBounds (750, 32, 34, 34);
-    toPlaylist.setBounds (800, 32, 146, 34);
-
-    trace.setBounds (20, 100, width - 40, 270);
-
-    x = 34;
-    for (const auto& [c, w] : std::initializer_list<std::pair<juce::Component*, int>> { { &play, 64 }, { &click, 58 }, { &compare, 100 }, { nullptr, 22 },
-             { &remove, 72 }, { &silence, 76 }, { &fadeIn, 76 }, { &fadeOut, 80 }, { &keep, 118 }, { &noiseHere, 112 }, { &trim, 80 } })
-    {
-        if (c != nullptr)
-            c->setBounds (x, 380, w, 30);
-        x += w + (c != nullptr ? 6 : 0);
-    }
-
-    // Rate
-    const int row1 = groupTop + 20, row2 = groupTop + 76, row3 = groupTop + 109;
-    bpm.setBounds (groupX[0], row1 - 2, 150, 54);
-    detect.setBounds (groupX[0], row2, 110, 27);
-    fit.setBounds (groupX[0] + 234, row1 + 14, 104, 28);
-    for (int i = 0; i < (int) counts.size(); ++i)
-        counts[(size_t) i].setBounds (groupX[0] + i * 57, row2, 53, 27);
-    inBar.setBounds (groupX[0], row3, 166, 29);
-    earlier.setBounds (groupX[0] + 172, row3, 80, 29);
-    later.setBounds (groupX[0] + 258, row3, 80, 29);
-
-    const int tall = 36, y[] { groupTop + 22, groupTop + 62, groupTop + 102 };
-    on.setBounds (groupX[1], y[0], 94, tall);
-    extreme.setBounds (groupX[1] + 100, y[0], groupWidth[1] - 100, tall);
-    timing.setBounds (groupX[1], y[1], groupWidth[1], tall);
-    loudness.setBounds (groupX[1], y[2], groupWidth[1], tall);
-    noise.setBounds (groupX[2], y[0], groupWidth[2], tall);
-    clicks.setBounds (groupX[2], y[1], groupWidth[2], tall);
-    peaks.setBounds (groupX[2], y[2], groupWidth[2], tall);
-    withSong.setBounds (groupX[3], y[0], groupWidth[3], tall);
-    sound.setBounds (groupX[3], y[0], 100, tall);
-    level.setBounds (groupX[3] + 106, y[0], groupWidth[3] - 106, tall);
-    songTempo.setBounds (groupX[3], y[1], groupWidth[3], tall);
-    startBar.setBounds (groupX[3], y[1], groupWidth[3], tall);
+    return hint.isNotEmpty() ? hint : session.source() == nullptr ? trace.getHelpText() : juce::String ("Rest the mouse on anything to read what it does, and its key.");
 }
 
 //==============================================================================
+void Window::choosePurpose (const Purpose& p)
+{
+    purpose = p;
+    session.purpose = p.name;
+    session.adjust (p.amounts, p.name);
+    if (session.onEdit)
+        session.onEdit();
+    for (const auto& [s, value] : p.amounts)
+        reported (s);
+    if (! session.isDetected() && ! session.isCleaned())
+        panel = p.quantizes ? Panel::quantize : Panel::clean;       // whose amounts it has set
+    tell (Event::purpose);
+}
+
+const Purpose* Window::purposeNamed (const juce::String& name, std::vector<Purpose>& mine) const
+{
+    mine = preferences.own();
+    for (const auto* all : { &standardPurposes(), const_cast<const std::vector<Purpose>*> (&mine) })
+        for (const Purpose& p : *all)
+            if (name.isNotEmpty() && p.name == name)
+                return &p;
+    return nullptr;
+}
+
+void Window::showOwn()
+{
+    juce::PopupMenu menu, away;
+    const auto weak = juce::WeakReference<Window> (this);
+    const std::vector<Purpose> mine = preferences.own();
+    for (const Purpose& p : mine)
+    {
+        menu.addItem (p.name, isIdle(), p.name == purpose.name, [weak, p] { if (weak != nullptr) weak->choosePurpose (p); });
+        away.addItem (p.name, [weak, p]
+        {
+            if (weak == nullptr)
+                return;
+            weak->preferences.forget (p.name);
+            weak->tell (Event::words, p.name + " is deleted from My own.");
+        });
+    }
+    if (mine.empty())
+        menu.addItem ("Nothing saved yet", false, false, nullptr);
+    menu.addSeparator();
+    menu.addItem ("Save the amounts as they are now...", [weak] { if (weak != nullptr) weak->nameOwn(); });
+    if (! mine.empty())
+        menu.addSubMenu ("Delete", away);
+    menu.setLookAndFeel (&look);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (own).withDeletionCheck (*this));
+}
+
+void Window::nameOwn()
+{
+    open (Panel::purposes);
+    ownName.setVisible (true);
+    ownName.setText ({}, juce::dontSendNotification);
+    ownName.showEditor();
+    repaint();
+}
+
+void Window::saveOwn (const juce::String& name)
+{
+    const auto& all = standardPurposes();
+    if (std::any_of (all.begin(), all.end(), [&name] (const Purpose& p) { return p.name.equalsIgnoreCase (name); }))
+        return tell (Event::words, name + " comes with Tahdistin. Please choose another name.", true);
+    Purpose p;
+    p.name = name;
+    p.quantizes = purpose.name.isEmpty() || purpose.quantizes || session.isQuantized();
+    p.exactly = purpose.exactly;
+    for (const Setting s : { settingTiming, settingLoudness, settingExtreme, settingNoise, settingClicks, settingPeaks })
+        p.amounts.emplace_back (s, session.get (s));
+    if (! preferences.save (p))
+        return tell (Event::words, "The name couldn't be saved. Is the disk full?", true);
+    purpose = p;
+    session.purpose = name;
+    tell (Event::words, "Saved under My own: " + name + ".");
+}
+
+//==============================================================================
+void Window::pressClean()
+{
+    session.clean (! session.isCleanPressed());
+    reported (settingClean);
+    panel = Panel::clean;
+    trace.select ({});
+    tell (session.isCleanPressed() ? Event::cleaned : Event::uncleaned);
+}
+
+void Window::findBeat()
+{
+    panel = Panel::find;
+    if (! isCounted())                          // pressed again it only shows what was found
+        session.detect();
+    tell (Event::found);
+}
+
+void Window::pressQuantize()
+{
+    panel = Panel::quantize;
+    if (session.isQuantized())
+    {
+        session.quantize (false);
+        tell (Event::unquantized);
+    }
+    else if (session.canQuantize() && ! isBusyCounting())
+    {
+        session.quantize (true, purpose.exactly);
+        tell (Event::quantized);
+    }
+    else
+    {
+        quantizeWhenCounted = isBusyCounting();
+        tell (Event::found);
+    }
+    reported (settingOn);
+}
+
+void Window::pickCount (int i)
+{
+    const auto o = session.outcome();
+    if (o == nullptr || i >= (int) o->analysis->readings.size())
+        return;
+    panel = Panel::find;
+    const bool same_ = o->sure && o->reading == i, listens = session.player.isListening();
+    if (same_ && listens)
+    {
+        session.player.stop();
+        return refresh();
+    }
+    if (! same_)
+    {
+        session.chooseReading (i);
+        reported (settingOn);
+    }
+    session.player.click = true;
+    if (! listens)
+        startListening (trace.showsAll() || trace.cursor() >= trace.timeAt (0.0f) ? trace.cursor() : trace.timeAt (0.0f));
+    tell (Event::picked);
+}
+
+void Window::moveBar (int beats)
+{
+    session.moveBar (beats);
+    reported (settingOn);
+    tell (Event::picked);
+}
+
+/** Four taps or more. They say about how fast it is; the take itself says how fast exactly. */
+void Window::tap()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (! taps.empty() && now - taps.back() < 120.0)
+        return;                                 // a key that is held down
+    taps.push_back (now);
+    if (taps.size() < 4)
+        return tell (Event::words, taps.size() == 3 ? "One more tap." : juce::String (4 - (int) taps.size()) + " more taps, in time with your playing.");
+    const double beat = (taps.back() - taps.front()) / (double) (taps.size() - 1);
+    bpm.setText (juce::String (60000.0 / beat, 1), juce::dontSendNotification);
+    tell (Event::words, "About " + juce::String (juce::roundToInt (60000.0 / beat)) + ". Go on tapping to be more exact, or press Quantize.");
+}
+
+void Window::takeTaps()
+{
+    if (taps.empty())
+        return;
+    const std::vector<double> all = std::exchange (taps, {});
+    if (all.size() < 4)
+        return tell (Event::words, "Four taps or more, please, in time with your playing.");
+    const double found = 60000.0 * (double) (all.size() - 1) / (all.back() - all.front());
+    if (found < 30.0 || found > 300.0)
+        return tell (Event::words, "Between 30 and 300 a minute, please.", true);
+    session.setBpm (found, true);
+    panel = Panel::find;
+    reported (settingOn);
+    tell (Event::tempo);
+}
+
+void Window::typeTempo (const juce::String& text)
+{
+    const double typed = text.replaceCharacter (',', '.').getDoubleValue();
+    taps.clear();
+    if (text.trim().isEmpty())
+    {
+        if (session.isDetected())               // cleared: find it again
+        {
+            session.detect();
+            tell (Event::found);
+        }
+        return refresh();
+    }
+    if (typed < 30.0 || typed > 300.0)
+        return tell (Event::words, "Between 30 and 300, please.", true);
+    session.setBpm (typed);
+    reported (settingOn);
+    if (panel != Panel::quantize)
+        panel = Panel::find;
+    tell (Event::tempo);
+}
+
+void Window::takeTyped()
+{
+    if (bpm.isBeingEdited())
+        bpm.hideEditor (false);
+    for (Field* const f : std::initializer_list<Field*> { &noise, &clicks, &peaks, &timing, &loudness, &inBar, &songTempo, &startBar })
+        for (auto* const c : f->getChildren())
+            if (auto* const l = dynamic_cast<juce::Label*> (c); l != nullptr && l->isBeingEdited())
+                l->hideEditor (false);
+}
+
+//==============================================================================
+bool Window::startListening (double from, double to)
+{
+    if (host.isApp())
+    {
+        const juce::String problem = host.openSound (false);
+        session.complain (problem);
+        if (problem.isNotEmpty())
+            return false;
+    }
+    session.player.listen (from, to);
+    return true;
+}
+
 void Window::playOrStop()
 {
     if (session.player.isListening())
         session.player.stop();
-    else if (session.source() != nullptr && ! session.isRecording())
+    else if (isIdle())
     {
-        if (host.isApp())
-        {
-            const juce::String problem = host.openSound (false);
-            session.complain (problem);
-            if (problem.isNotEmpty())
-                return;
-        }
-        const bool chosen = trace.selection().any();
-        session.player.listen (chosen ? session.toHeard (trace.selection().from) : trace.cursor());
+        const Selection s = trace.selection();
+        if (s.any())
+            startListening (session.toHeard (s.from), session.toHeard (s.to));
+        else
+            startListening (trace.cursor() < session.toHeard (session.cuts().length()) - 0.05 ? trace.cursor() : 0.0);
     }
     refresh();
 }
@@ -511,27 +1102,29 @@ void Window::playOrStop()
 void Window::cutOut()
 {
     const Selection s = trace.selection();
+    cutSeconds = (s.to - s.from) / session.source()->audio->sampleRate;
     trace.select ({});                                  // what moves up into its place wasn't selected
     session.remove (s);
+    trace.setCursor (juce::jmax (0.0, session.toHeard (s.from) - 2.0));     // Play then lets one hear how the two sides meet
+    tell (Event::deleted);
 }
 
 void Window::trimEnds()
 {
     trace.select ({});
     if (session.trimEnds())
-        trace.showAll();
-    else
     {
-        sent = session.endsAreUnclear() ? "Can't tell the noise from the playing here. Drag over the part you don't want and press Delete."
-                                        : "Nothing to trim: the take begins and ends with playing.";
-        hint.clear();
-        refresh();
+        trace.showAll();
+        tell (Event::trimmed);
     }
+    else
+        tell (Event::words, session.endsAreUnclear() ? "Can't tell the noise from the playing here. Drag over the part you don't want and press Delete."
+                                                     : "Nothing to trim: it begins and ends with playing.");
 }
 
 void Window::pressRecord()
 {
-    sent.clear();
+    tell (Event::nothing);
     if (session.isRecording() && session.player.recording() != Player::Recording::waiting)
         session.stopRecording();
     else if (! host.isApp())
@@ -558,11 +1151,11 @@ void Window::pressLevel()
             level.setToggleState (false, juce::dontSendNotification);
         session.complain (problem);
     }
-    repaint (34, 24, 110, 56);
-    repaint (hintLine());
+    repaint (leads());
+    repaintLines();
 }
 
-/** The app's level: holds the loudest moment, and notices when the input has gone or was forgotten. */
+/** Holds the loudest moment, and in the app notices when the input has gone or was forgotten. */
 void Window::followLevel()
 {
     const juce::uint32 now = juce::Time::getMillisecondCounter();
@@ -574,30 +1167,32 @@ void Window::followLevel()
         loudestAt = now;
     }
     if (std::abs (std::sqrt (loudest) - std::sqrt (held)) > 0.005f)
-        repaint (34, 24, 110, 56);
+        repaint (leads());
 
-    if (shows && ! recording && ! host.watchesInput())
+    if (recording)
+        levelSince = now;
+    else if (shows && ! host.watchesInput())
     {
         level.setToggleState (false, juce::dontSendNotification);
         if (! session.player.isListening() && now - levelSince > 1000)     // listening needs the sound card for itself
             pressLevel();                               // it is back at once, or says why not
     }
-    else if (recording)
-        levelSince = now;
     else if (shows && now - levelSince > levelLasts)
         pressLevel();
 
     if (const juce::String advice = levelMessage(); advice != shownAdvice)
     {
         shownAdvice = advice;
-        repaint (hintLine());
+        repaintLines();
     }
 }
 
 juce::String Window::levelMessage() const
 {
     if (session.isRecording())
-        return host.isApp() && loudest >= tooLoud ? "Too loud: the recording distorts. Stop, turn the input down on your sound card, and play it again." : juce::String();
+        return loudest < tooLoud ? juce::String()
+             : host.isApp() ? "Too loud: the recording distorts. Stop, turn the input down on your sound card, and play it again."
+                            : "Too loud: what comes into this track distorts. Turn it down before Tahdistin, and play it again.";
     if (! level.getToggleState())
         return {};
     if (loudest < 0.003f)
@@ -617,54 +1212,161 @@ void Window::replaceTake (std::function<void()> go)
         go();
 }
 
-void Window::send()
+//==============================================================================
+/** The finished take as a file of the chosen kind. Empty if it can't be written. */
+juce::File Window::write()
 {
-    const juce::File file = session.writeWav (Session::standardFolder());
-    if (file == juce::File())
-        sent = "The file couldn't be written to " + Session::standardFolder().getFullPathName() + ".";
-    else if (host.toPlaylist && host.toPlaylist (file))
+    const juce::File folder = Session::standardFolder();
+    if (! isMp3 || ! host.isApp())
+        return session.writeWav (folder);
+    const juce::TemporaryFile whole;                        // a WAV that only the encoder reads
+    const juce::File there = session.writeWav (whole.getFile().getSiblingFile (whole.getFile().getFileNameWithoutExtension()));
+    if (there == juce::File() || ! folder.createDirectory())
+        return {};
+    const juce::File out = folder.getNonexistentChildFile (there.getFileNameWithoutExtension(), ".mp3", false);
+    const bool written = writeMp3 (there, out).isEmpty();
+    there.getParentDirectory().deleteRecursively();
+    return written ? out : juce::File();
+}
+
+void Window::save()
+{
+    panel = Panel::save;
+    if (host.isApp() && isSaved() && file.existsAsFile())
+        return tell (Event::saved, "It is saved already, in Documents, in the folder Tahdistin.");
+    const juce::File written = write();
+    if (written == juce::File())
+        return tell (Event::words, "The file couldn't be written to " + Session::standardFolder().getFullPathName() + ". Is the disk full?", true);
+    file = written;
+    juce::String text;
+    if (host.toPlaylist && host.toPlaylist (file))
     {
-        session.set (settingWithSong, 0.0f);            // or it would be heard twice
-        if (onSetting)
-            onSetting (settingWithSong);
-        sent = "On the Playlist, starting on a bar line. Play with song is off now, so you don't hear it twice.";
+        const bool played_ = session.isOn (settingWithSong);
+        session.stopPlayingWithSong();                      // or it would be heard twice
+        reported (settingWithSong);
+        text = "Sent to the Playlist, at bar " + juce::String (session.startBar()) + "." + (played_ ? " Play with song is off for this take." : "");
     }
-    else
-        sent = "Saved as " + file.getFullPathName();
-    hint.clear();
+    session.catchUp();
+    savedEdition = session.edition();
+    tell (Event::saved, text);
+}
+
+/** The other kind of what is saved already is written beside it. */
+void Window::saveAs (bool asMp3)
+{
+    isMp3 = asMp3;
+    preferences.set ("mp3", asMp3);
+    if (host.isApp() && isSaved() && file.existsAsFile() && file.hasFileExtension ("mp3") != asMp3)
+    {
+        const juce::File other = file.withFileExtension (asMp3 ? "mp3" : "wav");
+        if (! other.existsAsFile())
+        {
+            if (const juce::String problem = asMp3 ? writeMp3 (file, other) : "not an MP3"; problem.isNotEmpty())
+            {
+                if (const juce::File again = asMp3 ? juce::File() : write(); again != juce::File())
+                    file = again;
+                else
+                    return tell (Event::words, asMp3 ? "The MP3 couldn't be written (" + problem + "). The WAV is there." : juce::String ("The file couldn't be written."), true);
+            }
+            else
+                file = other;
+        }
+        else
+            file = other;
+        savedEdition = session.edition();
+        return tell (Event::saved, asMp3 ? "Saved as MP3 too, beside the WAV." : "Saved as WAV too, beside the MP3.");
+    }
     refresh();
 }
 
+//==============================================================================
+void Window::fitInto (juce::Rectangle<float> area)
+{
+    fit = juce::jlimit (0.6f, 1.0f, juce::jmin (area.getWidth() / width, area.getHeight() / height));
+}
+
+float Window::getDesktopScaleFactor() const { return fit * juce::Component::getDesktopScaleFactor(); }
+
+//==============================================================================
 bool Window::key (const juce::KeyPress& k)
 {
     const bool app = host.isApp();
+    const auto is = [&k] (juce::juce_wchar c) { return ! k.getModifiers().isAnyModifierKeyDown() && juce::CharacterFunctions::toLowerCase (k.getTextCharacter() != 0 ? k.getTextCharacter() : (juce::juce_wchar) k.getKeyCode()) == c; };
+    const auto with = [&k] (int code, int mods) { return k == juce::KeyPress (code, mods, 0); };
+    const auto press = [] (juce::Button& b) { if (b.isEnabled() && b.onClick) b.onClick(); };
+    constexpr int ctrl = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
     if (session.isRecording())
     {
-        if (app && k == juce::KeyPress::spaceKey)
-            pressRecord();
-        return app;                             // R once more is one that is held down, and must not end what it began
+        if (k == juce::KeyPress::escapeKey && cancel.isVisible())
+            press (cancel);
+        else if (app && k == juce::KeyPress::spaceKey)
+        {
+            pressed = nullptr;                  // another key than the one that began it, so no double press
+            press (record);
+            pressed = nullptr;
+        }
+        else
+            return app;                         // R once more is one that is held down, and must not end what it began
+        return true;
     }
-    if (app && k == juce::KeyPress ('r'))
-        pressRecord();
-    else if (app && k == juce::KeyPress ('o', juce::ModifierKeys::commandModifier, 0))
-        choose();
-    else if (app && k == juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0))
+    if (with ('z', ctrl))
+        press (undo);
+    else if (with ('y', ctrl) || with ('z', ctrl | shift))
+        press (redo);
+    else if (with ('a', ctrl))
     {
-        if (toPlaylist.isEnabled())
-            send();
+        if (isIdle() && session.isShown())
+            trace.select ({ 0, session.cuts().length() });
     }
+    else if (app && with ('o', ctrl))
+        press (load);
+    else if (app && with ('s', ctrl))
+        press (send);
+    else if (app && is ('r'))
+        press (record);
     else if (k == juce::KeyPress::spaceKey)
-        playOrStop();
-    else if ((k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) && remove.isEnabled())
-        cutOut();
-    else if (k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0))
-        session.undo();
-    else if (k == juce::KeyPress ('y', juce::ModifierKeys::commandModifier, 0) || k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0))
-        session.redo();
-    else if (k == juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0) && session.isShown())
-        trace.select ({ 0, session.cuts().length() });
+    {
+        // Nobody double-clicks a key: a short listen can be ended at once. Only a key that is held down repeats faster.
+        if (juce::Time::getMillisecondCounter() - pressedAt > 150)
+            pressed = nullptr;
+        press (play);
+    }
+    else if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+    {
+        if (! selectionBar.isVisible())
+            return false;
+        press (remove);
+    }
     else if (k == juce::KeyPress::escapeKey)
         trace.select ({});
+    else if (is ('c'))
+        press (clean);
+    else if (is ('f'))
+        press (find);
+    else if (is ('q'))
+        press (quantize);
+    else if (is ('t'))
+        press (tapButton);
+    else if (is ('e'))
+        press (trim);
+    else if (is ('m'))
+        press (metronome);
+    else if (is ('b'))
+        press (session.compares() ? after : before);
+    else if (k.getTextCharacter() == '[')
+        press (earlier);
+    else if (k.getTextCharacter() == ']')
+        press (later);
+    else if (k.getTextCharacter() == '+' || k.getTextCharacter() == '=')
+        press (closer);
+    else if (k.getTextCharacter() == '-')
+        press (wider);
+    else if (const int n = (int) k.getTextCharacter() - '1'; n >= 0 && n < (int) counts.size() && ! k.getModifiers().isCommandDown())
+    {
+        if (! counts[(size_t) n].isEnabled())
+            return false;
+        press (counts[(size_t) n]);
+    }
     else
         return false;
     return true;
@@ -674,13 +1376,8 @@ bool Window::key (const juce::KeyPress& k)
 void Window::explain (juce::Component* under)
 {
     juce::String text;
-    if (under != &trace)                        // there the line says how the take is doing
-        for (auto* c = under; c != nullptr && c != this && text.isEmpty(); c = c->getParentComponent())
-            text = c->getHelpText();
-    if (under != nullptr && under == answers)   // it was pressed, and now the line says what came of it
-        text.clear();
-    else if (text.isNotEmpty())
-        answers = nullptr;
+    for (auto* c = under; c != nullptr && c != this && text.isEmpty(); c = c->getParentComponent())
+        text = c->getHelpText();
     if (hint != text)
     {
         hint = text;
@@ -693,25 +1390,27 @@ void Window::mouseExit (const juce::MouseEvent&) { explain (nullptr); }
 
 void Window::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.eventComponent != &toPlaylist)
-        sent.clear();
+    bool typing = false;
+    for (auto* c = e.eventComponent; c != nullptr; c = c->getParentComponent())
+        typing = typing || dynamic_cast<juce::TextEditor*> (c) != nullptr;
+    if (! typing)
+        takeTyped();
     dragsOut = false;
     if (! e.mods.isPopupMenu() || ! host.menu)
         return;
-    for (const auto& [c, setting] : std::initializer_list<std::pair<juce::Component*, Setting>> { { &on, settingOn }, { &timing, settingTiming }, { &loudness, settingLoudness }, { &extreme, settingExtreme },
-             { &noise, settingNoise }, { &clicks, settingClicks }, { &peaks, settingPeaks }, { &withSong, settingWithSong } })
+    for (const auto& [c, setting] : std::initializer_list<std::pair<juce::Component*, Setting>> { { &quantize, settingOn }, { &timing, settingTiming }, { &loudness, settingLoudness }, { &feel, settingExtreme }, { &grid, settingExtreme },
+             { &clean, settingClean }, { &noise, settingNoise }, { &clicks, settingClicks }, { &peaks, settingPeaks }, { &withSong, settingWithSong } })
         if (e.eventComponent == c || c->isParentOf (e.eventComponent))
             host.menu (setting, *this);
 }
 
 void Window::mouseDrag (const juce::MouseEvent& e)
 {
-    if (e.eventComponent != &toPlaylist || dragsOut || ! toPlaylist.isEnabled() || e.getDistanceFromDragStart() < 12)
+    if (e.eventComponent != &send || dragsOut || ! send.isEnabled() || e.getDistanceFromDragStart() < 12)
         return;
     dragsOut = true;
-    const juce::File file = session.writeWav (Session::standardFolder());
-    if (file != juce::File())
-        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, &toPlaylist);
+    if (const juce::File out = write(); out != juce::File())
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ out.getFullPathName() }, false, &send);
 }
 
 void Window::setDropping (bool now)
@@ -722,7 +1421,7 @@ void Window::setDropping (bool now)
 
 void Window::choose()
 {
-    dialog.show (*this, "Load a recording", Session::extensions(), [this] (const juce::File& file) { replaceTake ([this, file] { session.load (file); }); });
+    dialog.show (*this, "Load a recording", Session::extensions(), [this] (const juce::File& chosen) { replaceTake ([this, chosen] { session.load (chosen); }); });
 }
 
 bool Window::isInterestedInFileDrag (const juce::StringArray& files)
@@ -733,11 +1432,11 @@ bool Window::isInterestedInFileDrag (const juce::StringArray& files)
 void Window::filesDropped (const juce::StringArray& files, int, int)
 {
     setDropping (false);
-    const juce::File file (files[0]);
-    if (juce::WildcardFileFilter (Session::extensions(), {}, {}).isFileSuitable (file))
-        replaceTake ([this, file] { session.load (file); });
+    const juce::File dropped (files[0]);
+    if (juce::WildcardFileFilter (Session::extensions(), {}, {}).isFileSuitable (dropped))
+        replaceTake ([this, dropped] { session.load (dropped); });
     else
-        session.complain (Session::unreadable (file.getFileName()));
+        session.complain (Session::unreadable (dropped.getFileName()));
 }
 
 } // namespace julienne::tahdistin

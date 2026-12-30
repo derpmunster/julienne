@@ -226,7 +226,16 @@ struct Run
 
     tahdistin::Session& session() { return host.session; }
     bool settle() { return until ([this] { return ! session().isWorking() && ! session().isRecording(); }) && (pump (30), true); }
-    void press (int key, bool ctrl = false) { window.key (juce::KeyPress (key, ctrl ? juce::ModifierKeys::commandModifier : juce::ModifierKeys(), 0)); }
+    /** The same key twice within half a second is a slip of the finger, and nothing happens. So it is only pressed after that. */
+    void press (int key, bool ctrl = false)
+    {
+        const juce::uint32 now = juce::Time::getMillisecondCounter();
+        if (key == lastKey && now - pressedAt < 520)
+            pump ((int) (520 - (now - pressedAt)));
+        lastKey = key;
+        pressedAt = juce::Time::getMillisecondCounter();
+        window.key (juce::KeyPress (key, ctrl ? juce::ModifierKeys::commandModifier : juce::ModifierKeys(), 0));
+    }
     /** Seconds by the made-up clock. */
     void record (double seconds)
     {
@@ -239,6 +248,8 @@ struct Run
     MadeUpCards* cards;
     Host host;
     tahdistin::Window window;
+    int lastKey = 0;
+    juce::uint32 pressedAt = 0;
     int asked = 0, answer;                                      // below 0: leaves the question open
 };
 

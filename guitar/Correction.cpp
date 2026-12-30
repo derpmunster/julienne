@@ -18,6 +18,8 @@ constexpr double farthest = 0.050;          // seconds. What is farther off was 
 constexpr double rivals = 0.6;              // a place with two strums that are this equal belongs to neither
 constexpr double placeWorth = 0.7;          // how much clearer the strums must get for one more place in the beat
 constexpr double usualSpread = 0.015;       // seconds, what to expect from a player before anything is known
+constexpr double astray = 0.035;            // seconds, how far off a strum without a clear place usually is
+constexpr double unusual = 1.5;             // how much less likely a place is that this player hardly uses, as a logarithm
 constexpr double ownFeel = 0.005;           // seconds, how much the same place differs from beat to beat of the bar
 
 double middleOf (std::vector<double> values)
@@ -38,6 +40,7 @@ double bell (double x, double spread) noexcept
 struct Tempo
 {
     std::vector<double> beats;
+    std::vector<Reading::Pause> pauses {};
 
     double beatAt (double seconds) const noexcept
     {
@@ -51,7 +54,17 @@ struct Tempo
         return beats[i] + (beat - (double) i) * (beats[i + 1] - beats[i]);
     }
 
-    double length() const noexcept { return (beats.back() - beats.front()) / (double) (beats.size() - 1); }
+    double length() const noexcept { return pauses.empty() ? (beats.back() - beats.front()) / (double) (beats.size() - 1) : 60.0 / Reading { beats, 4, 0, true, false, pauses }.bpm(); }
+
+    /** How much of the time up to this beat (from 0) was nothing but waiting for the next attempt. */
+    double waited (double beat) const noexcept
+    {
+        double sum = 0.0;
+        for (const Reading::Pause& p : pauses)
+            if (beat > p.to - 1)
+                sum += beats[(size_t) p.to] - beats[(size_t) p.from] - (p.to - p.from) * length();
+        return sum;
+    }
 };
 
 /** How the player divides a beat, and which strum belongs where. */
@@ -373,7 +386,7 @@ double measureTempo (const Take& take, const Fit& fit, const Tempo& tempo)
                 continue;
             const int place = inBar (fit.slot[i], fit.parts);
             const double beat = (fit.slot[i] - place) / fit.parts + fit.written[(size_t) place];
-            const double seconds = take.strums[i].seconds - fit.lateInBar[(size_t) inBar (fit.slot[i], slots)];
+            const double seconds = take.strums[i].seconds - fit.lateInBar[(size_t) inBar (fit.slot[i], slots)] - tempo.waited (beat + take.firstBar);
             const double wild = round == 0 ? 0.0 : (seconds - start - beat * length) / 0.05;
             const double weight = 1.0 / (1.0 + wild * wild);
             w += weight;
@@ -489,7 +502,7 @@ double placeStrums (Take& take, Fit& fit, Tempo& tempo, bool halfIsEmpty)
 }
 
 /** Every strum onto the strict grid, also those without a clear place. */
-void findGrid (const Take& take, const Fit& fit, double beat, Correction& out)
+void findGrid (const Take& take, const Fit& fit, double beat, int grid, bool asBefore, Correction& out)
 {
     // Any place that such a player could have meant, not only those that come back.
     std::vector<double> written = fit.written;
@@ -497,13 +510,21 @@ void findGrid (const Take& take, const Fit& fit, double beat, Correction& out)
     for (const double w : triplets ? std::vector<double> { 1.0 / 3.0, 2.0 / 3.0 } : std::vector<double> { 0.25, 0.5, 0.75 })
         if (std::none_of (written.begin(), written.end(), [w] (double x) { return std::abs (x - w) < 0.01; }))
             written.push_back (w);
+    if (grid > 0)
+    {
+        written.clear();
+        for (int k = 0; k < grid; ++k)
+            written.push_back ((double) k / grid);
+    }
     written.push_back (1.0);
+
+    const auto used = [&] (double w) { return w == 1.0 || std::any_of (fit.written.begin(), fit.written.end(), [w] (double x) { return std::abs (x - w) < 0.01; }); };
 
     const size_t strums = take.at.size();
     std::vector<double> taken;                  // beats
     std::vector<char> placed (strums, 0);
     for (size_t i = 0; i < strums; ++i)
-        if (out.moves[i].place >= 0)
+        if (out.moves[i].place >= 0 && (grid == 0 || std::any_of (written.begin(), written.end(), [&] (double w) { return std::abs (w - fit.written[(size_t) inBar (fit.slot[i], fit.parts)]) < 0.01; })))
         {
             const int place = inBar (fit.slot[i], fit.parts);
             taken.push_back ((fit.slot[i] - place) / fit.parts + fit.written[(size_t) place]);
@@ -521,10 +542,19 @@ void findGrid (const Take& take, const Fit& fit, double beat, Correction& out)
     {
         // Where it is after the usual correction, since that has the tempo straightened out.
         const double at = (out.moves[i].to - out.firstBar) / beat, whole = std::floor (at);
-        double nearest = 1.0e9;
+        // Between a place that this player uses all the time and one that hardly ever comes, a strum in the middle was meant
+        // for the first: an early eighth among eighths, not a lone sixteenth. A strum close to a rare place stays there.
+        double nearest = 1.0e9, least = 1.0e9;
         for (const double w : written)
-            if (std::abs (whole + w - at) < std::abs (nearest - at))
+        {
+            const double off = (whole + w - at) * beat / astray;
+            const double cost = 0.5 * off * off + (asBefore || used (w) ? 0.0 : unusual);
+            if (cost < least)
+            {
+                least = cost;
                 nearest = whole + w;
+            }
+        }
         // Two sounds can't be in one place. The softer one, a scratch or a flam, stays with the strum next to it.
         // So does what is much softer than a strum right next to it.
         const double grid = out.firstBar + nearest * beat;
@@ -578,11 +608,11 @@ void findEvenLoudness (const AudioData& audio, const Take& take, Correction& out
 
 } // namespace
 
-Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm, bool asBefore)
+Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm, bool asBefore, int grid)
 {
     if (reading.isShort)
     {
-        Correction out = correctShort (strums, reading, songBpm);
+        Correction out = correctShort (strums, reading, songBpm, grid);
         if (! out.moves.empty())
         {
             out.clear = true;
@@ -602,7 +632,7 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
     take.strums = strums;
     take.beatsInBar = std::max (1, reading.beatsInBar);
     take.firstBar = reading.firstBar;
-    Tempo tempo { reading.beats };
+    Tempo tempo { reading.beats, reading.pauses };
     Fit fit;
     constexpr double enough = 0.6;
     out.clear = placeStrums (take, fit, tempo, false) >= enough;
@@ -610,12 +640,12 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
         return out;
     if (! out.clear)
     {
-        tempo = { reading.beats };
+        tempo = { reading.beats, reading.pauses };
         out.clear = placeStrums (take, fit, tempo, true) >= enough;
     }
     if (! out.clear)                            // the few places that there are would be chance
     {
-        tempo = { reading.beats };
+        tempo = { reading.beats, reading.pauses };
         take.count (tempo);
         std::fill (fit.belongs.begin(), fit.belongs.end(), 0.0);
     }
@@ -684,7 +714,7 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
         m.to = m.from + (1.0 - part) * (a->to - a->from) + part * (b->to - b->from);
     }
 
-    findGrid (take, fit, beat, out);
+    findGrid (take, fit, beat, grid, asBefore, out);
 
     // Nothing may overtake, and nothing starts before the recording does.
     constexpr double least = 0.03;
@@ -699,6 +729,34 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
     correctLoudness (audio, take, out);
     findEvenLoudness (audio, take, out);
     return out;
+}
+
+void leaveAsPlayed (Correction& c, const std::vector<std::pair<double, double>>& parts)
+{
+    for (const auto& [from, to] : parts)
+    {
+        const Move* first = nullptr;
+        Move* last = nullptr;
+        for (Move& m : c.moves)
+        {
+            if (m.from < from || m.from >= to)
+                continue;
+            if (first == nullptr)
+                first = &m;
+            m.to = m.from + first->to - first->from;
+            m.grid = m.from + first->grid - first->from;
+            m.gain = m.gridGain = 0.0;
+            last = &m;
+        }
+        // Nothing may overtake.
+        if (last != nullptr)
+            for (Move* m = last + 1; m < c.moves.data() + c.moves.size(); ++m)
+            {
+                const double gap = std::min (0.03, m->from - (m - 1)->from);
+                m->to = std::max (m->to, (m - 1)->to + gap);
+                m->grid = std::max (m->grid, (m - 1)->grid + gap);
+            }
+    }
 }
 
 } // namespace julienne::guitar

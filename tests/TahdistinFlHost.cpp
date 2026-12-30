@@ -147,7 +147,7 @@ void testWindow (Host& host, const char* picture)
     c.lpfnWndProc = DefWindowProcW;
     c.lpszClassName = L"FL";
     RegisterClassW (&c);
-    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 980, 612, nullptr, nullptr, nullptr, nullptr);
+    HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 1100, 764, nullptr, nullptr, nullptr, nullptr);
     plug->Dispatcher (FPD_ShowEditor, 0, (intptr_t) parent);
     pump (300);
     plug->Dispatcher (FPD_ShowEditor, 0, 0);
@@ -156,8 +156,11 @@ void testWindow (Host& host, const char* picture)
     const HWND window = plug->EditorHandle;
     RECT r {};
     GetClientRect (window, &r);
-    check (IsWindow (window) && GetParent (window) == parent && r.right >= 980 && r.bottom >= 612, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
-    const double scale = r.right / 980.0;
+    check (IsWindow (window) && GetParent (window) == parent && r.right >= 660 && std::abs (r.bottom * 1100.0 / r.right - 764.0) < 3.0, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
+    RECT free {};
+    SystemParametersInfoW (SPI_GETWORKAREA, 0, &free, 0);
+    check (r.bottom <= free.bottom - free.top && r.right <= free.right - free.left, "and fits the screen, which has %ld x %ld", free.right - free.left, free.bottom - free.top);
+    const double scale = r.right / 1100.0;
     auto click = [&] (int x, int y)
     {
         POINT p { (int) (x * scale), (int) (y * scale) };
@@ -179,12 +182,12 @@ void testWindow (Host& host, const char* picture)
         pump (200);
     };
     host.params.clear();
-    click (421, 464);
+    click (683, 472);
     check (host.params.count (0) == 0 && plug->ProcessParam (0, 0, REC_GetValue) == 0, "there is nothing to quantize before the beat is known");
-    click (89, 513);                                // Detect
+    click (417, 472);                               // Find the beat
     finish();
-    check (plug->ProcessParam (0, 0, REC_GetValue) == 0, "Detect moves nothing");
-    click (421, 464);
+    check (plug->ProcessParam (0, 0, REC_GetValue) == 0, "Find the beat moves nothing");
+    click (683, 472);
     check (host.params[0] == 65536 && host.hint == "Quantize: On", "Quantize is a click, and FL hears of it (%s)", host.hint.c_str());
     finish();
     plug->Dispatcher (FPD_SetPlaying, 0, 1);
@@ -195,7 +198,7 @@ void testWindow (Host& host, const char* picture)
     if (picture != nullptr)
         savePicture (window, picture);
 
-    click (873, 49);
+    click (949, 472);
     std::error_code e;
     check (! host.clip.empty() && std::filesystem::file_size (host.clip, e) > 100000, "the take goes to the Playlist: %s", host.clip.c_str());
     check (host.params[7] == 0, "and no longer plays from the mixer track");
@@ -245,7 +248,7 @@ int main (int argc, char** argv)
     plug = create (&host, 42);
     std::puts ("Creating");
     check (plug != nullptr && plug->HostTag == 42 && std::strcmp (plug->Info->LongName, "Tahdistin") == 0 && (plug->Info->Flags & FPF_Generator) == 0
-               && (plug->Info->Flags & FPF_NewVoiceParams) && (plug->Info->Flags & FPF_CantSmartDisable) && plug->Info->NumParams == 8, "an effect called Tahdistin");
+               && (plug->Info->Flags & FPF_NewVoiceParams) && (plug->Info->Flags & FPF_CantSmartDisable) && plug->Info->NumParams == 9, "an effect called Tahdistin");
     TTimeSigInfo signature { 16, 4, 96 };
     plug->Dispatcher (FPD_SetTimeSig, 0, (intptr_t) &signature);
     plug->Dispatcher (FPD_SetSampleRate, 0, (intptr_t) rate);
@@ -301,7 +304,7 @@ int main (int argc, char** argv)
     check (host.hint == "Quantize: Off" && nameOf (FPN_ParamValue, 0, 65536) == "On", "Quantize is a switch");
     plug->ProcessParam (0, 65536, REC_UpdateValue);
     pump (200);
-    check (nameOf (FPN_Param, 8).empty() && plug->ProcessParam (8, 1, REC_UpdateValue) == 0, "nothing beyond the last one");
+    check (nameOf (FPN_Param, 9).empty() && plug->ProcessParam (9, 1, REC_UpdateValue) == 0, "nothing beyond the last one");
 
     std::puts ("Projects");
     Project project;
@@ -339,12 +342,12 @@ int main (int argc, char** argv)
         c.lpfnWndProc = DefWindowProcW;
         c.lpszClassName = L"FL";
         RegisterClassW (&c);
-        HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 980, 612, nullptr, nullptr, nullptr, nullptr);
+        HWND parent = CreateWindowW (L"FL", L"FL", WS_POPUP | WS_VISIBLE, 0, 0, 1100, 764, nullptr, nullptr, nullptr, nullptr);
         plug->Dispatcher (FPD_ShowEditor, 0, (intptr_t) parent);
         pump (300);
         RECT r {};
         GetClientRect (plug->EditorHandle, &r);
-        const double scale = r.right / 980.0;
+        const double scale = r.right / 1100.0;
         auto press = [&] (int x, int y)
         {
             POINT p { (int) (x * scale), (int) (y * scale) };
@@ -357,7 +360,7 @@ int main (int argc, char** argv)
             SendMessageW (plug->EditorHandle, WM_LBUTTONUP, 0, at);
             pump (50);
         };
-        press (550, 49);                            // Record
+        press (586, 42);                            // Record
         host.beat = 8.0;
         plug->Dispatcher (FPD_SetPlaying, 0, 1);
         run (host, &made.audio, firstBar, 14.0, true, 110.0, true);
@@ -371,11 +374,12 @@ int main (int argc, char** argv)
 
         // FL's Stop also ends what plays from the window, and nothing of it begins again by itself.
         auto heard = [&] (bool playing) { return peak (run (host, nullptr, 0.0, 1.5, playing, 110.0)); };
-        press (860, 464);                           // Play with song off
+        press (712, 739);                           // Play with song off
         for (const bool song : { true, false })
         {
             plug->Dispatcher (FPD_SetPlaying, 0, song);
-            press (66, 395);                        // Play
+            pump (520);                             // so soon after the last press it would be a double-click
+            press (74, 410);                        // Play
             const float before = heard (song);
             plug->Dispatcher (FPD_SetPlaying, 0, 0);
             run (host, nullptr, 0.0, 0.05, false, 110.0);
@@ -385,7 +389,7 @@ int main (int argc, char** argv)
             plug->Dispatcher (FPD_SetPlaying, 0, 0);
             check (before > 0.05f && after <= 0.0f && again <= 0.0f, "FL's Stop ends listening %s (peak %.2f, then %.2f and %.2f)", song ? "beside the song" : "while the song stands still", before, after, again);
         }
-        press (860, 464);
+        press (712, 739);
         plug->Dispatcher (FPD_ShowEditor, 0, 0);
         DestroyWindow (parent);
     }
