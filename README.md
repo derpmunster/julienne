@@ -41,25 +41,25 @@ The loop is saved inside the project, so it never goes missing.
 
 Takes in whole guitar takes, cuts and cleans them, and brings strums onto the beat. A take stays as it came in until you change it. It is a Windows app of its own and an effect for FL Studio, and both do the same with a take. The name is Finnish for pacemaker, and so is its look.
 
-![The window: the take as an ECG on paper whose squares are the beats, and below it the tempo, pacing, cleaning and the song](docs/tahdistin-window.png)
+![The window: the take as an ECG on paper whose squares are the beats, and below it four big buttons: Clean, Find the beat, Quantize, Send to Playlist](docs/tahdistin-window.png)
 
 The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/), and how to use it is in its [user's guide](docs/Tahdistin%20Users%20Guide.pdf). In short:
 
 | Where | What it does |
 | --- | --- |
-| Record, Load | A take from the mixer track, together with the song, or from a file of up to ten minutes, phone recordings (M4A) too |
-| The paper | Drag to select, jumping to the beats. Delete, Silence, Fade, Keep only this. The recording never changes, and everything can be undone |
-| Trim ends | One click cuts off the empty start before the first note and the leftover tail after the last one, through hum and hiss too |
-| Rate | Detect finds the tempo and the bars, or type the tempo. Other ways to count, beats in a bar, and where beat 1 is |
-| Pacing | Quantize moves the strums, and a second press takes it back. Timing and Loudness bring them to where and how loud you usually play them. Extreme puts them exactly on the grid |
-| Cleaning | Noise (hiss, static, hum), Clicks, and Peaks |
-| Song | The take plays in its place in the song, or goes to the Playlist as a WAV |
+| Load, Record | A file of up to ten minutes, phone recordings (M4A) too, or a take from the mixer track together with the song |
+| What is this recording for? | Just clean it, Keep my feel, Sit with the drums, or Tight to the grid. It only sets where the amounts start. Same as last take does it all in one press, and My own keeps your amounts by name |
+| The paper | Drag to select, jumping to the beats. Delete, Silence, Fade, Keep only this, Leave as played. The recording never changes, and everything can be undone |
+| Clean | Takes away noise (hiss, static, hum), crackle and loud spikes, and cuts the empty ends. Trim ends does only the last of these |
+| Find the beat | Finds the tempo and the bars. Or type the tempo, or tap it. Press a count to hear it with the metronome |
+| Quantize | Moves the strums to where you usually play them, or exactly onto the grid, as far as you want. A second press takes it back |
+| Save, Send to Playlist | The finished take as a WAV or an MP3 from the app, or as an audio clip in FL Studio, where it can also play in its place in the song |
 
 How well it hears strums and beats is measured in [guitar/README.md](guitar/README.md). It doesn't correct live playing.
 
-The app needs no FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV. One Setup file has both, and asks whether to install the app, the plugin, or both. For now that is the one in the dev build; the one on the page is 0.1.1, which has the plugin alone.
+The app needs no FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV or an MP3. One Setup file has both, and asks whether to install the app, the plugin, or both. For now that is the one in the dev build; the one on the page is 0.1.1, which has the plugin alone.
 
-![The app's window: the same, with the sound card, the input level and the song's tempo instead of the Playlist](docs/tahdistin-app-window.png)
+![The app's window: the same, with Save, the sound card and the input level instead of the Playlist and the song](docs/tahdistin-app-window.png)
 
 ## Build and test
 
