@@ -1317,7 +1317,12 @@ bool Window::key (const juce::KeyPress& k)
     else if (app && is ('r'))
         press (record);
     else if (k == juce::KeyPress::spaceKey)
+    {
+        // Nobody double-clicks a key: a short listen can be ended at once. Only a key that is held down repeats faster.
+        if (juce::Time::getMillisecondCounter() - pressedAt > 150)
+            pressed = nullptr;
         press (play);
+    }
     else if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
     {
         if (! selectionBar.isVisible())

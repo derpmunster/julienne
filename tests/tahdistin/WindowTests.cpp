@@ -681,6 +681,12 @@ template <typename Take> void testThePlugin (const Take& made, const juce::File&
     check (type (']') && (settle(), std::abs (session.pulse().line - lineBefore) > 0.1), "]");
     check (type ('[') && (settle(), std::abs (session.pulse().line - lineBefore) < 0.05), "[");
     check (type ('2') && (settle(), session.outcome()->reading == 1 && session.player.isListening()) && type ('1') && (settle(), session.outcome()->reading == 0) && type ('1') && ! session.player.isListening(), "1 and 2");
+    const auto space = [&] { return window.key (juce::KeyPress (juce::KeyPress::spaceKey)); };
+    const bool begins = space() && session.player.isListening();
+    space();
+    check (begins && session.player.isListening(), "a space bar that is held down doesn't stop what it began");
+    pump (200);
+    check (space() && ! session.player.isListening(), "but a quick second press does");
     check (! type ('r') && ! session.isRecording(), "R belongs to FL Studio");
     check (type ('q') && ! window.key (juce::KeyPress ('x', {}, 'x')), "and so does all that means nothing here");
     settle();
