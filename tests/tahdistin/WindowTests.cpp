@@ -274,6 +274,9 @@ int main()
     check (! mouse.find ("play").isEnabled() && ! mouse.find ("send").isEnabled() && ! mouse.find ("delete").isEnabled(), "nothing to press but Load and Record");
     const double idle = restingLoad (empty + 1.0) - empty;
     check (idle < 1.0, "and nothing to do (%.1f%% of a core more than an empty window's %.1f)", idle, empty);
+    check (window.isInterestedInFileDrag ({ "/somewhere/notes.txt" }), "any file can be dropped");
+    window.filesDropped ({ "/somewhere/notes.txt" }, 100, 100);
+    check (window.message().startsWith ("notes.txt can't be read") && ! session.isLoading(), "and one that is no sound gets an answer: %s", window.message().toRawUTF8());
     window.filesDropped ({ file.getFullPathName() }, 100, 100);
     settle();
     check (session.outcome() != nullptr && ! session.isDetected() && mouse.find ("send").isEnabled() && ! mouse.find ("quantize").isEnabled(), "a dropped take is there as it came in");

@@ -107,7 +107,7 @@ The adjusting column of the gate is the same measurement on that set: `--adjusti
 | Loosened, song tempo given | 15 | 27 |
 | Solos (35), no tempo given | 9 | 14 |
 
-In `--gate` it is sure about 24 takes, and all 24 are right at once. With other starting points (`--seed 1` to `3`) 28 or 29 are right at once and 33 with a click; one take that it was sure about needed the click. In the adjusting set 133 of 146 are right at once and 144 with a click; it is sure about 119, and 115 of these are right.
+In `--gate` it is sure about 23 takes, and all 23 are right at once. With other starting points (`--seed 1` to `3`) 28 or 29 are right at once and 33 with a click; one take that it was sure about needed the click. In the adjusting set 134 of 146 are right at once and 144 with a click; it is sure about 121, and 116 of these are right.
 
 How it works:
 

@@ -53,12 +53,15 @@ struct Correction
     double firstBar = 0.0;          // seconds: a bar of the corrected take begins here, and all others whole bars away
     double beatsInBar = 4.0;
     std::vector<Place> places;
-    std::vector<Move> moves;        // one for every strum, in time order. Empty when the take is not understood
+    std::vector<Move> moves;        // one for every strum, in time order. Empty when there is nothing to count
+    bool clear = false;             // the strums keep to this count. Otherwise only a person can say that it is right
     bool loudness = false;          // false: the bars are too different to tell what is too loud, so every gain is 0. gridGain is always there
 };
 
 /** songBpm = the tempo that the take has to fit, 0 for its own. Whether to trust a reading that isn't sure is up to
-    whoever asks; a click on it is a yes. */
-Correction findCorrection (const AudioData&, const std::vector<Strum>&, const Reading&, double songBpm = 0.0);
+    whoever asks; a click on it is a yes. So there is an answer to every count, also to one that the strums don't keep to:
+    then they stay where they are between the beats, and only the tempo gets even.
+    asBefore: no answer to such a count, as up to 0.3.1, for projects from then. */
+Correction findCorrection (const AudioData&, const std::vector<Strum>&, const Reading&, double songBpm = 0.0, bool asBefore = false);
 
 } // namespace julienne::guitar

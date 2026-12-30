@@ -66,6 +66,9 @@ public:
 
     //==============================================================================
     void load (const juce::File&);
+    /** What load can read: "*.wav;*.mp3" and so on. */
+    static juce::String extensions();
+    static juce::String unreadable (const juce::String& fileName);
     bool isLoading() const noexcept { return loading; }
     /** From the track, together with the song or right now. A second call with `now` doesn't wait for the song any longer. */
     void record (bool now);
@@ -98,6 +101,8 @@ public:
     void fadeOut (Selection);
     /** Cuts off what is empty before the first sound and after the last one has rung out. False if nothing is. */
     bool trimEnds();
+    /** When it was false: there may be something, but its noise is too loud to be told from the playing. */
+    bool endsAreUnclear() const noexcept { return unclearEnds; }
     /** Only noise is to be heard there. An empty one: find it yourself again. */
     void learnNoise (Selection);
     bool knowsNoise() const noexcept { return now.silence.known(); }
@@ -192,6 +197,7 @@ private:
         int reading = 0, beatsInBar = 0, barLater = 0;
         bool listens = false, confirmed = false;
         bool evenBars = false;                      // up to 0.2.0 a take that wasn't paced lay on even bars all the same
+        bool countedBefore = false;                 // up to 0.3.1 a count that the strums don't keep to moved nothing
         double startBeat = 0.0;
         bool placedByHand = false;
         std::shared_ptr<const Analysis> known;      // only if it is about exactly these cuts
@@ -224,7 +230,7 @@ private:
     std::atomic<bool> settingsChanged { false };
     std::atomic<double> hostBpm { 0.0 }, hostBeatsInBar { 4.0 };
 
-    bool loading = false, recording = false, compare = false;
+    bool loading = false, recording = false, compare = false, unclearEnds = false;
     std::vector<float> incoming;
     double incomingRate = 44100.0;
     int takes = 0;                                  // recorded in this instance, for their names

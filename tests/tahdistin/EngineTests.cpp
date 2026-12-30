@@ -490,8 +490,9 @@ void ends()
 {
     std::puts ("ends");
     const auto all = patterns (false);
-    // How loud the noise is, compared with the playing: none, a quiet room, a hissing amplifier. Hum as well in the last one.
-    for (const double noise : { 0.0, -50.0, -30.0, -29.0 })
+    // How loud the noise is, compared with the playing: none, a quiet room, a hissing amplifier, a phone in a loud room.
+    // The odd ones are hum as well.
+    for (const double noise : { 0.0, -50.0, -30.0, -29.0, -20.0, -19.0, -12.0, -11.0 })
         for (const size_t which : { (size_t) 0, (size_t) 5, (size_t) 6, all.size() - 1 })
         {
             const auto made = makeUp (all[which], all[which].slow, 40u + (unsigned) which);
@@ -512,7 +513,7 @@ void ends()
                 double x = n >= began && n < playing ? made.audio.at (0, n) : 0.0;
                 if (n >= 0)                                             // the last chord is let ring, for 0.4 s by a factor of e
                     x *= std::exp (-std::max (0.0, n - (made.beats.back() + 0.2) * rate) / (0.4 * rate));
-                x += noise == -29.0 ? 0.3 * gain * random() + 1.3 * gain * std::sin (6.283185307 * 50.0 * i / rate) : gain * random();
+                x += (int) noise % 2 != 0 ? 0.3 * gain * random() + 1.3 * gain * std::sin (6.283185307 * 50.0 * i / rate) : gain * random();
                 for (const double pop : { 0.7, 1.4, a.frames / rate - 0.6 })    // on the way to the guitar, and back
                     if (const int k = i - (int) (pop * rate); k >= 0 && k < 900)
                         x += 0.12 * random() * std::exp (-k / 200.0);
@@ -530,8 +531,37 @@ void ends()
                 alone = Cuts (std::vector<Piece> { { e.noiseFrom, e.noiseTo } }).render (a, 0);
             const AudioData once = c.render (a, 0);
             const Ends again = findEnds (once, e.noiseTo > e.noiseFrom ? &alone : nullptr);
-            check (again.from == 0 && again.fade == 0, "and there is nothing more to take off (%.2f, %.2f)", again.from / rate, (once.frames - again.to) / rate);
+            check (again.from == 0 && again.fade == 0 && ! again.unclear, "and there is nothing more to take off (%.2f, %.2f)", again.from / rate, (once.frames - again.to) / rate);
         }
+    {
+        // Playing up to both ends, in noise: nothing may go, also not a last chord that rings on.
+        const auto made = makeUp (all[6], 92.0, 3u);
+        Gauss random (4u);
+        for (const double noise : { 0.0, 0.003, 0.012, 0.03 })
+        {
+            AudioData a;
+            a.sampleRate = rate;
+            a.channels = 1;
+            const int from = (int) ((made.strums.front().seconds - 0.01) * rate), to = (int) (made.beats.back() * rate), ring = (int) (2.5 * rate);
+            a.frames = to - from + ring;
+            for (int i = 0; i < a.frames; ++i)
+            {
+                const int late = i - (to - from);
+                const double x = late < 0 ? 0.55 * made.audio.at (0, from + i) : 0.25 * std::pow (10.0, -6.0 * late / rate / 20.0) * std::sin (6.283185307 * 110.0 * late / rate);
+                a.pcmFloat.push_back ((float) (x + noise * random()));
+            }
+            const Ends e = findEnds (a);
+            check (e.from == 0 && e.to == a.frames && e.fade == 0, "no empty ends in noise of %.3f: %.2f to %.2f of %.2f s stay", noise, e.from / rate, e.to / rate, a.frames / rate);
+        }
+        // Noise as loud as the playing: that can't be told apart, and it says so.
+        AudioData a = made.audio;
+        a.pcmFloat.insert (a.pcmFloat.begin(), (size_t) (3.0 * rate), 0.0f);
+        a.frames += (int) (3.0 * rate);
+        for (float& x : a.pcmFloat)
+            x = (float) (0.2 * x + 0.05 * random());
+        const Ends e = findEnds (a);
+        check (e.from == 0 && e.fade == 0 && e.unclear, "noise as loud as the playing is left, and called unclear");
+    }
     for (const double seconds : { 0.0001, 0.5, 5.0 })
     {
         AudioData nothing;
