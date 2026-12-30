@@ -134,7 +134,7 @@ juce::ValueTree unseal (const void* data, size_t size)
 float Session::standard (Setting s) noexcept
 {
     if (s == settingNoise || s == settingClicks)            // these wait until somebody asks for cleaning
-        return s == settingNoise ? 0.5f : 0.3f;
+        return s == settingNoise ? 0.5f : 0.2f;
     return s == settingTiming || s == settingLoudness || s == settingWithSong ? 1.0f : 0.0f;
 }
 
