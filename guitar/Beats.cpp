@@ -1,6 +1,5 @@
+#include "Semitones.h"
 #include "Short.h"
-
-#include "../engine/Fft.h"
 
 #include <array>
 #include <cstdint>
@@ -34,6 +33,7 @@ constexpr double tempoAhead = 8.0;              // what the best tempo has to be
 constexpr double cutAt = 0.02;                  // seconds: a strum this early means that the recording was trimmed to it
 constexpr double trimmed = 1.0;                 // what that says for a beat on this strum, as a logarithm
 constexpr double never = -1.0e6;                // where the count can't start
+constexpr double likeSix = 1.3;                 // how much stronger the middle of the bar is in 6/8 than its quarters, and in 3/4 the other way round
 constexpr double fourIsUsual = 2.0;             // what another length of the bar has to be better by
 
 /** How likely a strum is at each place within a beat of this length, as a logarithm. */
@@ -238,103 +238,6 @@ struct Clue
 };
 
 using Clues = std::array<double, Clue::kinds>;
-
-/** How loud each semitone of the guitar is, every 23 ms. */
-class Semitones
-{
-public:
-    static constexpr int lowest = 40, count = 49;           // MIDI notes, E2 to E6
-
-    explicit Semitones (const AudioData& audio) : step (0.0232)
-    {
-        const double rate = audio.sampleRate;
-        const int size = rate > 50000.0 ? 16384 : 8192;
-        Fft fft (size);
-        std::vector<float> window ((size_t) size), re ((size_t) size), im ((size_t) size), scratch (2 * (size_t) size);
-        for (int i = 0; i < size; ++i)
-            window[(size_t) i] = (float) (0.5 - 0.5 * std::cos (6.283185307 * i / size));
-
-        // Two steps go through one transform, as its real and its imaginary part.
-        const int steps = (int) (audio.frames / rate / step) + 1;
-        std::vector<std::array<double, count>> levels ((size_t) steps);
-        double loudest = 1.0e-12;
-        for (int n = 0; n < steps; n += 2)
-        {
-            const int start = (int) (n * step * rate) - size / 2, other = (int) ((n + 1) * step * rate) - size / 2;
-            for (int i = 0; i < size; ++i)
-            {
-                re[(size_t) i] = window[(size_t) i] * mono (audio, start + i);
-                im[(size_t) i] = window[(size_t) i] * mono (audio, other + i);
-            }
-            fft.forward (re.data(), im.data(), scratch.data());
-            for (int s = 0; s < count; ++s)
-            {
-                const double low = hertz (s - 0.5) * size / rate, high = hertz (s + 0.5) * size / rate;
-                double first = 0.0, second = 0.0;
-                for (int k = (int) low; k <= (int) high + 1; ++k)
-                {
-                    const double part = std::min (high, k + 0.5) - std::max (low, k - 0.5);
-                    if (part <= 0.0)
-                        continue;
-                    const double a = re[(size_t) k], b = im[(size_t) k], c = re[(size_t) (size - k)], d = im[(size_t) (size - k)];
-                    first += part * 0.25 * ((a + c) * (a + c) + (b - d) * (b - d));
-                    second += part * 0.25 * ((b + d) * (b + d) + (c - a) * (c - a));
-                }
-                levels[(size_t) n][(size_t) s] = std::sqrt (first);
-                loudest = std::max (loudest, std::sqrt (first));
-                if (n + 1 < steps)
-                {
-                    levels[(size_t) n + 1][(size_t) s] = std::sqrt (second);
-                    loudest = std::max (loudest, std::sqrt (second));
-                }
-            }
-        }
-
-        // Hearing is closer to a logarithm. Octaves are the same note.
-        for (const auto& level : levels)
-        {
-            std::array<double, 12> notes {};
-            for (int s = 0; s < count; ++s)
-                notes[(size_t) ((lowest + s) % 12)] += std::log1p (level[(size_t) s] / (0.003 * loudest));
-            rows.push_back (notes);
-        }
-    }
-
-    /** How different the notes are after this moment from those before it, 0 to 1. */
-    double changeAt (double seconds, double reach) const
-    {
-        const auto before = mean (seconds - reach, seconds - 0.06), after = mean (seconds + 0.08, seconds + reach + 0.08);
-        double both = 0.0, a = 0.0, b = 0.0;
-        for (size_t i = 0; i < 12; ++i)
-        {
-            both += before[i] * after[i];
-            a += before[i] * before[i];
-            b += after[i] * after[i];
-        }
-        return std::min (a, b) < quiet ? 0.0 : 1.0 - both / std::sqrt (a * b);
-    }
-
-private:
-    static constexpr double quiet = 4.0;        // before the first strum everything would be a change
-
-    static double hertz (double semitone) { return 440.0 * std::pow (2.0, (lowest + semitone - 69.0) / 12.0); }
-
-    static float mono (const AudioData& audio, int i) { return 0.5f * (audio.at (0, i) + audio.at (1, i)); }
-
-    std::array<double, 12> mean (double from, double to) const
-    {
-        const int end = std::clamp ((int) std::lround (to / step), 1, (int) rows.size());
-        const int start = std::clamp ((int) std::lround (from / step), 0, end - 1);
-        std::array<double, 12> sum {};
-        for (int n = start; n < end; ++n)
-            for (size_t i = 0; i < 12; ++i)
-                sum[i] += rows[(size_t) n][i] / (end - start);
-        return sum;
-    }
-
-    double step;
-    std::vector<std::array<double, 12>> rows;
-};
 
 std::vector<Clues> findClues (const AudioData& audio, const std::vector<Strum>& strums)
 {
@@ -618,6 +521,80 @@ Reading halved (const Reading& r)
     return out;
 }
 
+/** The same bar with the other division of its six eighths: 3/4 as 6/8, or the other way round. */
+Reading otherSix (const Reading& r)
+{
+    const bool three = r.beatsInBar == 3;
+    Reading out { {}, three ? 2 : 3, 0, false };
+    // The first beat of every bar, also of those that begin before the row or end after it, and the parts between them.
+    const int last = (int) r.beats.size() - 1;
+    const auto at = [&] (double beat)
+    {
+        const size_t i = (size_t) std::clamp ((int) std::floor (beat), 0, last - 1);
+        return r.beats[i] + (beat - (double) i) * (r.beats[i + 1] - r.beats[i]);
+    };
+    const double step = three ? 1.5 : 2.0 / 3.0;
+    for (int n = -out.beatsInBar; ; ++n)
+    {
+        const double beat = r.firstBar + n * step;
+        if (beat > last + 1.0e-6)
+            break;
+        if (beat < -1.0e-6)
+            continue;
+        if (out.beats.empty())
+            out.firstBar = ((-n % out.beatsInBar) + out.beatsInBar) % out.beatsInBar;
+        out.beats.push_back (at (beat));
+    }
+    return out;
+}
+
+/** Six eighths can be three beats or two, and the strums are at the same places either way. The hand tells: how hard it plays
+    in the middle of the bar, compared with how hard it plays on the second and third quarter. */
+double middleOfSix (const Reading& r, const std::vector<Strum>& strums)
+{
+    const double eighths = 6.0 / r.beatsInBar;
+    std::array<double, 6> hard {};
+    for (const Strum& s : strums)
+    {
+        const double at = (beatAt (r.beats, s.seconds) - r.firstBar) * eighths, nearest = std::round (at);
+        if (std::abs (at - nearest) < 0.3)
+            hard[(size_t) (((int) nearest % 6 + 6) % 6)] += s.strength + s.bass;
+    }
+    return hard[3] / std::max (1.0e-9, 0.5 * (hard[2] + hard[4]));
+}
+
+/** What the first reading could be as well. The window offers it behind the others. */
+void addOtherBar (std::vector<Reading>& readings, const std::vector<Strum>& strums)
+{
+    const Reading& r = readings.front();
+    if (r.beats.size() < fewestBeats || r.isShort)
+        return;
+    Reading other;
+    if (r.beatsInBar == 3 || r.beatsInBar == 2)
+        other = otherSix (r);
+    else if (r.beatsInBar == 4)
+    {
+        // Every second strum on a third of the beat: four beats of a swing, or two bars of 6/8.
+        int thirds = 0;
+        for (const Strum& s : strums)
+        {
+            const double at = beatAt (r.beats, s.seconds), part = at - std::floor (at);
+            thirds += std::abs (part - 1.0 / 3.0) < 0.08 || std::abs (part - 2.0 / 3.0) < 0.08;
+        }
+        if (thirds < 0.2 * (double) strums.size())
+            return;
+        other = r;
+        other.beatsInBar = 2;
+        other.firstBar %= 2;
+        other.sure = false;
+    }
+    else
+        return;
+    const auto same = [&other] (const Reading& x) { return x.beatsInBar == other.beatsInBar && std::abs (x.bpm() / other.bpm() - 1.0) < 0.04; };
+    if (other.beats.size() >= 4 && std::none_of (readings.begin(), readings.end(), same))
+        readings.push_back (std::move (other));
+}
+
 } // namespace
 
 /*  1. Follow the tempo (track). That gives evenly spaced beats, but any part of a beat could be the one that counts.
@@ -677,6 +654,23 @@ std::vector<Reading> findBeats (const AudioData& audio, const std::vector<Strum>
             out.push_back (candidates[i].count.readings[0]);
         out.back().sure = false;
     }
+    // Which half of the bar's six eighths is stronger decides between 3/4 and 6/8. When it hardly differs, both are only offered.
+    if (out[0].beatsInBar == 3 || out[0].beatsInBar == 2)
+    {
+        const double middle = middleOfSix (out[0], strums);
+        const bool two = out[0].beatsInBar == 2;
+        if (two ? middle < 1.0 / likeSix : middle > likeSix)
+        {
+            Reading other = otherSix (out[0]);
+            other.sure = out[0].sure;
+            std::swap (out[0], other);
+            other.sure = false;
+            out[1] = std::move (other);
+        }
+        else if (two ? middle < likeSix : middle > 1.0 / likeSix)
+            out[0].sure = false;
+    }
+    addOtherBar (out, strums);
     out[0].sure = out[0].sure && candidates.size() > 1 && candidates[0].score > candidates[1].score + tempoAhead;
     return out;
 }

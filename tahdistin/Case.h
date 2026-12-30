@@ -49,6 +49,7 @@ juce::Path heartbeat (juce::Rectangle<float> area);
       next     filled with blue: the one thing to do next
       asks     a blue outline: one of these is to be chosen
       segment  0, 1, 2: the first, a middle or the last part of a row that belongs together
+      faded    a dashed line around it, though it can be pressed
       card     a line of explanation under its name
       tick     a box with a tick, and the name behind it
       plain    only words

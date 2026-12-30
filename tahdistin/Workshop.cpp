@@ -1,4 +1,5 @@
 #include "Workshop.h"
+#include "Ends.h"
 
 namespace julienne::tahdistin
 {
@@ -67,7 +68,7 @@ bool near (double a, double b, double by) { return b > 0.0 && std::abs (a / b - 
 
 } // namespace
 
-Analysis analyse (const AudioData& audio, double songBpm, bool withSong, double askedBpm)
+Analysis analyse (const AudioData& audio, double songBpm, bool withSong, double askedBpm, const Heard& heard)
 {
     Analysis out;
     out.strums = guitar::findStrums (audio);
@@ -84,6 +85,24 @@ Analysis analyse (const AudioData& audio, double songBpm, bool withSong, double 
         return out;
     }
     out.readings = guitar::findBeatsOfAttempts (audio, out.strums, 0.0);
+    if (heard.bpm > 0.0 && ! out.readings.front().isShort && ! near (out.readings.front().bpm(), heard.bpm, 0.04))
+    {
+        // One take can be misunderstood where the others weren't. What it sounds like by itself is still offered.
+        std::vector<guitar::Reading> all = guitar::findBeatsOfAttempts (audio, out.strums, heard.bpm);
+        if (all.front().beats.size() > 3 && near (all.front().bpm(), heard.bpm, 0.06))
+        {
+            all.resize (std::min<size_t> (all.size(), 3));
+            all.front().beatsInBar = heard.beatsInBar;
+            all.front().firstBar %= std::max (1, heard.beatsInBar);
+            for (guitar::Reading& r : out.readings)
+                if (all.size() < 6)
+                {
+                    all.push_back (std::move (r));
+                    all.back().sure = false;
+                }
+            out.readings = std::move (all);
+        }
+    }
     const double own = out.readings.front().bpm();
     const bool same = near (own, songBpm, 0.04) || near (own, 2.0 * songBpm, 0.04) || near (own, 0.5 * songBpm, 0.04);
     for (const guitar::Reading& r : out.readings)
@@ -254,6 +273,7 @@ void Workshop::run()
             cutPeaks.reset();
             cleanPeaks.reset();
             analysis.reset();
+            takes.reset();
         }
         if (outdated (number) && result == nullptr)
             continue;
@@ -317,14 +337,51 @@ void Workshop::preview (const Order& o, int number)
         ready();
 }
 
+/** Where the takes are, and what to keep of each: a moment before its first strum, and until its last one has rung out. */
+std::shared_ptr<const FoundTakes> Workshop::lookForTakes (const Order& o, int number) const
+{
+    const AudioData all = o.takesIn.render (*o.recording, 0);
+    auto out = std::make_shared<FoundTakes>();
+    out->in = o.takesIn;
+    out->pause = o.pause;
+    const bool isKnown = o.cuts == o.takesIn && analysis != nullptr && ! analysis->strums.empty();
+    out->takes = guitar::findTakes (all, isKnown ? analysis->strums : guitar::findStrums (all), o.pause, o.askedBpm, [this, number] { return outdated (number); });
+    const double rate = all.sampleRate;
+    int before = 0;
+    for (const guitar::FoundTake& t : out->takes.all)
+    {
+        FoundTakes::Part p;
+        p.from = std::clamp ((int) ((t.from - 0.1) * rate), before, all.frames);
+        p.to = std::clamp (t.until < all.frames / rate ? (int) ((t.until - 0.05) * rate) : all.frames, p.from, all.frames);
+        if (outdated (number))
+            return nullptr;
+        Cuts one (all.frames);
+        one.keepOnly (p.from, p.to);
+        if (const Ends e = findEnds (one.render (all, 0)); e.fade > 0)
+        {
+            if (e.noiseTo > e.noiseFrom && e.noiseFrom >= e.to)
+                p.noise = { p.from + e.noiseFrom, p.from + e.noiseTo };
+            p.to = p.from + e.to;
+            p.fade = e.fade;
+        }
+        else
+            p.fade = std::min (p.to - p.from, (int) (0.03 * rate));             // it was cut off while it still rang
+        before = p.to;
+        out->parts.push_back (p);
+    }
+    return out;
+}
+
 std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
 {
     // Each step is good as long as what it was made from is.
     if (o.recording != was.recording || ! (o.cuts == was.cuts))
         steps = 0;
+    if (o.recording != was.recording)
+        takes.reset();
     if (! (o.amounts == was.amounts) || (o.amounts.noise > 0.0f && ! (o.silence == was.silence)))
         steps &= ~(cleaned | corrected);
-    if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.askedRoughly != was.askedRoughly || o.songBpm != was.songBpm || o.withSong != was.withSong)
+    if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.askedRoughly != was.askedRoughly || o.songBpm != was.songBpm || o.withSong != was.withSong || ! (o.heard == was.heard))
         steps &= ~(analysed | corrected);
     if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm || o.asBefore != was.asBefore
         || o.grid != was.grid || ! (o.asPlayed == was.asPlayed))
@@ -387,7 +444,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
 
     if ((steps & analysed) == 0)
     {
-        analysis = o.known != nullptr ? o.known : ! o.listen ? std::make_shared<const Analysis>() : std::make_shared<const Analysis> (analyse (without (*cut, lead), o.songBpm, o.withSong, o.askedBpm));
+        analysis = o.known != nullptr ? o.known : ! o.listen ? std::make_shared<const Analysis>() : std::make_shared<const Analysis> (analyse (without (*cut, lead), o.songBpm, o.withSong, o.askedBpm, o.heard));
         steps |= analysed;
     }
     if (outdated (number))
@@ -480,6 +537,26 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
     out->cleanPeaks = cleanPeaks;
     out->pacedPeaks = sound->paced == clean ? cleanPeaks : std::make_shared<const Peaks> (*sound->paced);
     out->sound = std::move (sound);
+
+    if (! o.takesIn.all().empty())
+    {
+        if (takes == nullptr || ! (takes->in == o.takesIn) || takes->pause != o.pause)
+        {
+            // Everything else is ready, and looking through a long recording takes its time.
+            {
+                const std::lock_guard<std::mutex> guard (lock);
+                last = std::make_shared<const Outcome> (*out);
+            }
+            player.publish (out->sound);
+            if (ready)
+                ready();
+            const auto found = lookForTakes (o, number);
+            if (outdated (number) || found == nullptr)
+                return nullptr;
+            takes = found;
+        }
+        out->takes = takes;
+    }
     return out;
 }
 

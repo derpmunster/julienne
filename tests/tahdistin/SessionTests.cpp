@@ -10,7 +10,7 @@
 #include "../../tahdistin/Session.h"
 
 #include "../Check.h"
-#include "../guitar/MadeUp.h"
+#include "../guitar/Rehearsal.h"
 #include "PhoneRecording.h"
 
 using namespace julienne;
@@ -80,9 +80,114 @@ int seconds (const tahdistin::Session& s, double t) { return (int) (t * s.source
 
 } // namespace
 
-int main()
+/** Eight takes in one recording, the first and the last one cut off. */
+void testTakes()
+{
+    std::puts ("Several takes in one recording");
+    const Pattern* four = nullptr;
+    const auto all = patterns (false);
+    for (const Pattern& p : all)
+        if (p.beatsInBar == 4 && four == nullptr)
+            four = &p;
+    const Rehearsal r = rehearse (*four, 92.0, 3u, 8, 14.0);
+    const juce::File file = write (r.audio, "rehearsal.wav", 1);
+    tahdistin::Session s;
+    s.load (file);
+    settle (s);
+    check (s.takes() == nullptr && ! s.looksForTakes() && ! s.canUndo(), "nobody looks for them unasked");
+    const AudioData before = *s.heard();
+    const int whole = s.cuts().length();
+    s.lookForTakes();
+    settle (s);
+    const FoundTakes* found = s.takes();
+    check (found != nullptr && found->parts.size() == r.takes.size() && found->takes.best == r.best, "all %d are found, and the best one is number %d", found == nullptr ? 0 : (int) found->parts.size(), found == nullptr ? 0 : found->takes.best + 1);
+    if (found == nullptr || found->parts.size() != r.takes.size())
+        return;
+    check (same (s.heard(), &before) && s.cuts().length() == whole && s.keptTake() < 0 && ! s.isDetected() && ! s.isQuantized(), "looking changes nothing");
+
+    // Nothing of a take is missing, and nothing of its neighbours is in it.
+    bool fits = true;
+    for (int i = 0; i < 8; ++i)
+    {
+        const Selection p = s.placeOfTake (i);
+        const auto& t = r.takes[(size_t) i];
+        fits = fits && (i == 0 || p.from / 44100.0 <= t.from + 0.001) && p.to / 44100.0 >= t.to
+            && (i == 0 || p.from / 44100.0 > r.takes[(size_t) i - 1].to) && (i == 7 || p.to / 44100.0 < r.takes[(size_t) i + 1].from);
+    }
+    check (fits, "each from before its first strum to after its last one");
+
+    const int best = found->takes.best, other = best == 2 ? 3 : 2;
+    const auto lengthOf = [&] (int i) { const Selection p = s.placeOfTake (i); return p.to - p.from; };
+    const int bestLength = lengthOf (best), otherLength = lengthOf (other);
+    s.keepTake (best);
+    settle (s);
+    check (s.keptTake() == best && std::abs (s.cuts().length() - bestLength) < 4, "one is kept, %.1f s of %.1f", s.cuts().length() / 44100.0, whole / 44100.0);
+    s.detect();
+    settle (s);
+    check (s.isDetected() && std::abs (s.outcome()->correction.bpm / 92.0 - 1.0) < 0.03, "it gets a count (%.1f)", s.outcome()->correction.bpm);
+    s.keepTake (other);
+    settle (s);
+    check (s.keptTake() == other && std::abs (s.cuts().length() - otherLength) < 4 && s.takes() != nullptr, "another one takes its place");
+
+    juce::MemoryBlock project;
+    s.save (project);
+    {
+        tahdistin::Session opened;
+        check (opened.restore (project.getData(), project.getSize()) && settle (opened) && opened.keptTake() == other && opened.takes() != nullptr && opened.takes()->parts.size() == 8 && same (opened.heard(), s.heard()),
+               "a project remembers which one, and all the others");
+        opened.keepAllTakes();
+        settle (opened);
+        check (opened.cuts().length() == whole && opened.keptTake() < 0, "and gives them back");
+    }
+
+    s.undo();
+    settle (s);
+    check (s.keptTake() == best, "Undo: the first one again");
+    while (s.canUndo())
+        s.undo();
+    settle (s);
+    check (s.cuts().length() == whole && s.takes() == nullptr && same (s.heard(), &before), "and at last the recording as it came");
+    s.redo();
+    settle (s);
+    check (s.takes() != nullptr && s.keptTake() < 0, "Redo finds them once more");
+
+    s.setPause (9.5);
+    settle (s);
+    check (s.takes() != nullptr && s.takes()->parts.size() < 8 && juce::exactlyEqual (s.takes()->takes.pause, 9.5), "with a longer pause there are fewer (%d)", s.takes() == nullptr ? 0 : (int) s.takes()->parts.size());
+    s.setPause (0.0);
+    settle (s);
+    check (s.takes() != nullptr && s.takes()->parts.size() == 8, "and by itself all of them again");
+    s.keepTake (best);
+    settle (s);
+    s.remove ({ 0, 44100 });
+    settle (s);
+    check (s.keptTake() < 0 && s.cuts().length() < bestLength, "what is cut further is no longer that take");
+
+    // Closed or changed while it looks: nobody waits for the answer.
+    {
+        tahdistin::Session t;
+        t.load (file);
+        settle (t);
+        t.lookForTakes();
+        pump (30);
+        t.undo();
+        check (settle (t) && t.takes() == nullptr && t.cuts().length() == whole, "taken back while it looks");
+        t.lookForTakes();
+        pump (30);
+    }
+    check (true, "and closed");
+}
+
+int main (int argc, char** argv)
 {
     const juce::ScopedJuceInitialiser_GUI juceInit;
+    if (argc > 1 && juce::String (argv[1]) == "takes")
+    {
+        testTakes();
+        folder().deleteRecursively();
+        std::printf ("%d failed\n", failures);
+        return failures == 0 ? 0 : 1;
+    }
     const auto all = patterns (false);
     const Pattern* four = nullptr;
     for (const Pattern& p : all)

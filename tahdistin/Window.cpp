@@ -62,6 +62,8 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
     button (before, "before", "Hear and see it as it was recorded. Key: B switches between the two.", [this] { session.setCompare (true); });
     button (after, "after", "Hear and see it with everything that you did. Key: B switches between the two.", [this] { session.setCompare (false); });
     button (trim, "trim", "Cut off what is empty before the first note and after the last one. Key: E", [this] { trimEnds(); });
+    button (findTakes, "findTakes", "Several takes in one recording? See where each one is, and which is played best. Nothing is removed by that. Key: K", [this] { lookForTakes(); });
+    trace.onTake = [this] (int i) { chooseTake (i); };
     button (purposeChip, "purpose", "What this recording is for. It only sets where the amounts start.", [this] { open (Panel::purposes); });
 
     // What can be done with a selection.
@@ -270,6 +272,36 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
         button (gridSteps[i], "step", "How finely The grid divides a beat. Auto takes what you play.", [this, i] { session.setGrid (gridPlaces[i]); refresh(); });
     }
 
+    // Takes.
+    for (size_t i = 0; i < takeButtons.size(); ++i)
+        button (takeButtons[i], "take", "Hear this take. Press again to stop.", [this, i] { chooseTake ((int) i); });
+    button (keepOne, "keepTake", "Remove everything but this take. Press again to have the whole recording back.", [this] { keepTake(); });
+    keepAtOnce.getProperties().set ("tick", true);
+    keepsAtOnce = preferences.get ("keepAtOnce");
+    button (keepAtOnce, "keepAtOnce", "Find takes then removes everything but the best one by itself. Undo brings the rest back.", [this]
+    {
+        keepsAtOnce = ! keepsAtOnce;
+        preferences.set ("keepAtOnce", keepsAtOnce);
+        refresh();
+    });
+    field (pause, "pause", "Pause between takes", 0.0, 10.0, "How long nobody plays between two takes. Shorter finds more takes. Double-click for Auto.");
+    pause.setRange (0.0, 10.0, 0.1);
+    pause.textFromValueFunction = [] (double v) { return v < 0.25 ? juce::String ("Auto") : juce::String (v, 1) + " s"; };
+    pause.valueFromTextFunction = [] (const juce::String& t) { return t.replaceCharacter (',', '.').getDoubleValue(); };
+    pause.updateText();
+    pause.setChangeNotificationOnlyOnRelease (true);
+    pause.setDoubleClickReturnValue (true, 0.0);
+    pause.onValueChange = [this]
+    {
+        const bool kept = session.keptTake() >= 0;
+        if (kept)
+            session.keepAllTakes();
+        session.setPause (pause.getValue() < 0.25 ? 0.0 : pause.getValue());
+        take = -1;
+        trace.select ({});
+        tell (Event::takes);
+    };
+
     // Save.
     isMp3 = canWriteMp3() && preferences.get ("mp3");
     button (wav, "wav", "Keeps every detail. For FL Studio and other music programs.", [this] { saveAs (false); });
@@ -331,7 +363,7 @@ juce::TextButton& Window::button (juce::TextButton& b, const char* id, const juc
     b.setHelpText (help);
     b.setWantsKeyboardFocus (false);            // the space bar belongs to the host
     b.setMouseClickGrabsKeyboardFocus (false);
-    const bool often = &b == &tapButton || &b == &undo || &b == &redo || &b == &earlier || &b == &later || &b == &closer || &b == &wider;
+    const bool often = &b == &tapButton || &b == &undo || &b == &redo || &b == &earlier || &b == &later || &b == &closer || &b == &wider || b.getComponentID() == "take";
     b.onClick = [this, &b, often, action = std::move (action)]
     {
         const juce::uint32 now = juce::Time::getMillisecondCounter();
@@ -427,6 +459,10 @@ Window::Next Window::next() const
     }
     if (session.isCleaned())
         return purpose.name.isEmpty() || ! purpose.quantizes ? Next::save : Next::find;
+    if (session.takes() != nullptr && session.takes()->parts.size() > 1 && session.keptTake() < 0 && take >= 0)
+        return Next::keep;
+    if (session.keptTake() >= 0 && purpose.name.isEmpty())
+        return Next::find;
     if (session.habit().any() && ! session.isWorkedOn())
         return Next::same;
     if (purpose.name.isNotEmpty())
@@ -491,6 +527,9 @@ void Window::refresh()
         quantizeWhenCounted = false;
         taps.clear();
         zoomedFor = nullptr;
+        keepWhenFound = false;
+        takesSeen = nullptr;
+        take = -1;
         panel = Panel::purposes;
         event = recorded ? Event::recorded : Event::loading;
     }
@@ -504,6 +543,20 @@ void Window::refresh()
             reported (settingOn);
             tell (Event::quantized);
             return;
+        }
+        if (const FoundTakes* const found = session.takes(); found != takesSeen)
+        {
+            // Undo and redo bring back what was already seen.
+            takesSeen = found;
+            take = found == nullptr ? -1 : session.keptTake() >= 0 ? session.keptTake() : found->takes.best;
+            if (found != nullptr && event == Event::takes)
+            {
+                if (std::exchange (keepWhenFound, false) && take >= 0 && found->parts.size() > 1)
+                    return keepTake();
+                if (found->parts.size() > 1)
+                    trace.select (session.placeOfTake (take));
+                return tell (Event::takes);             // selecting says something else
+            }
         }
         showBars();
     }
@@ -647,6 +700,34 @@ void Window::refresh()
     withSongInstead.setEnabled (! session.isOn (settingWithSong));
     says (showFile, "asks", saved);
 
+    // Takes
+    const FoundTakes* const found = idle ? session.takes() : nullptr;
+    const int kept = session.keptTake();
+    trace.setTake (take);
+    findTakes.setEnabled (idle && session.isShown());
+    on (findTakes, found != nullptr);
+    for (size_t i = 0; i < takeButtons.size(); ++i)
+    {
+        juce::TextButton& b = takeButtons[i];
+        const bool there = found != nullptr && i < found->parts.size() && found->parts.size() > 1;
+        b.setEnabled (there);
+        if (! there)
+            continue;
+        b.setButtonText (juce::String ((int) i + 1));
+        says (b, "chip", true);
+        says (b, "best", (int) i == found->takes.best);
+        on (b, (int) i == take);
+        says (b, "faded", found->takes.all[i].kind != guitar::FoundTake::Kind::whole);
+    }
+    keepOne.setEnabled (found != nullptr && take >= 0 && found->parts.size() > 1);
+    keepOne.setButtonText (take < 0 ? juce::String ("Keep only this take") : kept >= 0 ? "Only take " + juce::String (kept + 1) + " is kept" : "Keep only take " + juce::String (take + 1));
+    on (keepOne, kept >= 0);
+    says (keepOne, "next", then == Next::keep);
+    on (keepAtOnce, keepsAtOnce);
+    pause.setEnabled (idle);
+    if (! pause.isMouseButtonDown (true))
+        pause.setValue (session.pause(), juce::dontSendNotification);
+
     // The last line
     sound.setEnabled (! recording);
     level.setEnabled (! recording);
@@ -750,7 +831,7 @@ juce::String Window::answer() const
 
     const auto o = session.outcome();
     if (session.isWorking() && event != Event::selected)
-        return event == Event::cleaned ? "Cleaning." : event == Event::quantized || event == Event::same ? "Quantizing." : session.isDetected() && (o == nullptr || o->preliminary || event == Event::found) ? "Listening for the beat." : "One moment.";
+        return event == Event::takes ? "Looking for the takes. In a long recording that takes a while, and you can go on listening." : event == Event::cleaned ? "Cleaning." : event == Event::quantized || event == Event::same ? "Quantizing." : session.isDetected() && (o == nullptr || o->preliminary || event == Event::found) ? "Listening for the beat." : "One moment.";
     if (o == nullptr)
         return "One moment.";
 
@@ -792,6 +873,25 @@ juce::String Window::answer() const
             const juce::String unclear = session.cutsEnds() && session.isCleanPressed() && session.endsAreUnclear() ? " The ends stay: the noise there is as loud as playing." : "";
             return (said.isNotEmpty() ? said + " " : "Cleaned. ") + (all.isEmpty() ? juce::String() : all.substring (0, 1).toUpperCase() + all.substring (1) + ".") + (unclear.isEmpty() ? juce::String (" Press Before to compare.") : unclear);
         }
+        case Event::takes:
+        {
+            const FoundTakes* const found = session.takes();
+            if (found == nullptr)
+                break;
+            const auto& all = found->takes.all;
+            if (all.size() < 2)
+                return all.empty() ? "Nobody plays here, so there are no takes." : "This looks like one take. If there are more, set a shorter pause between takes below.";
+            const int whole = (int) std::count_if (all.begin(), all.end(), [] (const guitar::FoundTake& t) { return t.kind == guitar::FoundTake::Kind::whole; });
+            const juce::String many = juce::String ((int) all.size()) + " takes, " + (whole == (int) all.size() ? juce::String ("all") : juce::String (whole)) + " of them whole. ";
+            return found->takes.best < 0 ? many + "None can be called the best. Press one to hear it."
+                                         : many + "Number " + juce::String (found->takes.best + 1) + " is played best. Press Play to hear it, or a number for another one.";
+        }
+        case Event::take:
+            if (const int kept = session.keptTake(); kept >= 0)
+                return "Only take " + juce::String (kept + 1) + " is left. Undo brings the rest back, and another number puts that take here instead.";
+            if (session.takes() != nullptr && take >= 0)
+                return "Take " + juce::String (take + 1) + ". " + aboutTake();
+            break;
         case Event::uncleaned:   return "Clean is off. This is how it sounded before.";
         case Event::trimmed:     return cut.substring (0, 1).toUpperCase() + cut.substring (1) + ". Undo brings " + (start > 0.05 && end > 0.05 ? "them" : "it") + " back.";
         case Event::unquantized: return "Quantize is off. The strums are where you played them.";
@@ -1064,7 +1164,7 @@ void Window::takeTyped()
 {
     if (bpm.isBeingEdited())
         bpm.hideEditor (false);
-    for (Field* const f : std::initializer_list<Field*> { &noise, &clicks, &peaks, &timing, &loudness, &inBar, &songTempo, &startBar })
+    for (Field* const f : std::initializer_list<Field*> { &noise, &clicks, &peaks, &timing, &loudness, &inBar, &songTempo, &startBar, &pause })
         for (auto* const c : f->getChildren())
             if (auto* const l = dynamic_cast<juce::Label*> (c); l != nullptr && l->isBeingEdited())
                 l->hideEditor (false);
@@ -1119,7 +1219,96 @@ void Window::trimEnds()
     }
     else
         tell (Event::words, session.endsAreUnclear() ? "Can't tell the noise from the playing here. Drag over the part you don't want and press Delete."
-                                                     : "Nothing to trim: it begins and ends with playing.");
+                                                     : "Nothing to trim: it begins and ends with playing. Several takes in it? Press Find takes.");
+}
+
+void Window::lookForTakes()
+{
+    panel = Panel::takes;
+    keepWhenFound = keepsAtOnce && session.keptTake() < 0;
+    session.lookForTakes();
+    trace.select ({});
+    if (session.keptTake() >= 0)                    // pressed again it only shows what was found
+        return tell (Event::take);
+    trace.showAll();
+    takesSeen = nullptr;
+    tell (Event::takes);
+}
+
+void Window::chooseTake (int i)
+{
+    const FoundTakes* const found = session.takes();
+    if (found == nullptr || i < 0 || i >= (int) found->parts.size())
+        return;
+    panel = Panel::takes;
+    const bool same_ = i == take, listens = session.player.isListening();
+    take = i;
+    if (same_ && listens)
+    {
+        session.player.stop();
+        return refresh();
+    }
+    if (session.keptTake() >= 0)
+    {
+        if (! same_)
+        {
+            session.player.stop();
+            session.keepTake (i);
+            reported (settingOn);
+            trace.showAll();
+            trace.setCursor (0.0);
+        }
+        else
+            startListening (0.0);
+    }
+    else
+    {
+        const Selection s = session.placeOfTake (i);
+        trace.select (s);
+        startListening (session.toHeard (s.from), session.toHeard (s.to));
+    }
+    tell (Event::take);
+}
+
+void Window::keepTake()
+{
+    session.player.stop();
+    trace.select ({});
+    if (session.keptTake() >= 0)
+    {
+        session.keepAllTakes();
+        reported (settingOn);
+        trace.showAll();
+        return tell (Event::words, "The whole recording is back.");
+    }
+    session.keepTake (take);
+    reported (settingOn);
+    trace.showAll();
+    trace.setCursor (0.0);
+    panel = Panel::takes;
+    tell (Event::take);
+}
+
+/** Why it is the best one, or why it isn't. */
+juce::String Window::aboutTake() const
+{
+    const FoundTakes* const found = session.takes();
+    if (found == nullptr || take < 0 || take >= (int) found->takes.all.size())
+        return {};
+    const guitar::FoundTake& t = found->takes.all[(size_t) take];
+    const juce::String even = "Its strums are " + juce::String (juce::jmax (1, juce::roundToInt (t.unevenMs))) + " ms off an even beat on average.";
+    using Kind = guitar::FoundTake::Kind;
+    switch (t.kind)
+    {
+        case Kind::noStart:     return "The recording begins in the middle of it.";
+        case Kind::noEnd:       return "The recording ends in the middle of it.";
+        case Kind::brokenOff:   return "It is much shorter than the others, so it was probably broken off.";
+        case Kind::tooLong:     return "It is much longer than the others. If it is two takes, set a shorter pause.";
+        case Kind::whole:       break;
+    }
+    if (take == found->takes.best)
+        return "The best one. " + even;
+    return "Whole. " + (t.unlike > 1.25 ? "Some notes differ from the other takes. " : juce::String()) + even;
 }
 
 void Window::pressRecord()
@@ -1349,6 +1538,8 @@ bool Window::key (const juce::KeyPress& k)
         press (tapButton);
     else if (is ('e'))
         press (trim);
+    else if (is ('k'))
+        press (findTakes);
     else if (is ('m'))
         press (metronome);
     else if (is ('b'))

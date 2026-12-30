@@ -106,7 +106,8 @@ private:
     size_t write = 0;
 };
 
-inline Take makeUp (const Pattern& pattern, double bpm, unsigned seed, double seconds = 24.0)
+/** which: one of the four songs, or any of them. wrongBar: there the hand grips another chord. */
+inline Take makeUp (const Pattern& pattern, double bpm, unsigned seed, double seconds = 24.0, int which = -1, int wrongBar = -1)
 {
     constexpr double sampleRate = 44100.0;
     // Frets of open chords from the lowest string up, -1 = not played.
@@ -134,10 +135,11 @@ inline Take makeUp (const Pattern& pattern, double bpm, unsigned seed, double se
 
     struct Stroke { int at, string, fret; double level; };
     std::vector<Stroke> strokes;
-    const int* song = songs[(size_t) (random.uniform() * 4.0)];
+    const int any = (int) (random.uniform() * 4.0);
+    const int* song = songs[which < 0 ? any : which];
     auto play = [&] (double beat, const Move& move, int bar)
     {
-        const int* chord = chords[song[(size_t) ((bar + 4) % 4)]];
+        const int* chord = chords[bar == wrongBar && bar >= 0 ? (song[(size_t) ((bar + 4) % 4)] + 2) % 5 : song[(size_t) ((bar + 4) % 4)]];
         const double level = std::clamp (move.level * (1.0 + 0.12 * random()), 0.15, 1.2);
         const double seconds = take.timeOf (beat) + 0.007 * std::clamp (random(), -2.5, 2.5);
         take.strums.push_back ({ seconds, beat });

@@ -16,9 +16,9 @@ double Trace::lengthSeconds() const
 {
     if (session.source() == nullptr)
         return 16.0;                            // of empty paper
-    const double take = leadSeconds + session.cuts().length() / session.source()->audio->sampleRate;
+    const double all = leadSeconds + session.cuts().length() / session.source()->audio->sampleRate;
     const AudioData* const a = session.heard();
-    return juce::jmax (0.1, a != nullptr && session.isShown() ? a->frames / a->sampleRate : take);
+    return juce::jmax (0.1, a != nullptr && session.isShown() ? a->frames / a->sampleRate : all);
 }
 
 void Trace::keepInside()
@@ -82,7 +82,7 @@ void Trace::refresh()
     place = juce::jlimit (0.0, lengthSeconds(), place);
     keepInside();
     setMouseCursor (now == nullptr && ! session.isRecording() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::IBeamCursor);
-    setHelpText (now == nullptr ? "Up to ten minutes of anything: " + juce::String (Session::extensions().contains ("m4a") ? "WAV, AIFF, MP3, M4A, FLAC or OGG." : "WAV, AIFF, MP3, FLAC or OGG.")
+    setHelpText (now == nullptr ? "Up to half an hour of anything: " + juce::String (Session::extensions().contains ("m4a") ? "WAV, AIFF, MP3, M4A, FLAC or OGG." : "WAV, AIFF, MP3, FLAC or OGG.")
                                 : "Drag to select, double-click for a phrase or a gap. The wheel zooms. Alt ignores the beats.");
     if (! session.isRecording())
         levels.clear();
@@ -187,6 +187,8 @@ void Trace::mouseDown (const juce::MouseEvent& e)
     }
     if (! session.isShown())
         return;                                         // still cutting: places can't be trusted for a moment
+    if (const int which = takeAt (e.position); which >= 0 && onTake)
+        return onTake (which);
     drag = Drag::select;
     if (const int handle = handleAt (e.position); handle != 0)
     {
@@ -238,10 +240,52 @@ int Trace::handleAt (juce::Point<float> p) const
     return juce::jmin (a, b) > 9.0f ? 0 : a < b ? -1 : 1;
 }
 
+int Trace::takeAt (juce::Point<float> p) const
+{
+    const FoundTakes* const found = session.takes();
+    if (found == nullptr || p.y < (float) ruler || p.y >= (float) (ruler + strip))
+        return -1;
+    for (int i = 0; i < (int) found->parts.size(); ++i)
+        if (const Selection s = session.placeOfTake (i); s.any() && p.x >= xOf (session.toHeard (s.from)) && p.x < xOf (session.toHeard (s.to)))
+            return i;
+    return -1;
+}
+
+/** Above the trace, as long as all takes are there: which part is which take. */
+void Trace::drawTakes (juce::Graphics& g) const
+{
+    const FoundTakes* const found = session.takes();
+    if (found == nullptr)
+        return;
+    g.setFont (look.type (16.0f, true));
+    for (int i = 0; i < (int) found->parts.size(); ++i)
+    {
+        const Selection s = session.placeOfTake (i);
+        if (! s.any())
+            return;
+        const float a = xOf (session.toHeard (s.from)), b = xOf (session.toHeard (s.to));
+        if (b < 0.0f || a > (float) getWidth())
+            continue;
+        const bool whole = found->takes.all[(size_t) i].kind == guitar::FoundTake::Kind::whole, chosen = i == take;
+        const auto area = juce::Rectangle<float>::leftTopRightBottom (a + 1.0f, (float) ruler + 1.0f, juce::jmax (a + 4.0f, b - 1.0f), (float) (ruler + strip) - 1.0f);
+        g.setColour (chosen ? ink::pace : whole ? ink::lit : ink::titanium);
+        g.fillRoundedRectangle (area, 5.0f);
+        g.setColour (chosen ? ink::pace : ink::etched);
+        g.drawRoundedRectangle (area.reduced (0.5f), 4.5f, 1.2f);
+        const juce::String name (i + 1);
+        const auto seen = area.getIntersection (getLocalBounds().toFloat());        // its name stays in view
+        if (CaseLook::widthOf (g.getCurrentFont(), name) < seen.getWidth() - 2.0f)
+        {
+            g.setColour (chosen ? juce::Colours::white : ink::text);
+            g.drawText (name, seen, juce::Justification::centred, false);
+        }
+    }
+}
+
 void Trace::mouseMove (const juce::MouseEvent& e)
 {
     if (session.source() != nullptr && ! session.isRecording())
-        setMouseCursor (handleAt (e.position) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::IBeamCursor);
+        setMouseCursor (takeAt (e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : handleAt (e.position) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::IBeamCursor);
 }
 
 void Trace::mouseUp (const juce::MouseEvent& e)
@@ -512,6 +556,8 @@ void Trace::paint (juce::Graphics& g)
                 g.fillRect (grip.getCentreX() + x, grip.getCentreY() - 8.0f, 1.5f, 16.0f);
         }
 
+    if (trusted)
+        drawTakes (g);
     if (o != nullptr && trusted)
     {
         // A pacing spike before every strum that is held on its place. Where they would stand too close, only a short one.
