@@ -72,7 +72,7 @@ struct Mouse
 
     void send (juce::Point<float> p, juce::ModifierKeys mods)
     {
-        const float scale = juce::Desktop::getInstance().getGlobalScaleFactor();
+        const float scale = window.getDesktopScaleFactor();
         now += 10;
         juce::ModifierKeys::currentModifiers = mods;
         window.getPeer()->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p * scale, mods, 0.5f, 0.0f, now);
@@ -171,6 +171,9 @@ struct Bench
     {
         window.onSetting = [this] (tahdistin::Setting s) { changed.push_back (s); };
         session.onChange = [this] { window.refresh(); };
+        // Windows gives no mouse to what is behind the taskbar.
+        if (const auto* const display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            window.fitInto (display->userBounds);
         window.addToDesktop (0);
         window.setVisible (true);
         window.setTopLeftPosition (0, 0);

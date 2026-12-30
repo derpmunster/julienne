@@ -156,7 +156,10 @@ void testWindow (Host& host, const char* picture)
     const HWND window = plug->EditorHandle;
     RECT r {};
     GetClientRect (window, &r);
-    check (IsWindow (window) && GetParent (window) == parent && r.right >= 1100 && r.bottom >= 764, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
+    check (IsWindow (window) && GetParent (window) == parent && r.right >= 660 && std::abs (r.bottom * 1100.0 / r.right - 764.0) < 3.0, "opens inside FL's window, %ld x %ld", r.right, r.bottom);
+    RECT free {};
+    SystemParametersInfoW (SPI_GETWORKAREA, 0, &free, 0);
+    check (r.bottom <= free.bottom - free.top && r.right <= free.right - free.left, "and fits the screen, which has %ld x %ld", free.right - free.left, free.bottom - free.top);
     const double scale = r.right / 1100.0;
     auto click = [&] (int x, int y)
     {

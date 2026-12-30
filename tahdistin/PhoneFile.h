@@ -22,7 +22,8 @@ std::unique_ptr<juce::AudioFormatReader> readPhoneFile (const juce::File&, doubl
 
 /** Windows has the encoder as well. */
 bool canWriteMp3();
-/** 256 kbit/s. False if there is none or the file can't be written, and then no file is left behind. */
-bool writeMp3 (const juce::File& wav, const juce::File& mp3);
+/** 256 kbit/s, or the best that there is below it. Empty when it worked. Otherwise what didn't, for whoever has to find out,
+    and then no file is left behind. */
+juce::String writeMp3 (const juce::File& wav, const juce::File& mp3);
 
 } // namespace julienne::tahdistin

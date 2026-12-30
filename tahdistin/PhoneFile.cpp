@@ -35,6 +35,7 @@ struct MediaFoundation
 {
     HMODULE platform = LoadLibraryExW (L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     HMODULE readers = LoadLibraryExW (L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE encoders = LoadLibraryExW (L"mf.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     decltype (&::MFStartup) startup = find<decltype (&::MFStartup)> (platform, "MFStartup");
     decltype (&::MFShutdown) shutdown = find<decltype (&::MFShutdown)> (platform, "MFShutdown");
     decltype (&::MFCreateFile) createFile = find<decltype (&::MFCreateFile)> (platform, "MFCreateFile");
@@ -44,6 +45,7 @@ struct MediaFoundation
     decltype (&::MFCreateAttributes) createAttributes = find<decltype (&::MFCreateAttributes)> (platform, "MFCreateAttributes");
     decltype (&::MFCreateMemoryBuffer) createBuffer = find<decltype (&::MFCreateMemoryBuffer)> (platform, "MFCreateMemoryBuffer");
     decltype (&::MFCreateSample) createSample = find<decltype (&::MFCreateSample)> (platform, "MFCreateSample");
+    decltype (&::MFTranscodeGetAudioOutputAvailableTypes) typesFor = find<decltype (&::MFTranscodeGetAudioOutputAvailableTypes)> (encoders, "MFTranscodeGetAudioOutputAvailableTypes");
     bool com = SUCCEEDED (CoInitializeEx (nullptr, COINIT_MULTITHREADED));
     bool runs = startup != nullptr && shutdown != nullptr && createFile != nullptr && createMediaType != nullptr && createReader != nullptr
                 && SUCCEEDED (startup (MF_VERSION, MFSTARTUP_LITE));
@@ -55,7 +57,7 @@ struct MediaFoundation
             shutdown();
         if (com)
             CoUninitialize();
-        for (const HMODULE m : { readers, platform })
+        for (const HMODULE m : { encoders, readers, platform })
             if (m != nullptr)
                 FreeLibrary (m);
     }
@@ -218,34 +220,65 @@ namespace
 
 constexpr UINT32 mp3Bytes = 32000;          // a second
 
-bool encode (const MediaFoundation& mf, const juce::AudioBuffer<float>& sound, UINT32 rate, const juce::File& mp3)
+/** The best that this Windows' encoder offers up to 256 kbit/s, exactly as it describes it. rate 0 = any. */
+void findMp3Type (const MediaFoundation& mf, UINT32 rate, UINT32 channels, Com<IMFMediaType>& best)
 {
-    const auto channels = (UINT32) sound.getNumChannels();
+    Com<IMFCollection> all;
+    DWORD count = 0;
+    if (mf.typesFor == nullptr || FAILED (mf.typesFor (MFAudioFormat_MP3, (DWORD) (MFT_ENUM_FLAG_ALL & ~MFT_ENUM_FLAG_FIELDOFUSE), nullptr, &all.p)) || FAILED (all->GetElementCount (&count)))
+        return;
+    UINT32 most = 0;
+    for (DWORD i = 0; i < count; ++i)
+    {
+        Com<IUnknown> one;
+        Com<IMFMediaType> type;
+        UINT32 r = 0, c = 0, bytes = 0;
+        if (FAILED (all->GetElement (i, &one.p)) || FAILED (one->QueryInterface (IID_PPV_ARGS (&type.p)))
+            || FAILED (type->GetUINT32 (MF_MT_AUDIO_SAMPLES_PER_SECOND, &r)) || FAILED (type->GetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, &c)) || FAILED (type->GetUINT32 (MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &bytes)))
+            continue;
+        if ((rate != 0 && (r != rate || c != channels)) || bytes > mp3Bytes || bytes <= most)
+            continue;
+        most = bytes;
+        std::swap (best.p, type.p);
+    }
+}
+
+/** Empty when it worked, otherwise what didn't. */
+juce::String encode (const MediaFoundation& mf, const juce::AudioBuffer<float>& sound, UINT32 rate, const juce::File& mp3)
+{
+    HRESULT result = S_OK;
+    const auto failed = [&] (HRESULT r) { result = r; return FAILED (r); };
+    const auto why = [&] (const char* step) { return juce::String (step) + " " + juce::String::toHexString ((int) result); };
+
+    auto channels = (UINT32) sound.getNumChannels();
+    Com<IMFMediaType> to, from;
+    findMp3Type (mf, rate, channels, to);
+    if (to.p == nullptr)
+        findMp3Type (mf, rate, channels = 2, to);               // one that has no mono
+    if (to.p == nullptr)
+        return "no format";
+
     Com<IMFByteStream> bytes;
     Com<IMFAttributes> how;
     Com<IMFSinkWriter> writer;
-    if (FAILED (mf.createFile (MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, mp3.getFullPathName().toWideCharPointer(), &bytes.p))
-        || FAILED (mf.createAttributes (&how.p, 1)) || FAILED (how->SetGUID (MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MP3))
-        || FAILED (mf.createWriter (nullptr, bytes.p, how.p, &writer.p)))
-        return false;
+    if (failed (mf.createFile (MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE, mp3.getFullPathName().toWideCharPointer(), &bytes.p)))
+        return why ("file");
+    if (failed (mf.createAttributes (&how.p, 1)) || failed (how->SetGUID (MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MP3))
+        || failed (mf.createWriter (nullptr, bytes.p, how.p, &writer.p)))
+        return why ("writer");
 
-    Com<IMFMediaType> to, from;
-    if (FAILED (mf.createMediaType (&to.p)) || FAILED (mf.createMediaType (&from.p)))
-        return false;
-    for (IMFMediaType* const t : { to.p, from.p })
-        if (FAILED (t->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio)) || FAILED (t->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, channels)) || FAILED (t->SetUINT32 (MF_MT_AUDIO_SAMPLES_PER_SECOND, rate)))
-            return false;
-    // What the encoder asks for: MPEGLAYER3WAVEFORMAT behind the usual fields.
-    const UINT16 frame = (UINT16) (144 * mp3Bytes * 8 / rate);
-    const UINT16 layer3[] { 1, 2, 0, frame, 1, 0 };            // id, no padding (32 bits), bytes of a block, frames in it, delay
-    if (FAILED (to->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_MP3)) || FAILED (to->SetUINT32 (MF_MT_AUDIO_AVG_BYTES_PER_SECOND, mp3Bytes)) || FAILED (to->SetUINT32 (MF_MT_AUDIO_BLOCK_ALIGNMENT, 1))
-        || FAILED (to->SetBlob (MF_MT_USER_DATA, reinterpret_cast<const UINT8*> (layer3), sizeof (layer3)))
-        || FAILED (from->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_PCM)) || FAILED (from->SetUINT32 (MF_MT_AUDIO_BITS_PER_SAMPLE, 16)) || FAILED (from->SetUINT32 (MF_MT_AUDIO_BLOCK_ALIGNMENT, 2 * channels))
-        || FAILED (from->SetUINT32 (MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 2 * channels * rate)))
-        return false;
+    if (failed (mf.createMediaType (&from.p)) || failed (from->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Audio)) || failed (from->SetGUID (MF_MT_SUBTYPE, MFAudioFormat_PCM))
+        || failed (from->SetUINT32 (MF_MT_AUDIO_NUM_CHANNELS, channels)) || failed (from->SetUINT32 (MF_MT_AUDIO_SAMPLES_PER_SECOND, rate))
+        || failed (from->SetUINT32 (MF_MT_AUDIO_BITS_PER_SAMPLE, 16)) || failed (from->SetUINT32 (MF_MT_AUDIO_BLOCK_ALIGNMENT, 2 * channels))
+        || failed (from->SetUINT32 (MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 2 * channels * rate)))
+        return why ("sound");
     DWORD stream = 0;
-    if (FAILED (writer->AddStream (to.p, &stream)) || FAILED (writer->SetInputMediaType (stream, from.p, nullptr)) || FAILED (writer->BeginWriting()))
-        return false;
+    if (failed (writer->AddStream (to.p, &stream)))
+        return why ("output");
+    if (failed (writer->SetInputMediaType (stream, from.p, nullptr)))
+        return why ("input");
+    if (failed (writer->BeginWriting()))
+        return why ("beginning");
 
     const int all = sound.getNumSamples();
     for (int at = 0; at < all; at += (int) rate)
@@ -255,20 +288,20 @@ bool encode (const MediaFoundation& mf, const juce::AudioBuffer<float>& sound, U
         Com<IMFMediaBuffer> buffer;
         BYTE* start = nullptr;
         const DWORD size = (DWORD) n * 2 * channels;
-        if (FAILED (mf.createBuffer (size, &buffer.p)) || FAILED (buffer->Lock (&start, nullptr, nullptr)))
-            return false;
+        if (failed (mf.createBuffer (size, &buffer.p)) || failed (buffer->Lock (&start, nullptr, nullptr)))
+            return why ("memory");
         for (int i = 0; i < n; ++i)
             for (UINT32 c = 0; c < channels; ++c)
             {
-                const auto v = (juce::int16) juce::jlimit (-32767, 32767, juce::roundToInt (32767.0f * sound.getSample ((int) c, at + i)));
+                const auto v = (juce::int16) juce::jlimit (-32767, 32767, juce::roundToInt (32767.0f * sound.getSample (juce::jmin ((int) c, sound.getNumChannels() - 1), at + i)));
                 std::memcpy (start + 2 * ((UINT32) i * channels + c), &v, 2);
             }
         buffer->Unlock();
-        if (FAILED (buffer->SetCurrentLength (size)) || FAILED (mf.createSample (&sample.p)) || FAILED (sample->AddBuffer (buffer.p))
-            || FAILED (sample->SetSampleTime (10000000LL * at / rate)) || FAILED (sample->SetSampleDuration (10000000LL * n / rate)) || FAILED (writer->WriteSample (stream, sample.p)))
-            return false;
+        if (failed (buffer->SetCurrentLength (size)) || failed (mf.createSample (&sample.p)) || failed (sample->AddBuffer (buffer.p))
+            || failed (sample->SetSampleTime (10000000LL * at / rate)) || failed (sample->SetSampleDuration (10000000LL * n / rate)) || failed (writer->WriteSample (stream, sample.p)))
+            return why ("sample");
     }
-    return SUCCEEDED (writer->Finalize());
+    return failed (writer->Finalize()) ? why ("end") : juce::String();
 }
 
 } // namespace
@@ -278,21 +311,25 @@ bool canWriteMp3()
     static const bool can = []
     {
         const MediaFoundation mf;
-        return mf.runs && mf.createWriter != nullptr && mf.createAttributes != nullptr && mf.createBuffer != nullptr && mf.createSample != nullptr;
+        if (! mf.runs || mf.createWriter == nullptr || mf.createAttributes == nullptr || mf.createBuffer == nullptr || mf.createSample == nullptr)
+            return false;
+        Com<IMFMediaType> any;
+        findMp3Type (mf, 0, 0, any);
+        return any.p != nullptr;
     }();
     return can;
 }
 
-bool writeMp3 (const juce::File& wav, const juce::File& mp3)
+juce::String writeMp3 (const juce::File& wav, const juce::File& mp3)
 {
     if (! canWriteMp3())
-        return false;
+        return "no encoder";
     juce::AudioBuffer<float> sound;
     int rate = 0;
     {
         const std::unique_ptr<juce::AudioFormatReader> reader (juce::WavAudioFormat().createReaderFor (wav.createInputStream().release(), true));
         if (reader == nullptr || reader->lengthInSamples < 1)
-            return false;
+            return "nothing to read";
         // An MP3 has only these rates.
         rate = juce::roundToInt (reader->sampleRate);
         const int fits = rate == 32000 || rate == 44100 || rate == 48000 ? rate : rate % 11025 == 0 ? 44100 : 48000;
@@ -311,16 +348,16 @@ bool writeMp3 (const juce::File& wav, const juce::File& mp3)
     if (const float loudest = sound.getMagnitude (0, sound.getNumSamples()); loudest > 0.99f)
         sound.applyGain (0.99f / loudest);                      // a WAV may go above 0 dB, an MP3 would distort
     const MediaFoundation mf;
-    const bool good = mf.runs && encode (mf, sound, (UINT32) rate, mp3);
-    if (! good)
+    const juce::String problem = mf.runs ? encode (mf, sound, (UINT32) rate, mp3) : juce::String ("not started");
+    if (problem.isNotEmpty())
         mp3.deleteFile();
-    return good;
+    return problem;
 }
 
 #else
 
 bool canWriteMp3() { return false; }
-bool writeMp3 (const juce::File&, const juce::File&) { return false; }
+juce::String writeMp3 (const juce::File&, const juce::File&) { return "only on Windows"; }
 
 juce::String phoneExtensions() { return {}; }
 std::unique_ptr<juce::AudioFormatReader> readPhoneFile (const juce::File&, double, juce::String&) { return nullptr; }

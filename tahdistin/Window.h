@@ -67,6 +67,9 @@ public:
     void filesDropped (const juce::StringArray&, int, int) override;
 
     static constexpr int width = 1100, height = 764;
+    /** Smaller, when it would not be seen whole there. Before it goes on the desktop, and only where nobody else scales it. */
+    void fitInto (juce::Rectangle<float> area);
+    float getDesktopScaleFactor() const override;
 
 private:
     /** Whose amounts the panel shows. */
@@ -192,6 +195,7 @@ private:
     std::shared_ptr<const Source> source;                   // the take that the window knows about
     juce::File file;                                        // that was written last
     std::shared_ptr<const Outcome> zoomedFor;
+    float fit = 1.0f;
     juce::uint32 pressedAt = 0;
     const juce::Component* pressed = nullptr;
     int savedEdition = -1;

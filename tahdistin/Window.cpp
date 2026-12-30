@@ -1224,7 +1224,7 @@ juce::File Window::write()
     if (there == juce::File() || ! folder.createDirectory())
         return {};
     const juce::File out = folder.getNonexistentChildFile (there.getFileNameWithoutExtension(), ".mp3", false);
-    const bool written = writeMp3 (there, out);
+    const bool written = writeMp3 (there, out).isEmpty();
     there.getParentDirectory().deleteRecursively();
     return written ? out : juce::File();
 }
@@ -1261,12 +1261,12 @@ void Window::saveAs (bool asMp3)
         const juce::File other = file.withFileExtension (asMp3 ? "mp3" : "wav");
         if (! other.existsAsFile())
         {
-            if (const bool written = asMp3 ? writeMp3 (file, other) : false; ! written)
+            if (const juce::String problem = asMp3 ? writeMp3 (file, other) : "not an MP3"; problem.isNotEmpty())
             {
                 if (const juce::File again = asMp3 ? juce::File() : write(); again != juce::File())
                     file = again;
                 else
-                    return tell (Event::words, "The file couldn't be written.", true);
+                    return tell (Event::words, asMp3 ? "The MP3 couldn't be written (" + problem + "). The WAV is there." : juce::String ("The file couldn't be written."), true);
             }
             else
                 file = other;
@@ -1278,6 +1278,14 @@ void Window::saveAs (bool asMp3)
     }
     refresh();
 }
+
+//==============================================================================
+void Window::fitInto (juce::Rectangle<float> area)
+{
+    fit = juce::jlimit (0.6f, 1.0f, juce::jmin (area.getWidth() / width, area.getHeight() / height));
+}
+
+float Window::getDesktopScaleFactor() const { return fit * juce::Component::getDesktopScaleFactor(); }
 
 //==============================================================================
 bool Window::key (const juce::KeyPress& k)
