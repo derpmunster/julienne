@@ -73,7 +73,7 @@ void Trace::refresh()
     place = juce::jlimit (0.0, lengthSeconds(), place);
     keepInside();
     setMouseCursor (now == nullptr && ! session.isRecording() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::IBeamCursor);
-    setHelpText (now == nullptr ? "A recorded guitar, a voice or anything else up to ten minutes: WAV, AIFF, MP3, FLAC or OGG."
+    setHelpText (now == nullptr ? "A recorded guitar, a voice or anything else up to ten minutes: " + juce::String (Session::extensions().contains ("m4a") ? "WAV, AIFF, MP3, M4A, FLAC or OGG." : "WAV, AIFF, MP3, FLAC or OGG.")
                                 : "Drag to select, double-click for a whole phrase or gap. The wheel zooms. Hold Alt to select between beats.");
     if (! session.isRecording())
         levels.clear();

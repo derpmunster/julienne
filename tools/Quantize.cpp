@@ -71,7 +71,7 @@ int main (int count, char** arguments)
             const guitar::Reading& reading = readings[std::min (suggestion, readings.size() - 1)];
             const guitar::Correction correction = guitar::findCorrection (audio, strums, reading, bpm);
             const std::string name = std::filesystem::path (argument).stem().string();
-            if (correction.moves.empty())
+            if (! correction.clear)
             {
                 std::printf ("%s: not understood, so it stays as it is\n", name.c_str());
                 continue;

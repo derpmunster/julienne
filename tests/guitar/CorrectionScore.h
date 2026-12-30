@@ -88,7 +88,7 @@ inline CorrectionScore scoreCorrection (const Take& played, const Take& take, co
     CorrectionScore out;
     out.name = take.name;
     out.beatRight = judge (reading.beats, take.beats) == Beats::right;
-    out.understood = ! correction.moves.empty();
+    out.understood = correction.clear;
     out.loudness = correction.loudness;
     out.strums = (int) correction.moves.size();
     for (const guitar::Move& m : correction.moves)

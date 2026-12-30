@@ -193,8 +193,9 @@ Fit fitBeat (const Take& take, std::vector<double> written, double beatLength)
     return fit;
 }
 
-/** The fewest places that explain the strums: one more is only taken when it makes them clearly more likely. */
-Fit divideBeat (const Take& take, double beatLength)
+/** The fewest places that explain the strums: one more is only taken when it makes them clearly more likely.
+    halfIsEmpty: also when nobody plays on the half of the beat, which is among the places from the start. */
+Fit divideBeat (const Take& take, double beatLength, bool halfIsEmpty)
 {
     const double worth = placeWorth * std::log ((double) take.at.size());
     Fit best = fitBeat (take, { 0.0, 0.5 }, beatLength);
@@ -210,7 +211,11 @@ Fit divideBeat (const Take& take, double beatLength)
             if (((k + 1 < written.size() ? written[k + 1] : 1.0) - written[k]) * beatLength < 0.07)
                 return false;
         Fit tried = fitBeat (take, written, beatLength);
-        if (tried.likelihood - cost <= best.likelihood || *std::min_element (tried.share.begin() + 1, tried.share.end()) * (double) take.at.size() < habit)
+        double fewest = 1.0;
+        for (size_t k = 1; k < tried.share.size(); ++k)
+            if (! halfIsEmpty || tried.written[k] != 0.5)
+                fewest = std::min (fewest, tried.share[k]);
+        if (tried.likelihood - cost <= best.likelihood || fewest * (double) take.at.size() < habit)
             return false;
         best = std::move (tried);
         return true;
@@ -458,6 +463,31 @@ void correctLoudness (const AudioData& audio, const Take& take, Correction& out)
     }
 }
 
+/** Where the strums belong, with the tempo that this shows. Returns how many of them have a place, 0 to 1. */
+double placeStrums (Take& take, Fit& fit, Tempo& tempo, bool halfIsEmpty)
+{
+    const double length = tempo.length();
+    for (int round = 0; round < 3; ++round)
+    {
+        take.count (tempo);
+        fit = divideBeat (take, length, halfIsEmpty);
+        fitBar (take, fit, length);
+        choosePlaces (take, fit, length);
+        followStrums (take, fit, tempo);
+    }
+    take.count (tempo);
+    fitBar (take, fit, length);
+    choosePlaces (take, fit, length);
+
+    double placed = 0.0, all = 0.0;
+    for (size_t i = 0; i < take.strums.size(); ++i)
+    {
+        all += take.strums[i].strength;
+        placed += fit.belongs[i] >= clear ? take.strums[i].strength : 0.0;
+    }
+    return placed / std::max (all, 1.0e-9);
+}
+
 /** Every strum onto the strict grid, also those without a clear place. */
 void findGrid (const Take& take, const Fit& fit, double beat, Correction& out)
 {
@@ -548,13 +578,14 @@ void findEvenLoudness (const AudioData& audio, const Take& take, Correction& out
 
 } // namespace
 
-Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm)
+Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm, bool asBefore)
 {
     if (reading.isShort)
     {
         Correction out = correctShort (strums, reading, songBpm);
         if (! out.moves.empty())
         {
+            out.clear = true;
             Take take;
             take.strums = strums;
             findEvenLoudness (audio, take, out);
@@ -572,29 +603,22 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
     take.beatsInBar = std::max (1, reading.beatsInBar);
     take.firstBar = reading.firstBar;
     Tempo tempo { reading.beats };
-    const double length = tempo.length();
-
     Fit fit;
-    for (int round = 0; round < 3; ++round)
-    {
-        take.count (tempo);
-        fit = divideBeat (take, length);
-        fitBar (take, fit, length);
-        choosePlaces (take, fit, length);
-        followStrums (take, fit, tempo);
-    }
-    take.count (tempo);
-    fitBar (take, fit, length);
-    choosePlaces (take, fit, length);
-
-    double placed = 0.0, all = 0.0;
-    for (size_t i = 0; i < strums.size(); ++i)
-    {
-        all += strums[i].strength;
-        placed += fit.belongs[i] >= clear ? strums[i].strength : 0.0;
-    }
-    if (placed < 0.6 * all)
+    constexpr double enough = 0.6;
+    out.clear = placeStrums (take, fit, tempo, false) >= enough;
+    if (! out.clear && asBefore)
         return out;
+    if (! out.clear)
+    {
+        tempo = { reading.beats };
+        out.clear = placeStrums (take, fit, tempo, true) >= enough;
+    }
+    if (! out.clear)                            // the few places that there are would be chance
+    {
+        tempo = { reading.beats };
+        take.count (tempo);
+        std::fill (fit.belongs.begin(), fit.belongs.end(), 0.0);
+    }
 
     // A tempo that is nearly a whole number is that number: it was set in some project.
     const double own = measureTempo (take, fit, tempo), whole = std::round (own);
@@ -625,10 +649,14 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
         out.moves.push_back (move);
     }
 
+    if (! out.clear)                            // they stay where they are between the beats
+        for (size_t i = 0; i < strums.size(); ++i)
+            out.moves[i].to = take.at[i] * beat;
+
     // The take as a whole stays where it is.
     std::vector<double> shifts;
     for (const Move& m : out.moves)
-        if (m.place >= 0)
+        if (m.place >= 0 || ! out.clear)
             shifts.push_back (m.from - m.to);
     out.firstBar = middleOf (shifts);
     for (Move& m : out.moves)
@@ -637,7 +665,7 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
     // What has no place goes along with the strums around it, and wholly with one that is close.
     constexpr double close = 0.12;          // seconds
     const int count = (int) out.moves.size();
-    for (int i = 0; i < count; ++i)
+    for (int i = 0; i < count && out.clear; ++i)
     {
         Move& m = out.moves[(size_t) i];
         if (m.place >= 0)

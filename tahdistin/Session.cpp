@@ -1,5 +1,8 @@
 #include "Session.h"
 #include "Ends.h"
+#include "PhoneFile.h"
+
+#include "../app/LoopFile.h"
 
 #include <juce_data_structures/juce_data_structures.h>
 
@@ -60,6 +63,11 @@ void keepPlayingSide (Pcm& pcm)
     pcm.data.resize (pcm.data.size() / 2);
     pcm.data.shrink_to_fit();
     pcm.channels = 1;
+}
+
+bool isListed (const juce::File& file, const juce::String& extensions)
+{
+    return juce::WildcardFileFilter (extensions, {}, {}).isFileSuitable (file);
 }
 
 std::shared_ptr<Source> made (Pcm pcm)
@@ -143,6 +151,13 @@ Session::~Session()
 }
 
 //==============================================================================
+juce::String Session::extensions() { return LoopFile::extensions() + phoneExtensions(); }
+
+juce::String Session::unreadable (const juce::String& fileName)
+{
+    return fileName + " can't be read. WAV, AIFF, MP3, " + (phoneExtensions().isEmpty() ? "" : "M4A, ") + "FLAC and OGG work.";
+}
+
 void Session::load (const juce::File& file)
 {
     const int ticket = ++wanted;
@@ -154,9 +169,12 @@ void Session::load (const juce::File& file)
             return;
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
-        const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        juce::String why;
+        if (reader == nullptr && isListed (file, phoneExtensions()))
+            reader = readPhoneFile (file, longestTake, why);
         if (reader == nullptr || reader->sampleRate < 8000.0 || reader->sampleRate > 400000.0 || reader->lengthInSamples <= 0)
-            return arrive (nullptr, file.getFileName() + " can't be read. WAV, AIFF, MP3, FLAC and OGG work.", ticket);
+            return arrive (nullptr, why.isNotEmpty() ? why : unreadable (file.getFileName()), ticket);
         if ((double) reader->lengthInSamples > longestTake * reader->sampleRate)
             return arrive (nullptr, file.getFileName() + " is longer than ten minutes.", ticket);
         auto s = made (decode (*reader));
@@ -419,6 +437,7 @@ void Session::order()
     o.confirmed = now.confirmed;
     o.beatsInBar = now.beatsInBar;
     o.barLater = now.barLater;
+    o.asBefore = now.countedBefore;
     o.fitBpm = now.fitBpm;
     o.timing = settings[settingTiming];
     o.loudness = settings[settingLoudness];
@@ -505,6 +524,7 @@ bool Session::trimEnds()
     if (now.silence.known())
         noiseAlone = Cuts (std::vector<Piece> { { now.silence.from, now.silence.to } }).render (*now.source->audio, 0);
     const Ends e = findEnds (now.cuts.render (*now.source->audio, 0), now.silence.known() ? &noiseAlone : nullptr);
+    unclearEnds = e.unclear;
     if (e.from <= 0 && e.fade <= 0)
         return false;
     // Noise finds out best from the silence around the playing what the noise is, so that has to be noted before it goes.
@@ -543,7 +563,7 @@ void Session::learnNoise (Selection s)
 /** Another count: it is looked at and listened to before anything moves. */
 void Session::askAgain()
 {
-    now.evenBars = false;
+    now.evenBars = now.countedBefore = false;
     settings[settingOn] = 0.0f;
 }
 
@@ -886,6 +906,7 @@ Saved Session::saved() const
         take.setProperty ("confirmed", now.confirmed, nullptr);
         take.setProperty ("listens", now.listens, nullptr);
         take.setProperty ("evenBars", now.evenBars, nullptr);
+        take.setProperty ("countedBefore", now.countedBefore, nullptr);
         take.setProperty ("startBeat", now.startBeat, nullptr);
         take.setProperty ("placedByHand", now.placedByHand, nullptr);
 
@@ -999,6 +1020,7 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
             now.confirmed = take["confirmed"];
             now.listens = take.getProperty ("listens", true);       // up to 0.2.0 every take was listened to
             now.evenBars = take.getProperty ("evenBars", ! take.hasProperty ("listens") && ! isOn (settingOn));
+            now.countedBefore = take.getProperty ("countedBefore", true);
             now.startBeat = take["startBeat"];
             now.placedByHand = take["placedByHand"];
 

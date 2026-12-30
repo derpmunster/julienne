@@ -1,7 +1,5 @@
 #include "Window.h"
 
-#include "../app/LoopFile.h"
-
 namespace julienne::tahdistin
 {
 
@@ -524,7 +522,8 @@ void Window::trimEnds()
         trace.showAll();
     else
     {
-        sent = "Nothing to trim: the take begins and ends with playing.";
+        sent = session.endsAreUnclear() ? "Can't tell the noise from the playing here. Drag over the part you don't want and press Delete."
+                                        : "Nothing to trim: the take begins and ends with playing.";
         hint.clear();
         refresh();
     }
@@ -723,18 +722,22 @@ void Window::setDropping (bool now)
 
 void Window::choose()
 {
-    dialog.show (*this, "Load a recording", LoopFile::extensions(), [this] (const juce::File& file) { replaceTake ([this, file] { session.load (file); }); });
+    dialog.show (*this, "Load a recording", Session::extensions(), [this] (const juce::File& file) { replaceTake ([this, file] { session.load (file); }); });
 }
 
 bool Window::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    return ! session.isRecording() && files.size() > 0 && juce::WildcardFileFilter (LoopFile::extensions(), {}, {}).isFileSuitable (juce::File (files[0]));
+    return ! session.isRecording() && files.size() > 0;             // what can't be read gets an answer, not silence
 }
 
 void Window::filesDropped (const juce::StringArray& files, int, int)
 {
     setDropping (false);
-    replaceTake ([this, file = juce::File (files[0])] { session.load (file); });
+    const juce::File file (files[0]);
+    if (juce::WildcardFileFilter (Session::extensions(), {}, {}).isFileSuitable (file))
+        replaceTake ([this, file] { session.load (file); });
+    else
+        session.complain (Session::unreadable (file.getFileName()));
 }
 
 } // namespace julienne::tahdistin

@@ -186,7 +186,7 @@ void measureSound (const Source& source, const Options& options)
         const Take take = prepare (source.read (i), i, options);
         const std::vector<guitar::Strum> strums = strumsOf (take, options);
         const guitar::Correction correction = guitar::findCorrection (take.audio, strums, guitar::findBeats (take.audio, strums, options.tempo ? 60.0 / take.beatLength() : 0.0).front());
-        if (correction.moves.empty())
+        if (! correction.clear)
             return;
         const guitar::Plan plan = guitar::Splicer (take.audio, correction).plan (1.0, 1.0);
         scores[(size_t) i] = scoreSound (take.audio, guitar::render (take.audio, plan), correction, plan, 1.0);
@@ -521,6 +521,29 @@ void checkBeats()
 
 void checkCorrection()
 {
+    std::puts ("Every count that is offered or typed");
+    {
+        const std::vector<Take> takes = madeUpTakes (false);
+        std::mutex guard;
+        int counts = 0, answered = 0;
+        forEveryTake ((int) takes.size(), [&] (int index)
+        {
+            const Take& take = takes[(size_t) index];
+            const std::vector<guitar::Strum> strums = guitar::findStrums (take.audio);
+            for (const double typed : { 0.0, 60.0 / take.beatLength(), 97.0 })
+                for (const guitar::Reading& r : guitar::findBeats (take.audio, strums, typed))
+                {
+                    const guitar::Correction c = guitar::findCorrection (take.audio, strums, r);
+                    const bool good = c.bpm > 0.0 && std::isfinite (c.bpm) && c.moves.size() == strums.size()
+                                      && std::all_of (c.moves.begin(), c.moves.end(), [] (const guitar::Move& m) { return std::isfinite (m.to) && std::isfinite (m.grid) && m.to >= 0.0; });
+                    const std::lock_guard lock (guard);
+                    ++counts;
+                    answered += good;
+                }
+        });
+        check (answered == counts, std::to_string (answered) + " of " + std::to_string (counts) + " have beats to work with");
+    }
+
     std::puts ("The correction, on a list of strums where every mistake is known");
     // Eight bars of eighths at 120. Every off-beat is 20 ms late, because that is how this player plays.
     constexpr double beat = 0.5, late = 0.020;

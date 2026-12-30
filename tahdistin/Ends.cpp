@@ -71,12 +71,57 @@ struct Empty
     int steps = 0;                      // -1 = nobody plays at all
     std::array<float, 2> limit {};      // nothing but noise is below it, in both bands
     bool noisy = false;                 // and that noise can be heard
+    bool capped = false;                // it is louder than what is sure to be no soft playing, so the limit is below it
 };
 
-/** What is empty at the beginning of `level`. The end is looked at the same way, from behind. */
-Empty emptyPart (const std::array<std::vector<float>, 2>& level, float loud, const Levels* noise)
+constexpr int still = 50;                                                   // steps: half a second
+
+/** A second at the beginning that stays as it is, in both bands: hum or hiss, not a string. How loud it is and how much it
+    wavers. */
+struct Steady
 {
-    constexpr int still = 50;                                               // half a second
+    bool there = false;
+    std::array<float, 2> level {}, wavers {};
+};
+
+Steady steadyStart (const std::array<std::vector<float>, 2>& level)
+{
+    constexpr int parts = 4, part = still / 2, skipped = 5;                 // a recorder's first moment is its own
+    Steady out;
+    if ((int) level[0].size() < skipped + parts * part)
+        return out;
+    out.there = true;
+    for (size_t b = 0; b < 2; ++b)
+    {
+        const auto from = level[b].begin() + skipped;
+        out.level[b] = middle ({ from, from + parts * part });
+        out.wavers[b] = middle ({ from, from + parts * part }, 0.9) - out.level[b];
+        for (int p = 0; p < parts; ++p)
+            out.there = out.there && std::abs (middle ({ from + p * part, from + (p + 1) * part }) - out.level[b]) < 0.8f;
+        out.there = out.there && out.wavers[b] < 3.0f;
+    }
+    return out;
+}
+
+/** What nothing in the take is quieter than is its noise. A string that rings on for a second without getting quieter is
+    louder than what comes after it, so it isn't taken for noise. And the playing has to stand out from it: a wall of
+    distorted chords is steady too. */
+bool isFloor (const Steady& noise, const std::array<std::vector<float>, 2>& level)
+{
+    constexpr float standsOut = 8.0f;           // dB
+    if (! noise.there || std::max (middle (level[0], 0.9) - noise.level[0], middle (level[1], 0.9) - noise.level[1]) < standsOut)
+        return false;
+    for (size_t b = 0; b < 2; ++b)
+        for (int i = 0; i + 10 <= (int) level[b].size(); i += 5)
+            if (middle ({ level[b].begin() + i, level[b].begin() + i + 10 }) < noise.level[b] - 2.5f)
+                return false;
+    return true;
+}
+
+/** What is empty at the beginning of `level`. The end is looked at the same way, from behind.
+    loudNoise: is known to be noise, and may be too loud to be told from soft playing otherwise. */
+Empty emptyPart (const std::array<std::vector<float>, 2>& level, float loud, const Levels* noise, const Steady* loudNoise = nullptr)
+{
     const int count = (int) level[0].size();
     Empty out;
     if (count < 2 * still)
@@ -93,6 +138,7 @@ Empty emptyPart (const std::array<std::vector<float>, 2>& level, float loud, con
         {
             quietest = middle (noise->band[b]);
             wavers = middle (noise->band[b], 0.9) - quietest;
+            out.capped = out.capped || quietest + 3.0f > loud - 23.0f;     // also after its last moments were faded out
         }
         for (int i = 0; i + still <= count; i += 5)
         {
@@ -104,7 +150,14 @@ Empty emptyPart (const std::array<std::vector<float>, 2>& level, float loud, con
                 wavers = middle ({ at, at + still }, 0.9) - all;
             }
         }
+        if (loudNoise != nullptr)
+        {
+            out.noisy = true;
+            limit[b] = std::max (inaudible, loudNoise->level[b] + std::clamp (3.0f * loudNoise->wavers[b], 1.5f, 5.0f));
+            continue;
+        }
         out.noisy = out.noisy || (quietest > inaudible && quietest < 0.0f);
+        out.capped = out.capped || quietest + 1.5f > loud - 23.0f;
         limit[b] = std::max (inaudible, std::min (quietest + std::clamp (3.0f * wavers, 1.5f, 5.0f), loud - 23.0f));
     }
 
@@ -128,7 +181,8 @@ Empty emptyPart (const std::array<std::vector<float>, 2>& level, float loud, con
     {
         const Sound& s = sounds[i];
         const int length = s.to - s.from, alone = i + 1 < sounds.size() ? sounds[i + 1].from - s.to : count;
-        const bool slip = length <= 2 || (length <= 6 && s.peak < 6.0f) || (alone > still && (length <= 4 || (length <= 20 && s.level < loud - 14.0f)));
+        const bool soft = loudNoise == nullptr && s.level < loud - 14.0f;   // in loud noise that could be all that is heard of a note
+        const bool slip = length <= 2 || (length <= 6 && s.peak < 6.0f) || (alone > still && (length <= 4 || (length <= 20 && soft)));
         if (! slip)
         {
             out.steps = s.from;
@@ -143,7 +197,7 @@ Empty emptyPart (const std::array<std::vector<float>, 2>& level, float loud, con
 
 Ends findEnds (const AudioData& a, const AudioData* noiseAlone)
 {
-    const Ends whole { 0, a.frames, 0 };
+    Ends whole { 0, a.frames, 0 };
     Levels levels (a);
     if (levels.count < 100)
         return whole;
@@ -157,12 +211,32 @@ Ends findEnds (const AudioData& a, const AudioData* noiseAlone)
     std::unique_ptr<const Levels> noise;
     if (noiseAlone != nullptr)
         noise = std::make_unique<const Levels> (*noiseAlone);
-    const Empty first = emptyPart (levels.band, loud, noise.get());
-    for (auto& b : levels.band)
-        std::reverse (b.begin(), b.end());
-    const Empty last = emptyPart (levels.band, loud, noise.get());
-    for (auto& b : levels.band)
-        std::reverse (b.begin(), b.end());
+    const auto turnAround = [&levels] { for (auto& b : levels.band) std::reverse (b.begin(), b.end()); };
+    Empty first = emptyPart (levels.band, loud, noise.get());
+    const Steady atStart = steadyStart (levels.band);
+    turnAround();
+    Empty last = emptyPart (levels.band, loud, noise.get());
+    const Steady atEnd = steadyStart (levels.band);
+    turnAround();
+
+    // Noise that is nearly as loud as the playing. It has to be the take's floor, and it is looked for only where the
+    // search above is in doubt, so that a take with less noise is never touched by it.
+    bool loudNoise = false;
+    const bool nothing = first.steps >= 0 && last.steps >= 0 && first.steps <= 10 && last.steps <= 60;
+    if (nothing || first.capped || last.capped)
+    {
+        const bool start = isFloor (atStart, levels.band), end = isFloor (atEnd, levels.band);
+        whole.unclear = noise == nullptr && (atStart.there || atEnd.there);
+        if (start || end)
+        {
+            const Steady& floor = start ? atStart : atEnd;
+            first = emptyPart (levels.band, loud, nullptr, &floor);
+            turnAround();
+            last = emptyPart (levels.band, loud, nullptr, &floor);
+            turnAround();
+            loudNoise = true;
+        }
+    }
     const int before = first.steps, after = last.steps;
     if (before < 0 || after < 0)
         return whole;
@@ -171,11 +245,13 @@ Ends findEnds (const AudioData& a, const AudioData* noiseAlone)
     Ends out = whole;
     if (before > 10)
         out.from = (before - 5) * levels.step;
-    if (after > 60)
+    const int air = loudNoise || last.capped ? 80 : 40;                                    // and the louder the noise, the longer
+    if (after > air + 20)
     {
-        out.to = (levels.count - after + 40) * levels.step;
-        out.fade = 30 * levels.step;
+        out.to = (levels.count - after + air) * levels.step;
+        out.fade = (air - 10) * levels.step;
     }
+    out.unclear = whole.unclear && out.from == 0 && out.fade == 0;
     if (out.to - out.from < a.sampleRate / 2)
         return whole;
 

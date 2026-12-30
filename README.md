@@ -47,9 +47,9 @@ The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/)
 
 | Where | What it does |
 | --- | --- |
-| Record, Load | A take from the mixer track, together with the song, or from a file of up to ten minutes |
+| Record, Load | A take from the mixer track, together with the song, or from a file of up to ten minutes, phone recordings (M4A) too |
 | The paper | Drag to select, jumping to the beats. Delete, Silence, Fade, Keep only this. The recording never changes, and everything can be undone |
-| Trim ends | One click cuts off the empty start before the first note and the leftover tail after the last one |
+| Trim ends | One click cuts off the empty start before the first note and the leftover tail after the last one, through hum and hiss too |
 | Rate | Detect finds the tempo and the bars, or type the tempo. Other ways to count, beats in a bar, and where beat 1 is |
 | Pacing | Quantize moves the strums, and a second press takes it back. Timing and Loudness bring them to where and how loud you usually play them. Extreme puts them exactly on the grid |
 | Cleaning | Noise (hiss, static, hum), Clicks, and Peaks |

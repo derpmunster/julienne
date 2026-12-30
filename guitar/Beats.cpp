@@ -32,6 +32,7 @@ constexpr double clearlyAhead = 0.8;            // share of the best place for t
 constexpr double tempoAhead = 8.0;              // what the best tempo has to be better by, to be sure of it
 constexpr double cutAt = 0.02;                  // seconds: a strum this early means that the recording was trimmed to it
 constexpr double trimmed = 1.0;                 // what that says for a beat on this strum, as a logarithm
+constexpr double never = -1.0e6;                // where the count can't start
 constexpr double fourIsUsual = 2.0;             // what another length of the bar has to be better by
 
 /** How likely a strum is at each place within a beat of this length, as a logarithm. */
@@ -476,6 +477,19 @@ struct Likeness
     std::vector<std::array<Clues, 4>> rows;     // for every beat and quarter of a beat
 };
 
+/** Most strums would fall a twelfth of a beat beside every sixteenth and triplet. Nobody plays like that, so the count
+    can't start here, and no correction would find a place for them. */
+bool isBesideAll (const std::vector<Heard>& strums, int start)
+{
+    int beside = 0;
+    for (const Heard& s : strums)
+    {
+        const int part = (int) std::lround (std::abs (onCircle (s.at - start, parts)));     // 1 and 5 are also 11 and 7
+        beside += part == 1 || part == 5;
+    }
+    return beside > 0.6 * (double) strums.size();
+}
+
 /** Strums on the second third of a beat: three equal eighths, not a swung pair. */
 bool hasThreeEighths (const std::vector<Heard>& strums, int start)
 {
@@ -508,7 +522,7 @@ struct Count
     double fit = 0.0;           // how well a bar of four fits on these beats, to compare one tempo with another
 };
 
-/** Four different places for the count on the same row of beats, the likeliest first. */
+/** Up to four different places for the count on the same row of beats, two at least, the likeliest first. */
 Count placeCount (const std::vector<double>& row, double seconds, const std::vector<Strum>& strums, const std::vector<Clues>& clues)
 {
     std::vector<Heard> heard;
@@ -537,6 +551,9 @@ Count placeCount (const std::vector<double>& row, double seconds, const std::vec
     if (strums.front().seconds < cutAt)
         for (int start = 0; start < (int) fits.size(); ++start)
             fits[(size_t) start] += trimmed * nearness (onCircle (heard.front().at - start, parts));
+    for (int start = 0; start < (int) fits.size(); ++start)
+        if (isBesideAll (heard, start))
+            fits[(size_t) start] = never;
 
     const double best = *std::max_element (fits.begin(), fits.end());
     double all = 0.0;
@@ -546,6 +563,8 @@ Count placeCount (const std::vector<double>& row, double seconds, const std::vec
     for (int n = 0; n < 4; ++n)
     {
         const int start = (int) (std::max_element (fits.begin(), fits.end()) - fits.begin()), part = start % parts;
+        if (n >= 2 && fits[(size_t) start] <= 0.0)          // the rest are places where it can't start
+            break;
 
         // A twelfth more or less is still the same beat.
         double share = 0.0;

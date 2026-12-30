@@ -160,6 +160,7 @@ if (JULIENNE_PLUGIN)
     # Tahdistin's take and window. It uses Julienne's reading of files and its open dialog.
     add_library (tahdistin_ui STATIC
         tahdistin/Case.cpp
+        tahdistin/PhoneFile.cpp
         tahdistin/Session.cpp
         tahdistin/Trace.cpp
         tahdistin/Window.cpp)
@@ -169,6 +170,9 @@ if (JULIENNE_PLUGIN)
         assets/fonts/NationalPark-Bold.ttf)
     set_target_properties (tahdistin_fonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_link_libraries (tahdistin_ui PRIVATE tahdistin_fonts PUBLIC tahdistin_engine julienne_ui)
+    if (WIN32)
+        target_link_libraries (tahdistin_ui PRIVATE mfuuid)     # only names; PhoneFile.cpp loads the DLLs when it needs them
+    endif()
     target_compile_definitions (tahdistin_ui PUBLIC TAHDISTIN_VERSION="${TAHDISTIN_VERSION}")
 
     add_subdirectory (fl)

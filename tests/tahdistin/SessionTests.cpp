@@ -11,6 +11,7 @@
 
 #include "../Check.h"
 #include "../guitar/MadeUp.h"
+#include "PhoneRecording.h"
 
 using namespace julienne;
 using namespace julienne::tests;
@@ -129,6 +130,47 @@ int main()
     check (s.isQuantized(), "and redone");
     s.load (folder().getChildFile ("nothing.wav"));
     check (settle (s) && s.problem().isNotEmpty() && s.source() != nullptr, "a file that can't be read leaves the take alone");
+
+    std::puts ("A phone's recording");
+    {
+        // A name that would be another one if it were read as an address.
+        const juce::File phone = folder().getChildFile (juce::String::fromUTF8 ("\xc3\x84\xc3\xa4ni #1 50%20.m4a")), broken = folder().getChildFile ("broken.m4a");
+        juce::MemoryOutputStream bytes;
+        check (juce::Base64::convertFromBase64 (bytes, phoneRecording) && phone.replaceWithData (bytes.getData(), bytes.getDataSize()) && broken.replaceWithText ("no sound at all"), "written");
+        tahdistin::Session t;
+        t.load (broken);
+        check (settle (t) && t.source() == nullptr && t.problem().contains ("broken.m4a can't be read"), "a broken one says so");
+        t.load (phone);
+        settle (t);
+       #if JUCE_WINDOWS
+        check (t.source() != nullptr && t.problem().isEmpty(), "opens %s", t.problem().toRawUTF8());
+        if (t.source() != nullptr)
+        {
+            const AudioData& a = *t.source()->audio;
+            const auto power = [&] (double from, double hz)             // how much of this note there is in 0.2 s
+            {
+                double x = 0.0, y = 0.0;
+                for (int n = (int) (from * a.sampleRate); n < (int) ((from + 0.2) * a.sampleRate); ++n)
+                {
+                    x += a.at (0, n) * std::cos (6.283185307 * hz * n / a.sampleRate);
+                    y += a.at (0, n) * std::sin (6.283185307 * hz * n / a.sampleRate);
+                }
+                return std::sqrt (x * x + y * y) / (0.1 * a.sampleRate);
+            };
+            int begins = 0;
+            while (begins < a.frames && std::abs (a.at (0, begins)) < 0.05f)
+                ++begins;
+            check (a.channels == 1 && juce::approximatelyEqual (a.sampleRate, 48000.0) && std::abs (a.frames / 48000.0 - 1.5) < 0.1, "%.2f s in mono at 48 kHz", a.frames / a.sampleRate);
+            check (std::abs (begins / 48000.0 - 0.3) < 0.06 && power (0.4, 220.0) > 0.1 && power (0.4, 330.0) < 0.02 && power (1.0, 330.0) > 0.1, "with its two notes, the first after %.3f s", begins / 48000.0);
+            juce::MemoryBlock block;
+            t.save (block);
+            tahdistin::Session other;
+            check (other.restore (block.getData(), block.getSize()) && settle (other) && same (other.heard(), t.heard()), "and a project keeps it");
+        }
+       #else
+        check (t.source() == nullptr && t.problem().contains ("can't be read"), "only Windows brings the decoder");
+       #endif
+    }
 
     std::puts ("Cutting");
     const auto full = s.outcome();
@@ -295,6 +337,32 @@ int main()
         t.undo();
         settle (t);
         check (t.get (settingNoise) > 0.5f, "which has its cleaning back when it comes back");
+    }
+
+    std::puts ("A count that the strums don't keep to");
+    {
+        // All six notes of a slow 6/8. The found counts and a tempo from nowhere have to give beats, all of them.
+        const auto slow = makeUp (*std::find_if (all.begin(), all.end(), [] (const Pattern& p) { return std::string (p.name) == "6-8 picked"; }), 57.0, 65u);
+        tahdistin::Session t;
+        t.load (write (slow.audio, "slow.wav", 1));
+        settle (t);
+        t.detect();
+        settle (t);
+        const int counts = (int) t.outcome()->analysis->readings.size();
+        int good = 0;
+        for (int i = 0; i < counts; ++i)
+        {
+            t.chooseReading (i);
+            settle (t);
+            good += t.outcome()->sure && t.canQuantize() && t.outcome()->correction.bpm > 0.0;
+        }
+        check (counts > 1 && good == counts, "%d of %d offered counts can be quantized", good, counts);
+        for (const double typed : { 57.0, 71.3, 133.0 })
+        {
+            t.setBpm (typed);
+            settle (t);
+            check (t.outcome()->sure && t.canQuantize() && std::abs (t.outcome()->correction.bpm / typed - 1.0) < 0.08, "typed %.1f gives %.1f", typed, t.outcome()->correction.bpm);
+        }
     }
 
     std::puts ("Licks");

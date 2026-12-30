@@ -292,7 +292,7 @@ void Workshop::preview (const Order& o, int number)
     if (o.known != nullptr && ! correction.moves.empty())           // a cut take keeps its count, so its bars can be shown at once
     {
         out->correction = correction;
-        out->sure = o.confirmed || o.known->readings[(size_t) reading].sure;
+        out->sure = o.confirmed || (correction.clear && o.known->readings[(size_t) reading].sure);
         for (const guitar::Move& m : correction.moves)
             out->strums.push_back (m.from);
         count (*sound);
@@ -321,7 +321,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         steps &= ~(cleaned | corrected);
     if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.songBpm != was.songBpm || o.withSong != was.withSong)
         steps &= ~(analysed | corrected);
-    if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm)
+    if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm || o.asBefore != was.asBefore)
         steps &= ~corrected;
     was = o;
     const int lead = (int) (leadSeconds * o.recording->sampleRate);
@@ -412,7 +412,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
             firstBar = r.firstBar;
             beats = r.beats;
             // A take that was meant for the song gets exactly the song's tempo.
-            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0);
+            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0, o.asBefore);
         }
         steps |= corrected;
     }
@@ -430,7 +430,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
     out->firstBar = firstBar;
     out->correction = correction;
     out->report = report;
-    out->sure = ! correction.moves.empty() && (o.confirmed || analysis->readings[(size_t) reading].sure);
+    out->sure = ! correction.moves.empty() && (o.confirmed || (correction.clear && analysis->readings[(size_t) reading].sure));
 
     auto sound = std::make_shared<Sound>();
     sound->recorded = cut;

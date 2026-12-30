@@ -14,9 +14,9 @@ Pcm decode (juce::AudioFormatReader& reader)
     buffer.clear();
     reader.read (buffer.getArrayOfWritePointers(), pcm.channels, 0, pcm.frames);
 
-    // MP3 decodes to float but holds no more than 16 bits, unless it was mastered beyond full scale.
+    // What was MP3 or AAC decodes to float but holds no more than 16 bits, unless it was mastered beyond full scale.
     const float peak = buffer.getMagnitude (0, pcm.frames);
-    const bool lossy = reader.getFormatName().containsIgnoreCase ("mp3") || reader.getFormatName().containsIgnoreCase ("ogg");
+    const bool lossy = reader.getFormatName() == "Lossy" || reader.getFormatName().containsIgnoreCase ("mp3") || reader.getFormatName().containsIgnoreCase ("ogg");
     pcm.bits = (reader.usesFloatingPointData ? lossy && peak <= 1.0f : reader.bitsPerSample <= 16) ? 16 : 24;
     if (pcm.bits == 24 && std::isfinite (peak))
         pcm.scale = juce::jmax (1.0f, peak);

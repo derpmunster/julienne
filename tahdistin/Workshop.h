@@ -68,6 +68,8 @@ struct Order
     int beatsInBar = 0;                         // 0 = as found
     int barLater = 0;                           // beats that the bar was moved by hand
 
+    bool asBefore = false;                      // counted up to 0.3.1: a count that the strums don't keep to moves nothing
+
     double fitBpm = 0.0;                        // the tempo that the corrected take gets, 0 = its own or the song's
 
     // How strongly it is corrected
