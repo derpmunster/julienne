@@ -2,15 +2,20 @@
   ==============================================================================
     Tahdistin - Window.h
 
-    The whole window: the clear block with the leads, the take, the take on
-    paper, what is done to a selection, and below it the four groups Rate,
-    Pacing, Cleaning and Song. A line at the bottom explains whatever the mouse
-    is on. It repaints only when something moves.
+    The whole window. Above: the leads, whose take this is, loading, recording
+    and undo. Then a line that answers what was done last, the take on paper,
+    and what one listens with. Below: four large buttons in the order of the
+    work, Clean, Find the beat, Quantize and Save, and one panel that belongs to
+    the one pressed last. Before any of them it asks what the recording is for.
+
+    Exactly one thing is filled with blue: what to do next. The last line
+    explains whatever the mouse rests on. It repaints only when something moves.
   ==============================================================================
 */
 #pragma once
 
 #include "../ui/OpenDialog.h"
+#include "Purposes.h"
 #include "Trace.h"
 
 namespace julienne::tahdistin
@@ -21,6 +26,7 @@ struct HostTools
 {
     std::function<bool (const juce::File&)> toPlaylist;
     std::function<void (Setting, juce::Component&)> menu;   // the host's own right-click entries
+    juce::File preferences;                                 // empty: nothing is remembered
 
     // The app's: it has a sound card instead of a mixer slot, and no song.
     std::function<juce::String (bool toRecord)> openSound;  // called before recording or listening. Returns why it can't, or nothing
@@ -30,16 +36,6 @@ struct HostTools
     std::function<void (double bpm)> songTempo;             // was typed. 0 = none
     std::function<void (std::function<void()> go)> beforeReplacing;     // calls it at once, or after asking about the take that is there
     bool isApp() const noexcept { return openSound != nullptr; }
-};
-
-class ArrowButton final : public juce::Button
-{
-public:
-    explicit ArrowButton (bool forwards);
-    void paintButton (juce::Graphics&, bool over, bool down) override;
-
-private:
-    bool forwards;
 };
 
 class Window final : public juce::Component,
@@ -53,7 +49,10 @@ public:
     void refresh();                                         // call when the session says that something changed
     void showPlaying();                                     // a timer calls it
     std::function<void (Setting)> onSetting;                // changed here, by hand
-    juce::String message() const;                           // the line at the bottom
+    /** Asks for the name of a purpose that is made of the amounts as they are now. */
+    void nameOwn();
+    juce::String message() const;                           // the line above the paper: what came of it, and what is next
+    juce::String explanation() const;                       // the line at the bottom: what is under the mouse
     Trace& paper() noexcept { return trace; }
     /** The plugin gets only the keys that are pressed on the paper, the app all of them. */
     bool key (const juce::KeyPress&);
@@ -67,58 +66,145 @@ public:
     void fileDragExit (const juce::StringArray&) override { setDropping (false); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
-    static constexpr int width = 980, height = 612;
+    static constexpr int width = 1100, height = 764;
 
 private:
+    /** Whose amounts the panel shows. */
+    enum class Panel { purposes, clean, find, quantize, save };
+    /** What was done last. The line above the paper tells what came of it, until something else is done. */
+    enum class Event { nothing, words, selected, loading, recorded, purpose, cleaned, uncleaned, trimmed, found, picked, tempo, quantized, unquantized, same, deleted, saved };
+    /** What to do next. */
+    enum class Next { nothing, purpose, same, clean, find, count, quantize, save };
+
     void timerCallback() override { showPlaying(); }
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+
+    juce::TextButton& button (juce::TextButton&, const char* id, const juce::String& help, std::function<void()>);
+    void field (Field&, const char* id, const char* name, double from, double to, const juce::String& help);
+    void amount (Field&, Setting, const char* id, const char* name, const juce::String& help);
     void explain (juce::Component* under);
     void setDropping (bool);
     void choose();
+    bool startListening (double from, double to = 0.0);
     void playOrStop();
     void cutOut();
     void trimEnds();
     void pressRecord();
     void replaceTake (std::function<void()>);
-    void send();
+    void save();
+    juce::File write();
     void pressLevel();
     void followLevel();
+    void pressClean();
+    void findBeat();
+    void pressQuantize();
+    void pickCount (int);
+    void moveBar (int);
+    void tap();
+    void takeTaps();
+    void typeTempo (const juce::String&);
+    void showBars();
+    /** What is being typed counts as soon as anything else is pressed. */
+    void takeTyped();
+    void choosePurpose (const Purpose&);
+    void showOwn();
+    void saveOwn (const juce::String& name);
+    void turn (Field&, Setting);
+    void toggle (Setting, bool on);
+    void reported (Setting);
+    void saveAs (bool asMp3);
+    void travel (bool back);
+
+    void open (Panel);
+    void tell (Event e, const juce::String& what = {}, bool isBad = false);
+    Next next() const;
+    const Purpose* purposeNamed (const juce::String&, std::vector<Purpose>& own) const;
+    bool isIdle() const;                                    // there is a take, and nobody records
+    bool isCounted() const;                                 // it has a count, perhaps only a suggested one
+    bool isSaved() const;                                   // as it is now
+    bool isBusyCounting() const;
+    juce::String nameOf (int reading) const;
     juce::String levelMessage() const;
-    void showSelection();
-    juce::Rectangle<int> hintLine() const { return { 34, height - 42, width - 68, 24 }; }
+    juce::String answer() const;
+    juce::String standing() const;                          // how the take is doing, when nothing was done just now
+    juce::String habitName() const;
+    bool isBad() const;
+    void layOut();
+    void showPanel();
+    void paintPanel (juce::Graphics&);
+    void repaintLines();
+    bool detailed() const noexcept { return details[(size_t) panel]; }
+
+    static juce::Rectangle<int> answerLine() { return { 20, 92, 1060, 44 }; }
+    static juce::Rectangle<int> hintLine() { return { 26, 728, 660, 22 }; }
+    static juce::Rectangle<int> panelArea() { return { 20, 544, 1060, 172 }; }
+    static juce::Rectangle<int> leads() { return { 0, 14, 152, 52 }; }
 
     Session& session;
     HostTools host;
+    Preferences preferences;
     CaseLook look;
 
-    juce::TextButton load { "Load" }, record { "Record" }, toPlaylist { "Send to Playlist" };
-    ArrowButton undo { false }, redo { true };
+    juce::TextButton load { "Load" }, record { "Record" }, cancel { "Cancel" }, undo { "Undo" }, redo;
     Trace trace;
-    juce::TextButton play { "Play" }, click { "Click" }, compare { "As recorded" };
-    juce::TextButton remove { "Delete" }, silence { "Silence" }, fadeIn { "Fade in" }, fadeOut { "Fade out" }, keep { "Keep only this" }, noiseHere { "Use as noise" }, trim { "Trim ends" };
+    juce::TextButton closer { "+" }, wider, everything { "All" };
+    juce::TextButton play, metronome { "Metronome" }, before { "Before" }, after { "After" }, trim { "Trim ends" }, purposeChip;
 
+    struct Backing final : juce::Component { void paint (juce::Graphics&) override; } selectionBar;
+    juce::TextButton remove { "Delete" }, silence { "Silence" }, fadeIn { "Fade in" }, fadeOut { "Fade out" }, keep { "Keep only this" }, noiseHere { "This is only noise" }, leave { "Leave as played" };
+
+    // The four, and what stands below each
+    juce::TextButton clean { "Clean" }, find { "Find the beat" }, quantize { "Quantize" }, send { "Save" };
+    juce::TextButton cleanMore, quantizeMore, sendMore, tapButton { "Tap" };
     juce::Label bpm;
-    std::array<juce::TextButton, 6> counts;
-    juce::TextButton detect { "Detect" }, fit, earlier { "< Bar" }, later { "Bar >" };
-    Field inBar;
 
-    juce::TextButton on { "Quantize" }, extreme { "Extreme" };
-    Field timing, loudness, noise, clicks, peaks, startBar;
-    juce::TextButton withSong { "Play with song" }, sound { "Sound card" }, level { "Level" };
-    Field songTempo;
+    // The panel
+    juce::TextButton detailsButton;
+    std::array<juce::TextButton, 4> purposes;
+    juce::TextButton same, own;
+    juce::Label ownName;
+    Field noise, clicks, peaks;
+    juce::TextButton ends { "Cut the empty ends" }, fromRecording { "The recording" }, fromSelection { "Selection" };
+    std::array<juce::TextButton, 6> counts;
+    Field inBar, songTempo;
+    juce::TextButton earlier, later, exactly { "Match it exactly" };
+    juce::TextButton feel { "My usual feel" }, grid { "The grid" };
+    Field timing, loudness;
+    std::array<juce::TextButton, 4> gridSteps;
+    juce::TextButton wav { "WAV" }, mp3 { "MP3" }, showFile { "Show the file" }, withSongInstead { "Play with song instead" };
+
+    // The last line
+    juce::TextButton sound { "Sound card" }, level { "Check my input" }, withSong { "Play with song" };
+    Field startBar;
 
     OpenDialog dialog;
-    juce::String hint, sent;
-    juce::Component* answers = nullptr;             // the button that was just pressed, while the mouse is still on it
+    Panel panel = Panel::purposes;
+    std::array<bool, 5> details {};
+    Purpose purpose;                                        // without a name: none was chosen
+    Event event = Event::nothing;
+    juce::String said;
+    bool bad = false;
+    juce::String hint, shownAdvice;
+    double cutSeconds = 0.0;                                // by the last Delete
+    std::shared_ptr<const Source> source;                   // the take that the window knows about
+    juce::File file;                                        // that was written last
+    std::shared_ptr<const Outcome> zoomedFor;
+    juce::uint32 pressedAt = 0;
+    const juce::Component* pressed = nullptr;
+    int savedEdition = -1;
+    std::vector<double> taps;                               // ms
+    Field* turning = nullptr;                               // the amount whose turn isn't over
+    juce::uint32 turnedAt = 0;
     double songBpm = 0.0;
     float shownLevel = 0.0f;
-    float loudest = 0.0f;                                   // of the last seconds, only followed in the app
+    float loudest = 0.0f;                                   // of the last seconds
     juce::uint32 loudestAt = 0, levelSince = 0;
-    juce::String shownAdvice;
-    bool dropping = false, dragsOut = false, played = false;
+    bool dropping = false, dragsOut = false, played = false, quantizeWhenCounted = false, isMp3 = false, recorded = false, listened = false;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (Window)
 };
 
 } // namespace julienne::tahdistin

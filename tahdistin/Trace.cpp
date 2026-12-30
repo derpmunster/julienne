@@ -42,6 +42,15 @@ void Trace::showAll()
     repaint();
 }
 
+void Trace::show (double from, double length)
+{
+    perPixel = length / juce::jmax (1, getWidth());
+    left = from;
+    wide = false;
+    keepInside();
+    repaint();
+}
+
 void Trace::zoom (double factor, float x)
 {
     const double at = timeAt (x);
@@ -73,8 +82,8 @@ void Trace::refresh()
     place = juce::jlimit (0.0, lengthSeconds(), place);
     keepInside();
     setMouseCursor (now == nullptr && ! session.isRecording() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::IBeamCursor);
-    setHelpText (now == nullptr ? "A recorded guitar, a voice or anything else up to ten minutes: " + juce::String (Session::extensions().contains ("m4a") ? "WAV, AIFF, MP3, M4A, FLAC or OGG." : "WAV, AIFF, MP3, FLAC or OGG.")
-                                : "Drag to select, double-click for a whole phrase or gap. The wheel zooms. Hold Alt to select between beats.");
+    setHelpText (now == nullptr ? "Up to ten minutes of anything: " + juce::String (Session::extensions().contains ("m4a") ? "WAV, AIFF, MP3, M4A, FLAC or OGG." : "WAV, AIFF, MP3, FLAC or OGG.")
+                                : "Drag to select, double-click for a phrase or a gap. The wheel zooms. Alt ignores the beats.");
     if (! session.isRecording())
         levels.clear();
     repaint();
@@ -103,7 +112,7 @@ void Trace::showPlaying()
     if (juce::exactlyEqual (now, playhead))
         return;
     auto line = [this] (double t) { if (t >= 0.0) repaint ((int) xOf (t) - 3, 0, 7, getHeight()); };
-    auto small = [this] (double t) { if (t >= 0.0) repaint ((int) (t / lengthSeconds() * getWidth()) - 3, getHeight() - overview, 7, overview); };
+    auto small = [this] (double t) { if (t >= 0.0) repaint ((int) (t / lengthSeconds() * overviewArea().getWidth()) - 3, getHeight() - overview, 7, overview); };
     line (playhead);
     small (playhead);
     playhead = now;
@@ -179,6 +188,12 @@ void Trace::mouseDown (const juce::MouseEvent& e)
     if (! session.isShown())
         return;                                         // still cutting: places can't be trusted for a moment
     drag = Drag::select;
+    if (const int handle = handleAt (e.position); handle != 0)
+    {
+        anchor = handle < 0 ? selected.to : selected.from;
+        moved = true;
+        return;
+    }
     if (e.mods.isShiftDown() && selected.any())         // the nearer end follows
     {
         const double at = timeAt (e.position.x);
@@ -196,7 +211,7 @@ void Trace::mouseDrag (const juce::MouseEvent& e)
     {
         if (! wide)
         {
-            left = (double) e.position.x / getWidth() * lengthSeconds() - 0.5 * getWidth() * perPixel;
+            left = (double) e.position.x / overviewArea().getWidth() * lengthSeconds() - 0.5 * getWidth() * perPixel;
             keepInside();
             repaint();
         }
@@ -213,6 +228,20 @@ void Trace::mouseDrag (const juce::MouseEvent& e)
     }
     const int to = snapped (juce::jlimit (0.0f, (float) getWidth(), e.position.x), e.mods.isAltDown());
     select ({ juce::jmin (anchor, to), juce::jmax (anchor, to) });
+}
+
+int Trace::handleAt (juce::Point<float> p) const
+{
+    if (! selected.any() || ! session.isShown() || session.source() == nullptr || p.y >= (float) paperArea().getBottom())
+        return 0;
+    const float a = std::abs (xOf (session.toHeard (selected.from)) - p.x), b = std::abs (xOf (session.toHeard (selected.to)) - p.x);
+    return juce::jmin (a, b) > 9.0f ? 0 : a < b ? -1 : 1;
+}
+
+void Trace::mouseMove (const juce::MouseEvent& e)
+{
+    if (session.source() != nullptr && ! session.isRecording())
+        setMouseCursor (handleAt (e.position) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::IBeamCursor);
 }
 
 void Trace::mouseUp (const juce::MouseEvent& e)
@@ -274,12 +303,13 @@ void Trace::drawPaper (juce::Graphics& g, juce::Rectangle<int> area) const
     g.setColour (ink::paper);
     g.fillRect (area);
     const auto o = session.outcome();
-    const bool counted = o != nullptr && o->sure && o->correction.bpm > 0.0 && ! session.isRecording();
+    const bool counted = o != nullptr && o->correction.bpm > 0.0 && ! session.isRecording();      // also a count that is only suggested
     const Pulse seconds { leadSeconds, 1.0, {}, 0 };                                     // as long as there is no count
     const Pulse& pulse = counted ? session.pulse() : seconds;
     const double beat = pulse.beat;
-    const int inBar = counted ? juce::jmax (1, juce::roundToInt (o->correction.beatsInBar)) : 10;
     const double px = beat / perPixel;
+    const int apart = px * 5.0 < 28.0 ? 10 : px < 28.0 ? 5 : 1;                             // seconds
+    const int inBar = counted ? juce::jmax (1, juce::roundToInt (o->correction.beatsInBar)) : apart;
     const auto clip = g.getClipBounds();
 
     // From the smallest squares to the bars; what would be too close together is left out.
@@ -303,18 +333,17 @@ void Trace::drawPaper (juce::Graphics& g, juce::Rectangle<int> area) const
         if (i % 4 != 0)
             g.fillRect ((float) clip.getX(), top + (float) i * high / 4.0f, (float) clip.getWidth(), 1.0f);
     lines (0.25, ink::square, 1.0f);
-    g.setColour (px >= 6.0 ? ink::beat : ink::square);
+    g.setColour (ink::line);
     for (int i = 0; i <= 6; ++i)
         g.fillRect ((float) clip.getX(), top + (float) i * high, (float) clip.getWidth(), 1.0f);
-    lines (1.0, ink::beat, 1.0f);
-    lines (inBar, counted ? ink::bar : ink::beat, 1.5f);
+    lines (1.0, counted ? ink::beat : px >= 28.0 ? ink::line : ink::square, counted ? 1.3f : 1.0f);
+    lines (inBar, counted ? ink::bar : ink::line, counted ? (inBar * px < 14.0 ? 1.0f : 2.4f) : 1.0f);
 
     // Bars are numbered as in the song, and seconds as long as there is no count.
-    g.setColour (ink::quiet);
-    g.setFont (look.font (13.0f));
-    const double each = counted ? inBar : 1;
+    g.setFont (look.type (16.0f));
+    const double each = inBar;
     long step = 1;
-    while ((double) step * each * px < 44.0)
+    while ((double) step * each * px < 58.0)
         step *= 2;
     for (long n = (long) std::floor (pulse.beatAt (timeAt (0.0f)) / each / (double) step) * step; ; n += step)
     {
@@ -322,9 +351,15 @@ void Trace::drawPaper (juce::Graphics& g, juce::Rectangle<int> area) const
         if (x > (float) getWidth())
             break;
         const long number = counted ? n + session.startBar() : n;
-        if (counted ? number >= 1 : number >= 0)
-            g.drawText (counted ? juce::String (number) : juce::String (number / 60) + ":" + juce::String (number % 60).paddedLeft ('0', 2),
-                        juce::Rectangle<float> (x + 4.0f, (float) area.getY(), 60.0f, (float) ruler), juce::Justification::centredLeft);
+        if (session.source() == nullptr || (counted ? number < 1 : number < 0))
+            continue;
+        const long at = number * apart;
+        const juce::String text = counted ? juce::String (number) : juce::String (at / 60) + ":" + juce::String (at % 60).paddedLeft ('0', 2);
+        const float broad = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), text);
+        g.setColour (ink::paper);
+        g.fillRect (x + 2.0f, (float) area.getY() + 1.0f, broad + 6.0f, (float) ruler - 3.0f);
+        g.setColour (counted ? ink::text : ink::quiet);
+        g.drawText (text, juce::Rectangle<float> (x + 5.0f, (float) area.getY(), broad + 4.0f, (float) ruler), juce::Justification::centredLeft);
     }
 }
 
@@ -384,7 +419,7 @@ void Trace::drawEmpty (juce::Graphics& g) const
 {
     const auto area = getLocalBounds().toFloat();
     // One heartbeat, then a flat line that waits for a take.
-    const float line = area.getCentreY() - 32.0f, left1 = area.getCentreX() - 150.0f;
+    const float line = area.getCentreY() - 42.0f, left1 = area.getCentreX() - 150.0f;
     juce::Path p = heartbeat ({ left1, line - 63.0f, 120.0f, 90.0f });
     p.startNewSubPath (0.0f, line);
     p.lineTo (left1, line);
@@ -393,14 +428,14 @@ void Trace::drawEmpty (juce::Graphics& g) const
     g.setColour (ink::text);
     g.strokePath (p, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved));
 
-    auto text = getLocalBounds().withTop ((int) line + 44);
-    g.setFont (look.font (27.0f, true));
-    g.drawText (session.isLoading() ? "Loading" : "Drop a take here", text.removeFromTop (34), juce::Justification::centred);
+    auto text = getLocalBounds().withTop ((int) line + 34);
+    g.setFont (look.type (30.0f, true));
+    g.drawText (session.isLoading() ? "Loading" : "Drop a recording here", text.removeFromTop (34), juce::Justification::centred);
     if (! session.isLoading())
     {
         g.setColour (ink::quiet);
-        g.setFont (look.font (16.0f));
-        g.drawText (inMixer ? "Click to choose a file, or press Record to take it from this mixer track." : "Click to choose a file, or press Record and play.", text.removeFromTop (24), juce::Justification::centred);
+        g.setFont (look.type (19.0f));
+        g.drawText ("From your phone or your computer. Or click to choose a file, or press Record and play.", text.removeFromTop (24), juce::Justification::centred);
     }
 }
 
@@ -428,20 +463,22 @@ void Trace::drawRecording (juce::Graphics& g) const
     g.setColour (ink::record);
     g.fillEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre ({ pen, line }));
 
-    g.setFont (look.font (27.0f, true));
+    g.setFont (look.type (28.0f, true));
     const double t = session.recordedSeconds();
     g.drawText (waiting ? juce::String ("Waiting for the song") : juce::String ((int) t / 60) + ":" + juce::String ((int) t % 60).paddedLeft ('0', 2),
-                area.withHeight (60).withTrimmedTop (22), juce::Justification::centred);
+                area.withHeight (74).withTrimmedTop (34), juce::Justification::centred);
     g.setColour (ink::quiet);
-    g.setFont (look.font (16.0f));
-    g.drawText (waiting ? "Recording starts when you press play in FL Studio. Click Start now to begin without the song."
-                        : session.player.recordedFrom() >= 0.0 ? "Ends when the song stops, or when you click Stop." : "Click Stop when you are done.",
-                area.withTop (area.getBottom() - 50).withHeight (24), juce::Justification::centred);
+    g.setFont (look.type (19.0f));
+    g.drawText (waiting ? "Press play in FL Studio and the recording starts with it."
+                        : session.player.recordedFrom() >= 0.0 ? "It ends when the song stops, or when you press Stop." : "Press Stop when you are done.",
+                area.withTop (72).withHeight (26), juce::Justification::centred);
 }
 
 void Trace::paint (juce::Graphics& g)
 {
-    drawPaper (g, getLocalBounds());
+    g.setColour (ink::control);
+    g.fillRect (getLocalBounds().removeFromBottom (overview));
+    drawPaper (g, getLocalBounds().withTrimmedBottom (overview));
     if (session.isRecording())
         return drawRecording (g);
     if (session.source() == nullptr)
@@ -458,22 +495,33 @@ void Trace::paint (juce::Graphics& g)
         g.setColour (ink::pace.withAlpha (0.16f));
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (a, 0.0f, b, bottom));
         g.setColour (ink::pace);
-        g.fillRect (a - 0.75f, 0.0f, 1.5f, bottom);
-        g.fillRect (b - 0.75f, 0.0f, 1.5f, bottom);
+        g.fillRect (a - 1.5f, 0.0f, 3.0f, bottom);
+        g.fillRect (b - 1.5f, 0.0f, 3.0f, bottom);
     }
 
     drawTrace (g, area, left, perPixel);
 
+    if (selected.any() && trusted)              // something to take hold of
+        for (const int end : { selected.from, selected.to })
+        {
+            const auto grip = juce::Rectangle<float> (14.0f, 36.0f).withCentre ({ xOf (session.toHeard (end)), 0.5f * bottom });
+            g.setColour (ink::pace);
+            g.fillRoundedRectangle (grip, 5.0f);
+            g.setColour (juce::Colours::white);
+            for (const float x : { -2.5f, 1.0f })
+                g.fillRect (grip.getCentreX() + x, grip.getCentreY() - 8.0f, 1.5f, 16.0f);
+        }
+
     if (o != nullptr && trusted)
     {
-        // A pacing spike before every strum that is held on its place.
-        if (o->sure && session.isOn (settingOn) && ! session.compares() && o->strums.size() > 1
-            && (o->strums.back() - o->strums.front()) / (double) o->strums.size() / perPixel > 5.0)
+        // A pacing spike before every strum that is held on its place. Where they would stand too close, only a short one.
+        if (o->sure && session.isOn (settingOn) && ! session.compares() && o->strums.size() > 1)
         {
+            const float tall = (o->strums.back() - o->strums.front()) / (double) o->strums.size() / perPixel > 9.0 ? 15.0f : 5.0f;
             g.setColour (ink::pace);
             for (const double s : o->strums)
                 if (const float x = xOf (s); x > -2.0f && x < (float) getWidth() + 2.0f)
-                    g.fillRect (x - 0.75f, top, 1.5f, 13.0f);
+                    g.fillRect (x - 1.0f, top, 2.0f, tall);
         }
         g.setColour (ink::quiet);
         for (const int join : session.cuts().joins())
@@ -487,31 +535,30 @@ void Trace::paint (juce::Graphics& g)
 
     // Everything, small.
     const auto below = overviewArea();
-    g.setColour (ink::control);
-    g.fillRect (below);
-    drawTrace (g, below.reduced (0, 3), 0.0, lengthSeconds() / juce::jmax (1, getWidth()));
+    const int across = below.getWidth();
+    drawTrace (g, below.reduced (0, 4), 0.0, lengthSeconds() / juce::jmax (1, across));
     if (! wide)
     {
         const double whole = lengthSeconds();
-        const float a = (float) (left / whole * getWidth()), b = (float) ((left + getWidth() * perPixel) / whole * getWidth());
-        g.setColour (ink::around.withAlpha (0.35f));
+        const float a = (float) (left / whole * across), b = (float) ((left + getWidth() * perPixel) / whole * across);
+        g.setColour (ink::around.withAlpha (0.12f));
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (0.0f, (float) below.getY(), a, (float) below.getBottom()));
-        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (b, (float) below.getY(), (float) getWidth(), (float) below.getBottom()));
+        g.fillRect (juce::Rectangle<float>::leftTopRightBottom (b, (float) below.getY(), (float) below.getRight(), (float) below.getBottom()));
         g.setColour (ink::pace);
-        g.drawRect (juce::Rectangle<float>::leftTopRightBottom (a, (float) below.getY(), juce::jmax (a + 6.0f, b), (float) below.getBottom()), 1.5f);
+        g.drawRect (juce::Rectangle<float>::leftTopRightBottom (a, (float) below.getY(), juce::jmax (a + 6.0f, b), (float) below.getBottom()), 2.5f);
     }
 
     // Where listening begins, and where it is now.
     const float mark = xOf (place);
     juce::Path flag;
-    flag.addTriangle (mark - 6.0f, 0.0f, mark + 6.0f, 0.0f, mark, 9.0f);
+    flag.addTriangle (mark - 9.0f, 0.0f, mark + 9.0f, 0.0f, mark, 13.0f);
     g.setColour (ink::pace);
     g.fillPath (flag);
     if (playhead >= 0.0)
     {
         g.setColour (ink::record);
-        g.fillRect (xOf (playhead) - 1.0f, 0.0f, 2.0f, bottom);
-        g.fillRect ((float) (playhead / lengthSeconds() * getWidth()) - 1.0f, (float) below.getY(), 2.0f, (float) overview);
+        g.fillRect (xOf (playhead) - 1.25f, 0.0f, 2.5f, bottom);
+        g.fillRect ((float) (playhead / lengthSeconds() * across) - 1.0f, (float) below.getY(), 2.0f, (float) overview);
     }
 }
 

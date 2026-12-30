@@ -161,9 +161,11 @@ if (JULIENNE_PLUGIN)
     add_library (tahdistin_ui STATIC
         tahdistin/Case.cpp
         tahdistin/PhoneFile.cpp
+        tahdistin/Purposes.cpp
         tahdistin/Session.cpp
         tahdistin/Trace.cpp
-        tahdistin/Window.cpp)
+        tahdistin/Window.cpp
+        tahdistin/WindowPaint.cpp)
     # National Park, SIL Open Font License: its letters come from an engraving machine, as on a pacemaker.
     juce_add_binary_data (tahdistin_fonts HEADER_NAME "TahdistinFontData.h" NAMESPACE tahdistinfontdata SOURCES
         assets/fonts/NationalPark-Medium.ttf
@@ -207,8 +209,10 @@ if (JULIENNE_PLUGIN)
         target_link_libraries (tahdistin_window_tests PRIVATE tahdistin_ui)
         if (WIN32)
             add_test (NAME window COMMAND julienne_window_tests)
-            add_test (NAME tahdistin_window COMMAND tahdistin_window_tests)
-            set_tests_properties (window tahdistin_window PROPERTIES RUN_SERIAL ON)     # there is only one mouse
+            foreach (group IN ITEMS tasks plugin app)
+                add_test (NAME tahdistin_window_${group} COMMAND tahdistin_window_tests ${group})
+            endforeach()
+            set_tests_properties (window tahdistin_window_tasks tahdistin_window_plugin tahdistin_window_app PROPERTIES RUN_SERIAL ON)     # there is only one mouse
         endif()
     endif()
 endif()

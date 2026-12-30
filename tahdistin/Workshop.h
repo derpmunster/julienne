@@ -63,6 +63,7 @@ struct Order
     double songBpm = 0.0;                       // of the project, 0 = unknown
     bool withSong = false;                      // recorded while the song played, so that is its tempo
     double askedBpm = 0.0;                      // typed by hand, 0 = none
+    bool askedRoughly = false;                  // tapped by hand
     int reading = 0;                            // which suggestion
     bool confirmed = false;                     // by a click on it
     int beatsInBar = 0;                         // 0 = as found

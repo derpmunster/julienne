@@ -69,10 +69,17 @@ private:
     const juce::Component& window;
 };
 
+HostTools toolsOf (Host& h)
+{
+    HostTools t = h.tools();
+    t.preferences = Preferences::standardFile();
+    return t;
+}
+
 class Frame final : public juce::DocumentWindow
 {
 public:
-    explicit Frame (Host& h) : juce::DocumentWindow ("Tahdistin", ink::around, allButtons), host (h), window (h.session, h.tools())
+    explicit Frame (Host& h) : juce::DocumentWindow ("Tahdistin", ink::around, allButtons), host (h), window (h.session, toolsOf (h))
     {
         setUsingNativeTitleBar (true);
         setContentNonOwned (&scaled, false);

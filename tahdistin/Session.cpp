@@ -458,6 +458,7 @@ void Session::order()
     o.songBpm = now.songBpm;
     o.withSong = now.source->recordedAt >= 0.0;
     o.askedBpm = now.askedBpm;
+    o.askedRoughly = now.tapped;
     o.reading = now.reading;
     o.confirmed = now.confirmed;
     o.beatsInBar = now.beatsInBar;
@@ -667,6 +668,7 @@ void Session::learnNoise (Selection s)
         return;
     remember (there.known() ? "This is only noise" : "Measure the noise");
     now.silence = there;
+    now.noiseByHand = there.known();
     now.known = past.back().known;
     if (there.known())                                      // whoever shows the noise wants it gone
     {
@@ -693,6 +695,7 @@ void Session::detect()
     now.listens = true;
     if (now.source->recordedAt < 0.0)
         now.songBpm = hostBpm;                              // it may have been typed since the take came in
+    now.tapped = false;
     now.askedBpm = now.fitBpm = 0.0;
     now.reading = now.barLater = 0;
     now.confirmed = false;
@@ -700,13 +703,15 @@ void Session::detect()
     changed();
 }
 
-void Session::quantize (bool on)
+void Session::quantize (bool on, bool exactly)
 {
     if (now.source == nullptr || on == isQuantized() || (on && ! canQuantize()))
         return;
     remember ("Quantize");
     now.known = past.back().known;
     now.confirmed = now.confirmed || on;
+    if (on && exactly && canUseSongBpm())
+        now.fitBpm = hostBpm;
     now.evenBars = false;
     settings[settingOn] = on ? 1.0f : 0.0f;
     place();
@@ -793,6 +798,7 @@ void Session::sameAsLast()
         now.listens = true;
         if (now.source->recordedAt < 0.0)
             now.songBpm = hostBpm;
+        now.tapped = false;
         now.askedBpm = now.fitBpm = 0.0;
         now.reading = now.barLater = 0;
         now.beatsInBar = last.beatsInBar;
@@ -819,13 +825,15 @@ void Session::chooseReading (int which)
     changed();
 }
 
-void Session::setBpm (double bpm)
+void Session::setBpm (double bpm, bool roughly)
 {
     if (now.source == nullptr || (bpm > 0.0 && (bpm < 30.0 || bpm > 300.0)))
         return;
     remember ("tempo");
     now.listens = true;
-    now.askedBpm = now.fitBpm = juce::jmax (0.0, bpm);              // exactly, also beside a song that is close to it
+    now.askedBpm = juce::jmax (0.0, bpm);
+    now.fitBpm = roughly ? 0.0 : now.askedBpm;                      // exactly, also beside a song that is close to it
+    now.tapped = roughly && bpm > 0.0;
     now.reading = 0;
     now.barLater = 0;
     now.confirmed = bpm > 0.0;
@@ -862,13 +870,13 @@ void Session::moveBar (int beats)
     changed();
 }
 
-void Session::useSongBpm()
+void Session::useSongBpm (bool on)
 {
     if (now.source == nullptr || hostBpm <= 0.0)
         return;
     remember ("song tempo");
     now.known = past.back().known;
-    now.fitBpm = hostBpm;
+    now.fitBpm = on ? hostBpm.load() : -1.0;
     changed();
 }
 
@@ -1113,7 +1121,7 @@ juce::File Session::writeWav (const juce::File& folder)
 
 bool Session::isWorkedOn() const
 {
-    return now.source != nullptr && (! (now.cuts == Cuts (now.source->audio->frames)) || now.silence.known() || now.askedBpm > 0.0 || now.fitBpm > 0.0
+    return now.source != nullptr && (! (now.cuts == Cuts (now.source->audio->frames)) || now.silence.known() || now.askedBpm > 0.0 || now.fitBpm > 0.0 || now.fitBpm < 0.0
                                      || now.confirmed || now.reading != 0 || now.beatsInBar != 0 || now.barLater != 0 || now.placedByHand || ! now.asPlayed.empty());
 }
 
@@ -1127,6 +1135,8 @@ Saved Session::saved() const
         t.setProperty (names[s], get ((Setting) s), nullptr);
 
     t.setProperty ("grid", now.grid, nullptr);
+    if (purpose.isNotEmpty())
+        t.setProperty ("purpose", purpose, nullptr);
     t.setProperty ("stoppedBySending", stoppedBySending, nullptr);
     if (last.any())
         t.setProperty ("habit", (last.cleaned ? 1 : 0) + (last.trimmed ? 2 : 0) + (last.quantized ? 4 : 0) + 8 * last.beatsInBar, nullptr);
@@ -1153,10 +1163,12 @@ Saved Session::saved() const
         if (! asPlayed.empty())
             take.setProperty ("asPlayed", blockOf (asPlayed), nullptr);
         take.setProperty ("noiseFrom", now.silence.from, nullptr);
+        take.setProperty ("noiseByHand", now.noiseByHand, nullptr);
         take.setProperty ("noiseTo", now.silence.to, nullptr);
         take.setProperty ("songBpm", now.songBpm, nullptr);
         take.setProperty ("askedBpm", now.askedBpm, nullptr);
         take.setProperty ("fitBpm", now.fitBpm, nullptr);
+        take.setProperty ("tapped", now.tapped, nullptr);
         take.setProperty ("reading", now.reading, nullptr);
         take.setProperty ("beatsInBar", now.beatsInBar, nullptr);
         take.setProperty ("barLater", now.barLater, nullptr);
@@ -1237,6 +1249,7 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
     future.clear();
     now = {};
     now.grid = juce::jlimit (0, 4, (int) t["grid"]);
+    purpose = t["purpose"].toString().substring (0, 40);
     stoppedBySending = t["stoppedBySending"];
     const int habit = juce::jlimit (0, 63, (int) t["habit"]);
     last = { (habit & 1) != 0, (habit & 2) != 0, (habit & 4) != 0, habit / 8 };
@@ -1283,6 +1296,7 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
                     pieces.push_back ({ (int) n[i], (int) n[i + 1], (float) juce::jlimit (0.0, 1.0, n[i + 2]), (float) juce::jlimit (0.0, 1.0, n[i + 3]) });
             now.cuts = pieces.empty() ? Cuts (s->audio->frames) : Cuts (std::move (pieces));
             now.silence = { juce::jlimit (0, s->audio->frames, (int) take["noiseFrom"]), juce::jlimit (0, s->audio->frames, (int) take["noiseTo"]) };
+            now.noiseByHand = now.silence.known() && (bool) take.getProperty ("noiseByHand", true);
             now.cleanPressed = take.getProperty ("cleanPressed", isCleaned());
             now.cutsEnds = take.getProperty ("cutsEnds", s->recordedAt < 0.0);
             const std::vector<double> asPlayed = numbersIn (take["asPlayed"]);
@@ -1292,6 +1306,7 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
             now.songBpm = take["songBpm"];
             now.askedBpm = take["askedBpm"];
             now.fitBpm = take["fitBpm"];
+            now.tapped = take["tapped"];
             now.reading = take["reading"];
             now.beatsInBar = juce::jlimit (0, 7, (int) take["beatsInBar"]);
             now.barLater = juce::jlimit (-1000, 1000, (int) take["barLater"]);

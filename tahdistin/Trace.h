@@ -32,8 +32,11 @@ public:
     double timeAt (float x) const { return left + x * perPixel; }
     void zoom (double factor, float aroundX);
     void showAll();
+    /** From there on, so many seconds. */
+    void show (double from, double seconds);
+    bool showsAll() const noexcept { return wide; }
+    double seconds() const { return getWidth() * perPixel; }        // that are in view
 
-    bool inMixer = true;                        // or in the app, only for what the empty paper says
     std::function<void()> onSelect;
     std::function<void()> onClick;              // of the empty paper
     std::function<void (double)> onPlace;       // clicked somewhere: listen from there
@@ -47,13 +50,16 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify (const juce::MouseEvent&, float) override;
+    void mouseMove (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
 
-    static constexpr int ruler = 20, overview = 30;
+    static constexpr int ruler = 24, overview = 36, beside = 160;       // to the right of the overview there is room for buttons
 
 private:
     juce::Rectangle<int> paperArea() const { return getLocalBounds().withTrimmedBottom (overview).withTrimmedTop (ruler); }
-    juce::Rectangle<int> overviewArea() const { return getLocalBounds().removeFromBottom (overview); }
+    juce::Rectangle<int> overviewArea() const { return getLocalBounds().removeFromBottom (overview).withTrimmedRight (beside); }
+    /** Which end of the selection is there to be dragged: -1, 1, or 0 for none. */
+    int handleAt (juce::Point<float>) const;
     double lengthSeconds() const;               // of everything there is to see, from 0
     void keepInside();
     int snapped (float x, bool freely) const;   // frame of the take

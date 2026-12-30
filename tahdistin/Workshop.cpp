@@ -324,7 +324,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         steps = 0;
     if (! (o.amounts == was.amounts) || (o.amounts.noise > 0.0f && ! (o.silence == was.silence)))
         steps &= ~(cleaned | corrected);
-    if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.songBpm != was.songBpm || o.withSong != was.withSong)
+    if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.askedRoughly != was.askedRoughly || o.songBpm != was.songBpm || o.withSong != was.withSong)
         steps &= ~(analysed | corrected);
     if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm || o.asBefore != was.asBefore
         || o.grid != was.grid || ! (o.asPlayed == was.asPlayed))
@@ -418,7 +418,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
             firstBar = r.firstBar;
             beats = r.beats;
             // A take that was meant for the song gets exactly the song's tempo.
-            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0, o.asBefore, o.grid);
+            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.fitBpm < 0.0 || o.askedRoughly ? 0.0 : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0, o.asBefore, o.grid);
             std::vector<std::pair<double, double>> parts;
             int at = lead;
             for (const Piece& p : o.cuts.all())

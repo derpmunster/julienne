@@ -127,6 +127,8 @@ public:
     /** Only noise is to be heard there. An empty one: find it yourself again. */
     void learnNoise (Selection);
     bool knowsNoise() const noexcept { return now.silence.known(); }
+    /** It was shown by hand, and not found while the ends were cut. */
+    bool isNoiseChosen() const noexcept { return now.noiseByHand; }
 
     //==============================================================================
     // The beat. A take stays as it came in until somebody asks for more.
@@ -135,7 +137,8 @@ public:
     bool isDetected() const noexcept { return now.listens; }
     /** Moves the strums, or lets them be where they were played. The count is taken as it is, sure or not; when it is
         changed afterwards, the strums go back until this is asked for again. */
-    void quantize (bool);
+    /** exactly: at the song's tempo and not at its own, if they are close to each other. */
+    void quantize (bool, bool exactly = false);
     bool isQuantized() const { return isOn (settingOn) && now.source != nullptr && (! isShown() || shown->sure); }
     bool canQuantize() const { return isShown() && ! shown->preliminary && ! shown->correction.moves.empty(); }
     /** The beats of what is heard. */
@@ -143,11 +146,12 @@ public:
     /** 0 = whatever is found. */
     int beatsInBar() const noexcept { return now.beatsInBar; }
     void chooseReading (int);
-    void setBpm (double);                           // looks for the beat again, at about this tempo. 0 = without a hint
+    void setBpm (double, bool roughly = false);     // looks for the beat again, at about this tempo. 0 = without a hint
+                                                    // roughly: tapped, so the take keeps the tempo that it really has
     void setBeatsInBar (int);
     void moveBar (int beats);
-    void useSongBpm();                              // the same count, but at the song's tempo
-    bool usesSongBpm() const { return now.fitBpm > 0.0 && std::abs (now.fitBpm - hostBpm) < 1.0e-6; }
+    void useSongBpm (bool = true);                  // the same count, but at the song's tempo, or at its own again
+    bool canUseSongBpm() const { return isShown() && hostBpm > 0.0 && shown->correction.bpm > 0.0 && std::abs (shown->correction.bpm / hostBpm - 1.0) < 0.08; }
     /** Which strict places a beat has: 2, 3 or 4, and 0 for whatever is played. */
     void setGrid (int);
     int grid() const noexcept { return now.grid; }
@@ -223,6 +227,9 @@ public:
     /** The stretch of sound, or of silence, around a place: what a double-click selects. */
     Selection stretchAt (int frame) const;
 
+    /** The name of what the takes are for, chosen in the window. It stays for the next ones and is saved. */
+    juce::String purpose;
+
     std::function<void()> onChange;                 // something the window shows
     std::function<void()> onEdit;                   // something the project has to save
 
@@ -233,7 +240,9 @@ private:
         std::shared_ptr<const Source> source;
         Cuts cuts;
         clean::Silence silence;
-        double songBpm = 0.0, askedBpm = 0.0, fitBpm = 0.0;
+        bool noiseByHand = false;
+        double songBpm = 0.0, askedBpm = 0.0, fitBpm = 0.0;     // fit: 0 = as it comes, below 0 = its own
+        bool tapped = false;
         int reading = 0, beatsInBar = 0, barLater = 0;
         bool listens = false, confirmed = false;
         bool evenBars = false;                      // up to 0.2.0 a take that wasn't paced lay on even bars all the same

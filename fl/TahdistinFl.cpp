@@ -250,6 +250,8 @@ private:
         };
         tools.menu = [this] (Setting s, juce::Component& owner) { showMenu (s, owner); };
 
+        tools.preferences = Preferences::standardFile();
+
         window = std::make_unique<Window> (session, std::move (tools));
         window->onSetting = [this] (Setting) { report(); };
         window->setTopLeftPosition (0, 0);
@@ -290,7 +292,7 @@ private:
     }
 
     //==============================================================================
-    static constexpr const char* paramNames[] { "Quantize", "Timing", "Loudness", "Extreme", "Noise", "Clicks", "Peaks", "Play with song", "Clean" };
+    static constexpr const char* paramNames[] { "Quantize", "Timing", "Loudness", "Exactly on the grid", "Noise", "Crackle", "Loud spikes", "Play with song", "Clean" };
     static_assert (std::size (paramNames) == settingCount);
     static bool isParam (int index) { return index >= 0 && index < settingCount; }
     static bool isSwitch (int index) { return index == settingOn || index == settingExtreme || index == settingWithSong || index == settingClean; }
