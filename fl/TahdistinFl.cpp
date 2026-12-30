@@ -268,7 +268,7 @@ private:
         const juce::Displays& all = juce::Desktop::getInstance().getDisplays();
        #if JUCE_WINDOWS
         if (RECT r {}; GetWindowRect ((HWND) parent, &r))
-            if (const auto* const there = all.getDisplayForPoint ({ (int) r.left, (int) r.top }, true))
+            if (const auto* const there = all.getDisplayForPoint (juce::Point<int> ((int) r.left, (int) r.top), true))
                 return there;
        #endif
         return all.getPrimaryDisplay();
