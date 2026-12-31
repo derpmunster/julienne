@@ -20,7 +20,7 @@ Drop a loop on it: it finds the tempo, cuts 2 to 32 slices (8 at first) that eac
 1. **`enum { paramPunch, paramTails, paramPitch, paramCount }` in `fl/JulienneFl.cpp` only grows at its end.** Projects remember the numbers. Guard: `fl_plugin` checks the names of 0, 1 and 2.
 2. **Pitch keeps its range of 12 semitones each way.** Automation stores it as 0 to 65536 over that range, so another `Instrument::furthestPitch` bends old clips. Guard: `fl_plugin` expects "+5 semitones" for 46000.
 3. **Keys stay:** slices upward from 60 (C5 in FL), the whole loop on 59, at most 64 slices. Notes in projects depend on them. Guard: `instrument_slices`.
-4. **A project keeps its cuts.** `Session::save` writes where they are, by hand (`cuts`) or found (`found`), because a later version may find others while the notes stay. So new loops may be cut better at any time, but never drop this. Guard: `session`.
+4. **A project keeps its cuts.** `Session::save` writes where they are, by hand (`cuts`) or found (`found`), because a later version may find others while the notes stay. So new loops may be cut better at any time, but never drop this. Guard: `session` for `cuts`. **None for `found`:** without it all session tests pass (tried on 2026-12-31), since the finder of today agrees with itself.
 5. **What reads older projects is frozen:** `oldCuts`, `firstCuts` and `oldSections` in `engine/Loop.h`, and `Tails::soft`, `medium`, `strong`. Projects from before 0.0.8 have `section`, those of 0.0.8 no `found`, those before 0.0.10 `tails` as 0, 1 or 2. `firstCuts` and `oldCuts` share helpers with `makeLoop` (`cutAtHits`, `placesIn`, `dropEdges`) and use the hits of `findHits`: a change there moves old projects too. Guards: `session` ("Older projects") compares with these functions as they are now, not with cuts from then; `instrument_slices` holds `oldCuts` to the beat lines. Nothing checks where `firstCuts` cuts.
 6. **At its own tempo and pitch the loop comes out bit for bit, and every hit is exactly on its beat.** Guards: `recorded`, `time`.
 7. **Limits of load,** from the owner's brief (which is not in the repository): eight stretched voices under 5 % of a core, 8 % on Windows (`instrument_budget` asks for 5 everywhere); four bars ready in 500 ms; at most 50 MB. Guards: `budget`, `instrument_budget`, `session`.
@@ -38,6 +38,7 @@ Not protected: how an old project **sounds**. The stretcher, the layers and the 
 | `engine/SliceVoice.h`, `engine/Clock.h` | One voice; musical time and stream. Read `Clock.h` before you touch timing |
 | `engine/TonalPlayer.h`, `engine/NoisePlayer.h` | Stretch bass and body; stretch noise |
 | `engine/BedPlayer.h`, `engine/WashPlayer.h`, `engine/RoomTail.h` | Loops that are "one long wash": as one stream, and drier with Tails up |
+| `engine/Kernel.h`, `engine/PhaseLock.h` | Reading between samples; turning phases, for tones and washes |
 | `engine/TailDecay.h`, `engine/Instrument.h` | Tails; notes in, sound out |
 | `app/LoopFile.h`, `app/Pcm.h`, `app/Session.h` | A file or project to a ready loop; whole-number audio and FLAC; one instance with undo and saving |
 | `ui/Window.h`, `ui/Slices.h`, `ui/Look.h`, `ui/OpenDialog.h` | The window; its two pictures of the loop; look and fields; our own file dialog on Windows |
@@ -53,7 +54,7 @@ The comments at the top of the headers are the design notes, and they are curren
 
 ## What a project holds
 
-Mark `JULN`, a version (1), a checksum, then a JUCE tree `Julienne`: `punch`, `tailAmount`, `pitch`, `slices`, `cuts` or `found`, `bpm`; a `Shape` for each slice that was touched, by the position of its cut; and `Sound` with `name`, `path`, `rate`, `scale` and the recording as `flac`. FL's wrapper puts its size, 4 bytes, before it. Auto is a setting of the user, in a file of its own, not in the project. Times in a `Shape` are seconds, whatever the tempo.
+Mark `JULN`, a version (1), a checksum, then a JUCE tree `Julienne`: `punch`, `tailAmount`, `pitch`, `slices`, `cuts` or `found`, `bpm`; a `Shape` for each slice that was touched, by the position of its cut, and one without a position for all others if All was used; and `Sound` with `name`, `path`, `rate`, `scale` and the recording as `flac`. FL's wrapper puts its size, 4 bytes, before it. Auto is a setting of the user, in a file of its own, not in the project. Times in a `Shape` are seconds, whatever the tempo.
 
 A project from a newer version opens without a word, and what this one does not know is lost when it is saved.
 

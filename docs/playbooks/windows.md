@@ -1,6 +1,6 @@
 # The two windows
 
-Read this before you change a control, a text, a color or a picture. `ui/Window.cpp` is Julienne's, 960 x 560. `tahdistin/Window.cpp` with `tahdistin/WindowPaint.cpp` is Tahdistin's, 1100 x 764, made smaller by `fitInto` where the screen is small.
+Read this before you change a control, a text, a color or a picture. `ui/Window.cpp` is Julienne's, 960 x 560. `tahdistin/Window.cpp` with `tahdistin/WindowPaint.cpp` is Tahdistin's, 1100 x 764, made smaller by `fitInto` in FL where the screen is small, and drawn at any size by `Scaled` in `standalone/TahdistinApp.cpp`.
 
 ## Rules
 
@@ -11,7 +11,7 @@ Read this before you change a control, a text, a color or a picture. `ui/Window.
 | Controls | Flat fields to drag or type in. No knobs, no pictures | Drawn by properties such as `next`, `tick`, `card`, listed above `CaseLook` |
 | Explanations | The line at the bottom shows the help text under the mouse | The same, with its key; and a line above the paper says what happened and what is next |
 
-US English in every text. A color never says something alone (Tahdistin). Both windows repaint only when something moves; the window tests measure the load at rest.
+US English in every text. A color never says something alone (Tahdistin). Both windows repaint only when something moves. The window tests measure the load at rest, Julienne's only on Linux, **where CI does not run them**: run them yourself.
 
 **The window never waits.** Files, reversed slices, analysis and writing the app's take run on other threads.
 
@@ -37,12 +37,14 @@ Julienne: picture, loop, scale, `shapes` or `all` for a window at work, number o
 
 `docs/window.png`, `docs/tahdistin-window.png`, `docs/tahdistin-app-window.png` and `docs/tahdistin-takes.png` are in the README. Use made-up or synthesized sounds in pictures, never somebody's recording. How the present pictures were made is not recorded for Julienne.
 
+Fonts are in `assets/fonts/`, built in by `CMakeLists.txt`. Another one needs its license there and in `THIRD_PARTY_NOTICES.md`, and `installer/art/make_art.js` draws with them too.
+
 Icons and Setup's pictures: `node make_art.js`, then `python3 make_icons.py`, in `installer/art/` (Playwright and Pillow). They draw **both** products and overwrite all of them.
 
 ## A complete answer or change also covers
 
 - 100, 125, 150 and 200 % (Julienne's test does all four); small screens and the app at any size (Tahdistin).
 - Plugin and app; empty, loading, at work, and with a problem to tell.
-- Keys: in FL only those pressed on Tahdistin's paper are ours.
+- Keys: `Window::key` in `tahdistin/Window.cpp`, the control's help text, and the guide's table. In FL only those pressed on the paper are ours. Julienne has none.
 - Guide with its table and pictures, README table, pictures in `docs/`.
 - The owner's eyes: looks were chosen by the owner (pull requests 1 and 22).

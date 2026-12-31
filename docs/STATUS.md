@@ -31,5 +31,5 @@ Kept with each product: [Julienne](julienne/README.md#known-faults-not-fixed), [
 
 ## To do with the next version
 
-- Julienne's guide: the two promises that are not always so ([release](playbooks/release.md#the-guides)), or better, mend the faults behind them.
+- Julienne's guide: the three promises that are not always so ([release](playbooks/release.md#the-guides)), or better, mend the faults behind them.
 - README, Tahdistin: once a version with the app is on the website, take out the sentence about the Setup that has only the plugin.

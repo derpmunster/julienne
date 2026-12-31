@@ -19,10 +19,10 @@ C++20, CMake, JUCE and the FL SDK headers at pinned versions, downloaded by CMak
 | Add a Tahdistin setting, something saved with a take, or a purpose | [docs/tahdistin/settings.md](docs/tahdistin/settings.md) |
 | Change how Tahdistin hears, corrects, cleans or trims | [docs/tahdistin/hearing-and-correcting.md](docs/tahdistin/hearing-and-correcting.md) |
 | The app: recording, sound card, keeping the take | [docs/tahdistin/app.md](docs/tahdistin/app.md) |
-| Change either window, or its texts or pictures | [docs/playbooks/windows.md](docs/playbooks/windows.md) |
+| Change either window, its texts, keys or pictures, a font, an icon | [docs/playbooks/windows.md](docs/playbooks/windows.md) |
 | Change code that both use: `engine/`, `app/Pcm.h`, `ui/Look.h`, `common.iss`, CMake, CI | [docs/playbooks/shared-code.md](docs/playbooks/shared-code.md) |
 | Build and test; what each test program does | [docs/playbooks/build-and-test.md](docs/playbooks/build-and-test.md) |
-| Version, installer, guide, dev build, website | [docs/playbooks/release.md](docs/playbooks/release.md) |
+| Version, installer, files of a release, guide, dev build, website | [docs/playbooks/release.md](docs/playbooks/release.md) |
 | Something is wrong | [docs/TRAPS.md](docs/TRAPS.md), by symptom |
 | Why is it like this? Before you undo a choice | [docs/DECISIONS.md](docs/DECISIONS.md) |
 
@@ -33,7 +33,7 @@ Each product has more of its own in its README. "No test" means that only you ca
 1. **FL parameters are only ever added at the end,** and a released one keeps its place, range and meaning. FL Studio stores automation by number. Guard: only a few places are tested, see the parameter playbooks.
 2. **Saved keys keep their name and meaning, and old projects are still read.** The tests write and read with the same code, so a renamed key passes them, except the few keys that a test names itself. Tried on 2026-12-31 with Julienne's `punch` and `cuts`: the session tests passed. No test holds a real old project.
 3. **Names and IDs that Windows and FL know never change:** plugin names, `Generators/Julienne/Julienne_x64.dll`, `Effects/Tahdistin/Tahdistin_x64.dll`, and the installer IDs in `installer/windows/Julienne.iss` and `installer/windows/Tahdistin.iss`. With another ID an update no longer finds the old version; with another name projects no longer find the plugin (inferred). No test compares them with what was released.
-4. **Audio thread:** no waiting, no allocation, no freeing, no files. Loops and takes never change once made: an edit makes a new one, handed over by an atomic pointer. The one wait on purpose: Tahdistin, while FL renders to a file. Guards: tests count allocations (`budget`, `instrument_budget`, `tahdistin_player`, `tahdistin_recording`, `tahdistin_app_card`); nothing detects a lock.
+4. **Audio thread:** no waiting, no allocation, no freeing, no files. Loops and takes never change once made: an edit makes a new one, handed over by an atomic pointer. Two exceptions on purpose: Tahdistin waits while FL renders to a file, and Julienne takes FL's own mix lock to add its sound, as FL asks. Guards: tests count allocations (`budget`, `instrument_budget`, `tahdistin_player`, `tahdistin_recording`, `tahdistin_app_card`); nothing detects a lock.
 5. **`engine/` and `guitar/` stay free of JUCE,** and so do `Clean`, `Cuts`, `Ends`, `Player` and `Workshop` in `tahdistin/`. Guard: the build without JUCE, which is all that runs on macOS.
 6. **A change in `engine/` can change the sound of both products:** Tahdistin's strict grid is played by Julienne's stretcher. Run both sets of tests.
 7. **No runtime to install:** the C++ runtime is linked in. Guard: a step in CI.

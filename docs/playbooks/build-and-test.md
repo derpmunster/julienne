@@ -25,19 +25,21 @@ Linux needs the packages listed in `.github/workflows/build.yml`. `JULIENNE_LTO`
 | Change in | Run (names in ctest) |
 | --- | --- |
 | `engine/` | all without `tahdistin` in the name, then `guitar`, and `tahdistin_workshop` |
-| `app/Session.cpp`, `app/LoopFile.cpp` | `session`, `fl_plugin` |
+| `app/Session.cpp`, `app/LoopFile.cpp` | `session`, `fl_plugin`; for the list of formats `tahdistin_session` too |
 | `app/Pcm.cpp` | `session`, `tahdistin_session`, `tahdistin_app_take` |
 | `ui/` | the window tests of both products |
 | `fl/JulienneFl.cpp` / `fl/TahdistinFl.cpp` | `fl_plugin` / `tahdistin_fl_plugin` |
 | `guitar/` | `guitar`, `guitar_takes`, `tahdistin_workshop`, `tahdistin_session`; then [measure](../tahdistin/hearing-and-correcting.md) |
 | `tahdistin/` without JUCE | `tahdistin_clean`, `_cuts`, `_ends`, `_player`, `_recording`, `_workshop` |
 | `tahdistin/Session.cpp` | `tahdistin_session`, `tahdistin_session_takes`, `tahdistin_app_take`, `tahdistin_fl_plugin` |
+| Tahdistin's window, `tahdistin/Purposes.cpp` | `tahdistin_window_tests`, `tahdistin_app_take`, `tahdistin_app_card` |
+| `tahdistin/PhoneFile.cpp` | `tahdistin_session` and the window tests, on Windows |
 | `standalone/` | `tahdistin_app_take`, `tahdistin_app_card` |
 | `installer/` | only in CI |
 
 One group: `build/julienne_tests clicks`, `build/julienne_instrument_tests slices`, `build/tahdistin_tests ends`, `build-all/tahdistin_window_tests tasks` (or `takes`, `plugin`, `app`), `build-all/julienne_window_tests 1.25` (only at that scale). They print `pass` or `FAIL` for each check, and all but `drummers` and the measuring modes make their own sounds.
 
-- **A misspelled group** gives an error from `julienne_tests` and `julienne_instrument_tests`, but `tahdistin_tests` says "0 failed" and passes: look for `pass` lines.
+- **A misspelled group** gives an error from `julienne_tests` and `julienne_instrument_tests`, but `tahdistin_tests` and both window tests say "0 failed" and pass, and `tahdistin_app_tests` runs everything: look for `pass` lines.
 - `budget` and `instrument_budget` measure time. On a busy machine they fail at 5.2 to 6.6 % (limit 5). Run them alone, look at CI, and only then for a cause.
 - `julienne_guitar_tests` has measuring modes whose exit code is 0 whatever they find.
 

@@ -15,7 +15,7 @@ Read this before you change `standalone/`, recording, `Player`, or what files ar
 
 - **One side of the card at a time, soon neither.** Nothing that comes in is heard, and each side keeps the sample rate it has in Windows.
 - **An input that is not connected is never replaced.** Nobody wants a whole take from the wrong microphone. A missing output is replaced.
-- **Our own input stays:** JUCE's holds about 20 ms and lost pieces when the computer stalled for 25 ms; ours lets Windows keep up to a second (`59a4bed`).
+- **Our own input stays:** JUCE's holds about 20 ms and lost pieces when the computer stalled for 25 ms; ours lets Windows keep up to a second (`59a4bed`). JUCE's is used only where ours can't be: two inputs with one name, or an odd format.
 - **`Player::process` allocates nothing, waits for nothing, reads no files.**
 - **`Keeper` writes a whole new file, then swaps.** Damaged files are moved aside, not deleted.
 - **What a user would lose is asked about, nothing else is** (`Host::beforeReplacing`).
@@ -34,7 +34,7 @@ M4A and MP3 are tested on Windows only, M4A with a small made-up file.
 
 ## Files
 
-`Session::load` reads what `LoopFile::extensions()` lists (shared with Julienne) and, on Windows, M4A, MP4, AAC and 3GP; up to `longestTake`, half an hour. Equal sides become mono. `Session::writeWav` begins on a bar line, turns the name into plain letters because not every host reads others, writes 24 bits, or 32-bit float if the take is louder than full scale, and never overwrites a file.
+`Session::load` reads what `LoopFile::extensions()` lists (shared with Julienne) and, on Windows, M4A, MP4, AAC and 3GP; up to `longestTake`, half an hour. Equal sides become mono. `Session::writeWav` begins on a bar line, turns the name into plain letters because not every host reads others, writes 24 bits, or 32-bit float if the take is louder than full scale, and never overwrites a file. `writeMp3` in `tahdistin/PhoneFile.cpp` makes the app's MP3 from that WAV, 256 kbit/s or the best below it.
 
 A longer `longestTake` meets the limits on saved size: [known faults](README.md#known-faults-and-limits-not-fixed).
 

@@ -27,7 +27,7 @@ The versions people get are on eetusalin.fi. How a file gets from `dev` to the w
 - The file names stay: installer, zip and README use them.
 - Every feature a user can see belongs in the guide, in the same pull request.
 - Neither guide names its version.
-- **Julienne's guide promises two things that are not always so:** that the loop stays when the file is moved or deleted (not above 16 MB of FLAC), and that double-click brings back the found tempo (not after a project was opened). Tahdistin's says that everything is saved in the FL project, the recording too (not for the very longest). See the known faults of [Julienne](../julienne/README.md#known-faults-not-fixed) and [Tahdistin](../tahdistin/README.md#known-faults-and-limits-not-fixed).
+- **Julienne's guide promises three things that are not always so:** that Punch and Tails work on the whole loop (reversed slices get neither), that the loop stays when the file is moved or deleted (not above 16 MB of FLAC), and that double-click brings back the found tempo (not after a project was opened). Tahdistin's says that everything is saved in the FL project, the recording too (not for the very longest), and that Clean cuts the empty ends (for a take recorded with the song only once Cut the empty ends is ticked). See the known faults of [Julienne](../julienne/README.md#known-faults-not-fixed) and [Tahdistin](../tahdistin/README.md#known-faults-and-limits-not-fixed).
 
 ## Installers
 
@@ -38,6 +38,7 @@ The versions people get are on eetusalin.fi. How a file gets from `dev` to the w
 - Julienne's Setup stops where there is no FL Studio; Tahdistin's then installs the app.
 - `/DWithoutApp` builds Tahdistin's Setup with the plugin alone, as up to 0.1.2, to test updates from it.
 - Everything that is in the plugin's folder is installed. A file anywhere else needs a line in `[Files]` and a check in `CheckAll` in `test-installer.ps1`, or nobody notices that it is missing.
+- **CI names each file it hands out** (`.github/workflows/build.yml`: Collect the files, `upload-artifact`, `gh release create`). A new or renamed file has to be added there, or it is missing from `dev` without an error.
 - Tahdistin has no zip. Whether that is on purpose is not recorded.
 - Nothing is signed: Windows warns, and the texts say so.
 

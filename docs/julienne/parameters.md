@@ -36,7 +36,7 @@ First decide to whom it belongs: Punch and Tails stay when another loop is loade
 
 ## Something for each slice (as Attack or Reverse)
 
-It goes into `Shape` in `engine/Loop.h`, and FL cannot automate it. An **untouched slice is not stored**, so it opens with whatever `Shape` has as defaults then: another default for attack, decay or reverse would change every old project. No test notices a changed default (tried with `decayCurve`). A new field needs a default that changes nothing, a line in `toProject` and one in `fromProject` in `app/Session.cpp`, with the default when the key is missing. `Shape` is compared with `operator==`, so undo and saving see a new field by themselves.
+It goes into `Shape` in `engine/Loop.h`, and FL cannot automate it. An **untouched slice is not stored** (unless All was used), so it opens with whatever `Shape` has as defaults then: another default for attack, decay or reverse would change every old project. No test notices a changed default (tried with `decayCurve`). A new field needs a default that changes nothing, a line in `toProject` and one in `fromProject` in `app/Session.cpp`, with the default when the key is missing. `Shape` is compared with `operator==`, so undo and saving see a new field by themselves.
 
 ## A complete answer or change also covers
 
