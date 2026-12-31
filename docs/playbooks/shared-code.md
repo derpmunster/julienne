@@ -9,7 +9,7 @@ Read this before you change any of it. A change for one product reaches the othe
 | `app/Pcm.h` | loop to FLAC and back | take to FLAC and back |
 | `LoopFile::extensions()` in `app/LoopFile.h` | dialog and drop | the same list, plus phone files on Windows |
 | `ui/Look.h` (`Look`, `Field`) | the look, IBM Plex | base of `CaseLook`, with National Park |
-| `ui/OpenDialog.h` | Load | Load |
+| `ui/OpenDialog.h` | Load | Load, Save As |
 | `installer/windows/common.iss`, `installer/windows/test-installer.ps1` | Setup | Setup, with the page for app and plugin (`WithApp`) |
 | `fl/CMakeLists.txt`, `fl/version.rc.in`, `tests/FlSide.h`, `tests/Check.h`, `tools/Wav.h` | build, tests, tools | build, tests, tools |
 | `CMakeLists.txt`, `.github/workflows/build.yml`, `LICENSE.txt`, `THIRD_PARTY_NOTICES.md` | all | all |

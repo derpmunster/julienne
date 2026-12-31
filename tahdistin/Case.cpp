@@ -89,6 +89,47 @@ void drawPicture (juce::Graphics& g, juce::juce_wchar c, juce::Rectangle<float> 
     g.fillPath (p);
 }
 
+/** A disk, and a pen on it where a name is to be written. */
+void drawDisk (juce::Graphics& g, juce::Rectangle<float> a, bool pen)
+{
+    const auto to = juce::AffineTransform::scale (a.getWidth() / 24.0f).translated (a.getPosition());
+    juce::Path body, corner;
+    body.startNewSubPath (3.0f, 3.0f);
+    body.lineTo (16.0f, 3.0f);
+    body.lineTo (21.0f, 8.0f);
+    if (pen)
+        body.lineTo (21.0f, 10.0f);
+    else
+    {
+        body.lineTo (21.0f, 21.0f);
+        body.lineTo (3.0f, 21.0f);
+        body.closeSubPath();
+        body.startNewSubPath (7.0f, 21.0f);
+        body.lineTo (7.0f, 13.5f);
+        body.lineTo (17.0f, 13.5f);
+        body.lineTo (17.0f, 21.0f);
+    }
+    if (pen)
+    {
+        body.startNewSubPath (3.0f, 3.0f);
+        body.lineTo (3.0f, 21.0f);
+        body.lineTo (10.0f, 21.0f);
+        body.startNewSubPath (7.0f, 21.0f);
+        body.lineTo (7.0f, 13.5f);
+        body.lineTo (14.0f, 13.5f);
+        // The pen, pointing down to the left
+        body.startNewSubPath (13.0f, 22.0f);
+        body.lineTo (13.8f, 18.4f);
+        body.lineTo (20.6f, 11.6f);
+        body.lineTo (23.4f, 14.4f);
+        body.lineTo (16.6f, 21.2f);
+        body.closeSubPath();
+    }
+    g.strokePath (body, juce::PathStrokeType (2.0f, juce::PathStrokeType::mitered), to);
+    corner.addRectangle (7.0f, 3.0f, 7.5f, 5.5f);
+    g.fillPath (corner, to);
+}
+
 template <typename Each> void eachPart (const juce::Font& font, const juce::String& text, Each&& each)
 {
     juce::String words;
@@ -255,8 +296,8 @@ void CaseLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over
     }
 
     // What is on carries a lamp with a tick before its name.
-    const bool star = is["best"];
-    const float size = f.getHeightInPoints(), lamp = star ? 12.0f : on && ! filled && ! is["plain"] && ! is["chip"] ? juce::jmin (22.0f, size + 1.0f) : 0.0f;
+    const bool star = is["best"], ticked = on && ! filled && ! is["plain"] && ! is["chip"], disk = is.contains ("disk") && ! ticked;
+    const float size = f.getHeightInPoints(), lamp = star ? 12.0f : disk ? size + 4.0f : ticked ? juce::jmin (22.0f, size + 1.0f) : 0.0f;
     const float gap = star ? 3.0f : lamp > 0.0f ? 8.0f : 0.0f;
     area = area.reduced (is["plain"] ? 0.0f : is["chip"] ? 3.0f : 6.0f, 0.0f);
     float wide = widthOf (f, b.getButtonText());
@@ -273,6 +314,12 @@ void CaseLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over
         p.addStar ({ middle.x, middle.y + 0.5f }, 5, 0.22f * lamp, 0.54f * lamp);
         g.setColour (ink::pace);
         g.fillPath (p);
+        line.removeFromLeft (gap);
+    }
+    else if (disk)
+    {
+        g.setColour (words);
+        drawDisk (g, line.removeFromLeft (lamp).withSizeKeepingCentre (lamp, lamp), is["disk"].toString() == "as");
         line.removeFromLeft (gap);
     }
     else if (lamp > 0.0f)

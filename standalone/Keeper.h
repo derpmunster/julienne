@@ -41,6 +41,7 @@ private:
     {
         int edition = 0, order = -1;
         bool preliminary = false, hasWav = false;
+        juce::File savedAs;
         bool operator== (const Mark&) const = default;
     };
     Mark mark() const;

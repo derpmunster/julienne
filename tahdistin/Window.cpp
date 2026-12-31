@@ -106,10 +106,18 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
     button (clean, "clean", "Take noise and crackle away, and cut the empty ends. Press again to have them back. Key: C", [this] { pressClean(); });
     button (find, "find", "Look for the tempo and the bars. Nothing in the recording changes. Key: F", [this] { findBeat(); });
     button (quantize, "quantize", "Move the strums onto the beat. Press again to have them as you played them. Key: Q", [this] { pressQuantize(); });
-    button (send, "send", app ? "Save it as a new file. You can also drag it from here into another program. Key: Ctrl+S"
+    button (send, "send", app ? "Save the finished take. Saving again updates that file, never your recording. You can also drag it from here. Key: Ctrl+S"
                               : "Put it on the Playlist as an audio clip. You can also drag it there from here.", [this] { if (! dragsOut) save(); });
+    button (saveAs, "saveAs", juce::String ("Choose the name and the place") + (canWriteMp3() ? ", and WAV or MP3." : ".") + " Key: Ctrl+Shift+S", [this] { chooseName(); });
+    saveAs.setVisible (app);
     for (auto* b : { &clean, &find, &quantize, &send })
         b->getProperties().set ("size", 23.0f);
+    if (app)
+        for (auto* b : { &send, &saveAs })
+        {
+            b->getProperties().set ("size", 19.0f);
+            b->getProperties().set ("disk", b == &saveAs ? "as" : "");
+        }
     button (cleanMore, "cleanMore", "Show how much Clean takes away. Nothing happens by that.", [this] { open (Panel::clean); });
     button (quantizeMore, "quantizeMore", "Show how far Quantize moves the strums. Nothing happens by that.", [this] { open (Panel::quantize); });
     button (sendMore, "sendMore", "Show how it is saved. Nothing happens by that.", [this] { open (Panel::save); });
@@ -304,8 +312,8 @@ Window::Window (Session& s, HostTools tools) : session (s), host (std::move (too
 
     // Save.
     isMp3 = canWriteMp3() && preferences.get ("mp3");
-    button (wav, "wav", "Keeps every detail. For FL Studio and other music programs.", [this] { saveAs (false); });
-    button (mp3, "mp3", "A small file, to send to a friend.", [this] { saveAs (true); });
+    button (wav, "wav", "Keeps every detail. For FL Studio and other music programs.", [this] { chooseKind (false); });
+    button (mp3, "mp3", "A small file, to send to a friend.", [this] { chooseKind (true); });
     button (showFile, "showFile", "Open the folder that it is in.", [this] { if (file.exists()) file.revealToUser(); });
     button (withSongInstead, "withSongInstead", "The take plays from here again, and FL Studio can automate its amounts.", [this]
     {
@@ -519,11 +527,13 @@ void Window::refresh()
     {
         recorded = true;
         file = juce::File();
+        writes.clear();
     }
     if (session.source() != source && ! session.isRecording())
     {
         source = session.source();
         file = juce::File();
+        writes.clear();
         quantizeWhenCounted = false;
         taps.clear();
         zoomedFor = nullptr;
@@ -612,6 +622,7 @@ void Window::refresh()
     quantize.setEnabled (idle && (session.isQuantized() || (session.canQuantize() && counted) || isBusyCounting() || taps.size() >= 4 || bpm.isBeingEdited()));
     on (quantize, session.isQuantized());
     send.setEnabled (known);
+    saveAs.setEnabled (known);
     const bool saved = isSaved();
     on (send, saved);
     send.setButtonText (host.isApp() ? (saved ? "Saved" : "Save") : (saved ? "Sent" : "Send to Playlist"));
@@ -628,7 +639,8 @@ void Window::refresh()
     juce::String takesAway = removed.joinIntoString (", ");
     cleanMore.setButtonText ((removed.isEmpty() ? juce::String ("Noise, crackle, empty ends") : takesAway.substring (0, 1).toUpperCase() + takesAway.substring (1)) + more);
     quantizeMore.setButtonText ((session.isQuantized() ? percent (session.get (settingTiming)) + " of the way, loudness " + percent (session.get (settingLoudness)) : juce::String ("Move the strums onto the beat")) + more);
-    sendMore.setButtonText ((host.isApp() ? "A new file, to keep or send" : "As an audio clip, on a bar line") + more);
+    sendMore.setButtonText ((! host.isApp() ? juce::String ("As an audio clip, on a bar line") : saved ? file.getFileName()
+                           : session.savedAs() != juce::File() ? juce::String ("Changed since you saved") : juce::String ("A new file, to keep or send")) + more);
     tapButton.setEnabled (idle);
     bpm.setEnabled (idle);
     if (! bpm.isBeingEdited() && taps.size() < 4)
@@ -906,7 +918,7 @@ juce::String Window::answer() const
                 break;
             if (! said.isEmpty())
                 return said;
-            return "Saved in Documents, in the folder Tahdistin.";
+            break;
         case Event::nothing: case Event::words: case Event::found: case Event::tempo: case Event::quantized: case Event::same: break;
     }
     return standing();
@@ -1402,32 +1414,72 @@ void Window::replaceTake (std::function<void()> go)
 }
 
 //==============================================================================
-/** The finished take as a file of the chosen kind. Empty if it can't be written. */
-juce::File Window::write()
+/** The finished take as that file, a WAV or an MP3 by its name. Says what went wrong, or nothing. */
+juce::String Window::write (const juce::File& out)
 {
-    const juce::File folder = Session::standardFolder();
-    if (! isMp3 || ! host.isApp())
-        return session.writeWav (folder);
-    const juce::TemporaryFile whole;                        // a WAV that only the encoder reads
-    const juce::File there = session.writeWav (whole.getFile().getSiblingFile (whole.getFile().getFileNameWithoutExtension()));
-    if (there == juce::File() || ! folder.createDirectory())
-        return {};
-    const juce::File out = folder.getNonexistentChildFile (there.getFileNameWithoutExtension(), ".mp3", false);
-    const bool written = writeMp3 (there, out).isEmpty();
-    there.getParentDirectory().deleteRecursively();
-    return written ? out : juce::File();
+    const juce::String failed = "The file couldn't be written to " + out.getParentDirectory().getFullPathName() + ". Is the disk full, or the file open in another program?";
+    if (! out.getParentDirectory().createDirectory())
+        return failed;
+    if (! out.hasFileExtension ("mp3"))
+        return session.writeWavAs (out) ? juce::String() : failed;
+    const juce::TemporaryFile plain (".wav"), whole (out);      // a WAV that only the encoder reads, and what is there stays until the MP3 is complete
+    if (! session.writeWavAs (plain.getFile()))
+        return failed;
+    if (const juce::String problem = writeMp3 (plain.getFile(), whole.getFile()); problem.isNotEmpty())
+        return "The MP3 couldn't be written (" + problem + ").";
+    return whole.overwriteTargetFileWithTemporary() ? juce::String() : failed;
+}
+
+/** Where Save puts it: into the file that this take has, or else a new one. Nothing that it didn't write itself is replaced. */
+juce::File Window::target() const
+{
+    const char* const ending = isMp3 ? ".mp3" : ".wav";
+    const juce::File known = session.savedAs();
+    if (known == juce::File())
+        return session.freeName (Session::standardFolder(), ending);
+    const juce::File there = known.withFileExtension (ending);
+    const bool ours = there == known || std::any_of (writes.begin(), writes.end(), [&] (const Written& w) { return w.file == there; });
+    return ours || ! there.exists() ? there : there.getNonexistentSibling (false);
+}
+
+/** Writes it there, and Save goes on with that file. */
+bool Window::saveTo (const juce::File& out, const juce::String& text)
+{
+    if (const juce::String problem = write (out); problem.isNotEmpty())
+    {
+        tell (Event::words, problem, true);
+        return false;
+    }
+    session.catchUp();
+    file = out;
+    savedEdition = session.edition();
+    std::erase_if (writes, [&] (const Written& w) { return w.file == out; });
+    writes.push_back ({ out, savedEdition });
+    session.setSavedAs (out);
+    tell (Event::saved, text);
+    return true;
 }
 
 void Window::save()
 {
     panel = Panel::save;
-    if (host.isApp() && isSaved() && file.existsAsFile())
-        return tell (Event::saved, "It is saved already, in Documents, in the folder Tahdistin.");
-    const juce::File written = write();
+    if (host.isApp())
+    {
+        if (isSaved() && file.existsAsFile())
+            return tell (Event::saved, "It is saved already, as " + file.getFileName() + ".");
+        const juce::File out = target();
+        const bool again = out == session.savedAs() && out.existsAsFile();
+        saveTo (out, again ? "Saved again. " + out.getFileName() + " has your changes now."
+                   : out.getParentDirectory() == Session::standardFolder() ? juce::String ("Saved in Documents, in the folder Tahdistin.")
+                   : "Saved as " + out.getFileName() + " in " + out.getParentDirectory().getFileName() + ".");
+        return;
+    }
+    // For the Playlist always a new file: earlier clips go on using theirs.
+    const juce::File written = session.writeWav (Session::standardFolder());
     if (written == juce::File())
         return tell (Event::words, "The file couldn't be written to " + Session::standardFolder().getFullPathName() + ". Is the disk full?", true);
     file = written;
-    juce::String text;
+    juce::String text = "Saved in Documents, in the folder Tahdistin.";
     if (host.toPlaylist && host.toPlaylist (file))
     {
         const bool played_ = session.isOn (settingWithSong);
@@ -1440,32 +1492,50 @@ void Window::save()
     tell (Event::saved, text);
 }
 
+/** Save As. */
+void Window::chooseName()
+{
+    panel = Panel::save;
+    refresh();
+    juce::File suggested = session.savedAs();
+    if (suggested == juce::File() || ! suggested.getParentDirectory().isDirectory())
+    {
+        Session::standardFolder().createDirectory();
+        suggested = session.freeName (Session::standardFolder(), isMp3 ? ".mp3" : ".wav");
+    }
+    dialog.showSave (*this, "Save As", suggested, canWriteMp3() ? juce::StringArray { "WAV", "MP3" } : juce::StringArray { "WAV" },
+                     [this, take_ = session.source()] (const juce::File& out) { if (session.source() == take_ && ! session.isRecording()) saveAsFile (out); });
+}
+
+void Window::saveAsFile (const juce::File& out)
+{
+    if (session.source() == nullptr)
+        return;
+    if (session.source()->path.isNotEmpty() && juce::File::isAbsolutePath (session.source()->path) && out == juce::File (session.source()->path))
+        return tell (Event::words, "That is your recording itself, which always stays as it is. Choose another name.", true);
+    if (! saveTo (out, "Saved as " + out.getFileName() + " in " + out.getParentDirectory().getFileName() + ". Save updates this file from now on."))
+        return;
+    isMp3 = canWriteMp3() && out.hasFileExtension ("mp3");
+    preferences.set ("mp3", isMp3);
+    refresh();
+}
+
 /** The other kind of what is saved already is written beside it. */
-void Window::saveAs (bool asMp3)
+void Window::chooseKind (bool asMp3)
 {
     isMp3 = asMp3;
     preferences.set ("mp3", asMp3);
-    if (host.isApp() && isSaved() && file.existsAsFile() && file.hasFileExtension ("mp3") != asMp3)
-    {
-        const juce::File other = file.withFileExtension (asMp3 ? "mp3" : "wav");
-        if (! other.existsAsFile())
+    if (! host.isApp() || ! isSaved() || ! file.existsAsFile() || file.hasFileExtension ("mp3") == asMp3)
+        return refresh();
+    const juce::String text = asMp3 ? "Saved as MP3 too, beside the WAV." : "Saved as WAV too, beside the MP3.";
+    for (const Written& w : writes)
+        if (w.edition == session.edition() && w.file.hasFileExtension ("mp3") == asMp3 && w.file.existsAsFile())
         {
-            if (const juce::String problem = asMp3 ? writeMp3 (file, other) : "not an MP3"; problem.isNotEmpty())
-            {
-                if (const juce::File again = asMp3 ? juce::File() : write(); again != juce::File())
-                    file = again;
-                else
-                    return tell (Event::words, asMp3 ? "The MP3 couldn't be written (" + problem + "). The WAV is there." : juce::String ("The file couldn't be written."), true);
-            }
-            else
-                file = other;
+            file = w.file;
+            session.setSavedAs (file);
+            return tell (Event::saved, text);
         }
-        else
-            file = other;
-        savedEdition = session.edition();
-        return tell (Event::saved, asMp3 ? "Saved as MP3 too, beside the WAV." : "Saved as WAV too, beside the MP3.");
-    }
-    refresh();
+    saveTo (target(), text);
 }
 
 //==============================================================================
@@ -1511,6 +1581,8 @@ bool Window::key (const juce::KeyPress& k)
         press (load);
     else if (app && with ('s', ctrl))
         press (send);
+    else if (app && with ('s', ctrl | shift))
+        press (saveAs);
     else if (app && is ('r'))
         press (record);
     else if (k == juce::KeyPress::spaceKey)
@@ -1600,7 +1672,9 @@ void Window::mouseDrag (const juce::MouseEvent& e)
     if (e.eventComponent != &send || dragsOut || ! send.isEnabled() || e.getDistanceFromDragStart() < 12)
         return;
     dragsOut = true;
-    if (const juce::File out = write(); out != juce::File())
+    // Always a file of its own: the other program may go on using it, so Save must not change it later.
+    const bool asMp3 = isMp3 && host.isApp();
+    if (const juce::File out = session.freeName (Session::standardFolder(), asMp3 ? ".mp3" : ".wav"); write (out).isEmpty())
         juce::DragAndDropContainer::performExternalDragDropOfFiles ({ out.getFullPathName() }, false, &send);
 }
 

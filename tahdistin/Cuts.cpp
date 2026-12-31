@@ -157,6 +157,32 @@ std::vector<int> Cuts::joins() const
     return out;
 }
 
+std::vector<Change> Cuts::changes (int frames) const
+{
+    std::vector<Change> out;
+    int at = 0, expected = 0;                   // the frame of the recording that would come next
+    for (const Piece& p : pieces)
+    {
+        if (p.from != expected)
+            out.push_back ({ Change::Kind::cut, at, at, std::abs (p.from - expected) });
+        expected = p.to;
+        const int end = at + p.length();
+        const bool silent = p.in == 0.0f && p.out == 0.0f;
+        if (silent || p.in != p.out)
+        {
+            const Change::Kind kind = silent ? Change::Kind::silence : p.in < p.out ? Change::Kind::fadeIn : Change::Kind::fadeOut;
+            if (! out.empty() && out.back().kind == kind && out.back().to == at)       // a bent fade is one all the same
+                out.back().to = end;
+            else
+                out.push_back ({ kind, at, end, 0 });
+        }
+        at = end;
+    }
+    if (expected != frames)
+        out.push_back ({ Change::Kind::cut, at, at, std::abs (frames - expected) });
+    return out;
+}
+
 AudioData Cuts::render (const AudioData& recording, int lead) const
 {
     AudioData out;

@@ -327,6 +327,36 @@ void testTasks()
         clicksOf ("Task 1", b, 3);
         b.mouse.press ("send");
         check (files().size() == before.size() + 1 && b.says().contains ("already"), "once more doesn't make a second file: %s", b.says().toRawUTF8());
+        // A change is shown, and Save takes it into the same file. Save As makes another.
+        const auto about = [&] (double seconds)
+        {
+            b.mouse.send (b.mouse.find ("trace").getBounds().getTopLeft().toFloat().translated (b.window.paper().xOf (seconds), 120.0f), 0);
+            pump (30);
+            return b.window.explanation();
+        };
+        check (about (b.session.toHeard (0)).contains ("cut from the beginning") && about (b.session.toHeard (0) + 3.0).startsWith ("Drag to select"), "the paper says what was cut: %s", about (b.session.toHeard (0)).toRawUTF8());
+        const auto had = after[0].getSize();
+        const int length = b.session.cuts().length();
+        b.session.keepOnly ({ 0, length / 2 });
+        b.settle();
+        check (b.mouse.text ("send") == "Save" && b.mouse.text ("sendMore").startsWith ("Changed since"), "a change since saving is told");
+        b.mouse.press ("send");
+        b.settle();
+        check (files().size() == before.size() + 1 && after[0].getSize() < had && b.says().startsWith ("Saved again"), "and goes into the same file: %s", b.says().toRawUTF8());
+        const juce::File named = juce::File::createTempFile (".wav");
+        const auto small = after[0].getSize();
+        b.window.saveAsFile (named);
+        b.settle();
+        check (named.getSize() == small && b.session.savedAs() == named && b.says().startsWith ("Saved as " + named.getFileName()), "Save As: %s", b.says().toRawUTF8());
+        b.mouse.press ("undo");
+        b.settle();
+        b.mouse.press ("send");
+        b.settle();
+        check (named.getSize() == had && after[0].getSize() == small, "and Save goes on with that one");
+        const auto original = file.getSize();
+        b.window.saveAsFile (file);
+        check (file.getSize() == original && b.says().contains ("recording itself"), "but never over the recording: %s", b.says().toRawUTF8());
+        named.deleteFile();
         for (const auto& f : after)
             f.deleteFile();
         file.deleteFile();

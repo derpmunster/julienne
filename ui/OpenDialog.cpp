@@ -10,10 +10,19 @@
 
  #include <atomic>
  #include <mutex>
+ #include <vector>
 #endif
 
 namespace julienne
 {
+
+/** A name without one of the endings gets the suggested one. Nobody was asked about that file, so it isn't replaced. */
+static juce::File withEnding (const juce::File& f, const juce::File& suggested, const juce::StringArray& kinds)
+{
+    if (kinds.contains (f.getFileExtension().substring (1), true))
+        return f;
+    return f.getSiblingFile (f.getFileName() + suggested.getFileExtension()).getNonexistentSibling();
+}
 
 #if JUCE_WINDOWS
 
@@ -22,6 +31,8 @@ struct OpenDialog::State
 {
     HWND owner = nullptr;
     juce::String title, filter;
+    juce::File suggested;
+    juce::StringArray kinds;                        // only for a name to save under
     std::function<void (const juce::File&)> chosen;
 
     std::mutex lock;                                // for the next one: a file may only be sent off while the window is there
@@ -58,16 +69,37 @@ template <typename Do> void forEachDialog (DWORD thread, Do action)
 
 void OpenDialog::State::choose (const std::shared_ptr<State>& state)
 {
-    Com<IFileOpenDialog> dialog;
-    if (FAILED (CoCreateInstance (CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&dialog.p))))
+    const bool saves = ! state->kinds.isEmpty();
+    Com<IFileDialog> dialog;
+    if (FAILED (CoCreateInstance (saves ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&dialog.p))))
         return;
 
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions (&options);
-    dialog->SetOptions (options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR);
+    dialog->SetOptions (options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (saves ? FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST : FOS_FILEMUSTEXIST));
     dialog->SetTitle (state->title.toWideCharPointer());
-    const COMDLG_FILTERSPEC types[] = { { L"Sounds", state->filter.toWideCharPointer() } };
-    dialog->SetFileTypes (1, types);
+    if (saves)
+    {
+        juce::StringArray patterns;
+        for (const auto& kind : state->kinds)
+            patterns.add ("*." + kind.toLowerCase());
+        std::vector<COMDLG_FILTERSPEC> types;
+        for (int i = 0; i < patterns.size(); ++i)
+            types.push_back ({ state->kinds[i].toWideCharPointer(), patterns[i].toWideCharPointer() });
+        dialog->SetFileTypes ((UINT) types.size(), types.data());
+        const juce::String ending = state->suggested.getFileExtension().substring (1);
+        dialog->SetFileTypeIndex ((UINT) juce::jmax (0, state->kinds.indexOf (ending, true)) + 1);
+        dialog->SetDefaultExtension (ending.toWideCharPointer());       // follows the kind that is chosen
+        dialog->SetFileName (state->suggested.getFileName().toWideCharPointer());
+        Com<IShellItem> folder;
+        if (SUCCEEDED (SHCreateItemFromParsingName (state->suggested.getParentDirectory().getFullPathName().toWideCharPointer(), nullptr, IID_PPV_ARGS (&folder.p))))
+            dialog->SetFolder (folder.p);
+    }
+    else
+    {
+        const COMDLG_FILTERSPEC types[] = { { L"Sounds", state->filter.toWideCharPointer() } };
+        dialog->SetFileTypes (1, types);
+    }
 
     {
         const std::lock_guard<std::mutex> guard (state->lock);
@@ -118,17 +150,33 @@ unsigned __stdcall OpenDialog::State::entry (void* argument)
 
 void OpenDialog::show (juce::Component& owner, const juce::String& title, const juce::String& filter, std::function<void (const juce::File&)> chosen)
 {
+    auto next = std::make_shared<State>();
+    next->title = title;
+    next->filter = filter;
+    next->chosen = std::move (chosen);
+    begin (owner, std::move (next));
+}
+
+void OpenDialog::showSave (juce::Component& owner, const juce::String& title, const juce::File& suggested, const juce::StringArray& kinds, std::function<void (const juce::File&)> chosen)
+{
+    auto next = std::make_shared<State>();
+    next->title = title;
+    next->suggested = suggested;
+    next->kinds = kinds;
+    next->chosen = [kinds, suggested, then = std::move (chosen)] (const juce::File& f) { then (withEnding (f, suggested, kinds)); };
+    begin (owner, std::move (next));
+}
+
+void OpenDialog::begin (juce::Component& owner, std::shared_ptr<State> next)
+{
     if (state != nullptr && ! state->closed)
     {
         forEachDialog (state->thread, [] (HWND window) { SetForegroundWindow (window); });
         return;
     }
 
-    state = std::make_shared<State>();
+    state = std::move (next);
     state->owner = GetAncestor (static_cast<HWND> (owner.getWindowHandle()), GA_ROOT);
-    state->title = title;
-    state->filter = filter;
-    state->chosen = std::move (chosen);
 
     HMODULE self = nullptr;
     GetModuleHandleExW (GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR> (&State::entry), &self);
@@ -178,6 +226,20 @@ void OpenDialog::show (juce::Component& owner, const juce::String& title, const 
                           {
                               if (c.getResult() != juce::File())
                                   chosen (c.getResult());
+                          });
+}
+
+void OpenDialog::showSave (juce::Component& owner, const juce::String& title, const juce::File& suggested, const juce::StringArray& kinds, std::function<void (const juce::File&)> chosen)
+{
+    juce::StringArray patterns;
+    for (const auto& kind : kinds)
+        patterns.add ("*." + kind.toLowerCase());
+    chooser = std::make_unique<juce::FileChooser> (title, suggested, patterns.joinIntoString (";"), true, false, &owner);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [chosen = std::move (chosen), suggested, kinds] (const juce::FileChooser& c)
+                          {
+                              if (c.getResult() != juce::File())
+                                  chosen (withEnding (c.getResult(), suggested, kinds));
                           });
 }
 

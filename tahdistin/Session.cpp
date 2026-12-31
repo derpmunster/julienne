@@ -687,6 +687,16 @@ Selection Session::placeOfTake (int which) const
     return { found->parts[(size_t) which].from, found->parts[(size_t) which].to };
 }
 
+std::vector<Change> Session::changesMade() const
+{
+    if (now.source == nullptr)
+        return {};
+    std::vector<Change> out = now.cuts.changes (now.source->audio->frames);
+    for (const Selection& s : leftAsPlayed())
+        out.push_back ({ Change::Kind::asPlayed, s.from, s.to, 0 });
+    return out;
+}
+
 void Session::restoreEnds()
 {
     if (now.withoutEnds.all().empty() || ! (now.cuts == now.withoutEnds))
@@ -1164,15 +1174,32 @@ juce::File Session::standardFolder()
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Tahdistin");
 }
 
+juce::File Session::freeName (const juce::File& folder, const juce::String& ending) const
+{
+    // Plain letters only: not every host reads others in a file's name.
+    juce::String name;
+    if (now.source != nullptr)
+        for (const juce::juce_wchar c : now.source->name)
+            name << (c == 0xe4 || c == 0xe5 ? 'a' : c == 0xf6 ? 'o' : c == 0xc4 || c == 0xc5 ? 'A' : c == 0xd6 ? 'O' : c > 126 ? '_' : (char) c);
+    name = juce::File::createLegalFileName (name).substring (0, 80);
+    return folder.getNonexistentChildFile (name + (isQuantized() ? " quantized" : " edited"), ending, false);
+}
+
 juce::File Session::writeWav (const juce::File& folder)
+{
+    const juce::File file = freeName (folder, ".wav");
+    return folder.createDirectory() && writeWavAs (file) ? file : juce::File();
+}
+
+bool Session::writeWavAs (const juce::File& file)
 {
     workshop.waitUntilDone();                               // a knob may just have been turned
     shown = workshop.outcome();
     compare = false;                                        // as recorded is not what the song needs
     chooseVersion();
     const AudioData* const a = heard();
-    if (a == nullptr || now.source == nullptr || ! folder.createDirectory())
-        return {};
+    if (a == nullptr || now.source == nullptr)
+        return false;
 
     // From the beginning of its first bar, so that it can be dropped on any bar of the song.
     const int from = (int) std::lround (pulse().line * a->sampleRate);
@@ -1186,27 +1213,23 @@ juce::File Session::writeWav (const juce::File& folder)
     if (from > (int) (leadSeconds * a->sampleRate) - (int) (0.02 * a->sampleRate))
         buffer.applyGainRamp (0, juce::jmin (buffer.getNumSamples(), (int) (0.001 * a->sampleRate)), 0.0f, 1.0f);
 
-    // Plain letters only: not every host reads others in a file's name.
-    juce::String name;
-    for (const juce::juce_wchar c : now.source->name)
-        name << (c == 0xe4 || c == 0xe5 ? 'a' : c == 0xf6 ? 'o' : c == 0xc4 || c == 0xc5 ? 'A' : c == 0xd6 ? 'O' : c > 126 ? '_' : (char) c);
-    name = juce::File::createLegalFileName (name).substring (0, 80);
-    const juce::File file = folder.getNonexistentChildFile (name + (isQuantized() ? " quantized" : " edited"), ".wav", false);
-
+    const juce::TemporaryFile whole (file);                 // what is there now stays until this one is complete
     const bool loud = buffer.getMagnitude (0, buffer.getNumSamples()) > 1.0f;
-    std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+    std::unique_ptr<juce::OutputStream> stream = whole.getFile().createOutputStream();
     if (stream == nullptr)
-        return {};
+        return false;
     auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions()
                                                                       .withSampleRate (a->sampleRate)
                                                                       .withNumChannels (a->channels)
                                                                       .withBitsPerSample (loud ? 32 : 24)
                                                                       .withSampleFormat (loud ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint : juce::AudioFormatWriterOptions::SampleFormat::integral));
     if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples()))
-        return {};
+        return false;
     writer.reset();
+    if (! whole.overwriteTargetFileWithTemporary())
+        return false;
     editsInWav = edits;
-    return file;
+    return true;
 }
 
 bool Session::isWorkedOn() const
@@ -1240,6 +1263,8 @@ Saved Session::saved() const
         take.setProperty ("scale", now.source->scale, nullptr);
         take.setProperty ("recordedAt", now.source->recordedAt, nullptr);
         take.setProperty ("hasWav", hasWav(), nullptr);
+        if (savedAs() != juce::File())
+            take.setProperty ("savedAs", savedAs().getFullPathName(), nullptr);
 
         const auto piecesOf = [] (const Cuts& cuts)
         {
@@ -1359,6 +1384,8 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
     lastMoved = 0.0;
     ++edits;
     editsInWav = (bool) t.getChildWithName ("Take")["hasWav"] ? edits : -1;
+    savedFile = juce::File();
+    savedFor.reset();
     error.clear();
     shown = nullptr;
     workshop.clear();
@@ -1415,6 +1442,11 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
             now.silence = { juce::jlimit (0, s->audio->frames, (int) take["noiseFrom"]), juce::jlimit (0, s->audio->frames, (int) take["noiseTo"]) };
             now.noiseByHand = now.silence.known() && (bool) take.getProperty ("noiseByHand", true);
             now.cleanPressed = take.getProperty ("cleanPressed", isCleaned());
+            if (const juce::String saved = take["savedAs"].toString(); juce::File::isAbsolutePath (saved))
+            {
+                savedFile = juce::File (saved);
+                savedFor = s;
+            }
             now.cutsEnds = take.getProperty ("cutsEnds", s->recordedAt < 0.0);
             const std::vector<double> asPlayed = numbersIn (take["asPlayed"]);
             for (size_t i = 0; i + 1 < asPlayed.size(); i += 2)

@@ -61,6 +61,7 @@ void cuts()
     check (c.length() == 80000 && c.inRecording (5000) == 25000, "a cut across an earlier one");
     check (c.inTake (25000) == 5000 && c.inTake (12000) == -1, "and back to the recording");
     check (c.joins() == std::vector<int> { 5000 }, "one join is left of the two");
+    check (c.changes (r.frames) == std::vector<Change> { { Change::Kind::cut, 5000, 5000, 20000 } } && Cuts (r.frames).changes (r.frames).empty(), "and it says how much went there");
 
     const AudioData out = c.render (r, 1000);
     bool same = out.frames == 81000;
@@ -75,6 +76,7 @@ void cuts()
     c.silence (30000, 40000);
     c.fadeOut (50000, 60000);
     c.fadeIn (0, 10000);
+    check (c.changes (r.frames) == std::vector<Change> { { Change::Kind::fadeIn, 0, 10000, 0 }, { Change::Kind::silence, 30000, 40000, 0 }, { Change::Kind::fadeOut, 50000, 60000, 0 } }, "all three are changes");
     const AudioData faded = c.render (r, 0);
     check (c.length() == r.frames && faded.at (0, 35000) == 0.0f && faded.at (0, 45000) == 45000.0f, "silence keeps the time");
     check (std::abs (faded.at (0, 55000) - 27500.0f) < 10.0f && std::abs (faded.at (0, 5000) - 2500.0f) < 2.0f && faded.at (0, 70000) == 70000.0f, "half as loud in the middle of a fade");
@@ -84,6 +86,7 @@ void cuts()
     c = Cuts (r.frames);
     c.keepOnly (20000, 30000);
     check (c.length() == 10000 && c.inRecording (0) == 20000, "keep only a part");
+    check (c.changes (r.frames) == std::vector<Change> { { Change::Kind::cut, 0, 0, 20000 }, { Change::Kind::cut, 10000, 10000, 70000 } }, "both ends are changes");
     c.remove (-5, 1000000);
     check (c.length() == 0 && c.render (r, 100).frames == 100, "nothing left");
 

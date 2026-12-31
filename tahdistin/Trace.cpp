@@ -82,8 +82,9 @@ void Trace::refresh()
     place = juce::jlimit (0.0, lengthSeconds(), place);
     keepInside();
     setMouseCursor (now == nullptr && ! session.isRecording() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::IBeamCursor);
-    setHelpText (now == nullptr ? "Up to half an hour of anything: " + juce::String (Session::extensions().contains ("m4a") ? "WAV, AIFF, MP3, M4A, FLAC or OGG." : "WAV, AIFF, MP3, FLAC or OGG.")
+    help = (now == nullptr ? "Up to half an hour of anything: " + juce::String (Session::extensions().contains ("m4a") ? "WAV, AIFF, MP3, M4A, FLAC or OGG." : "WAV, AIFF, MP3, FLAC or OGG.")
                                 : "Drag to select, double-click for a phrase or a gap. The wheel zooms. Alt ignores the beats.");
+    setHelpText (help);
     if (! session.isRecording())
         levels.clear();
     repaint();
@@ -282,8 +283,138 @@ void Trace::drawTakes (juce::Graphics& g) const
     }
 }
 
+//==============================================================================
+static juce::String lengthOf (double seconds)
+{
+    const int whole = juce::roundToInt (seconds);
+    return whole >= 60 ? juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2) : (seconds < 9.95 ? juce::String (seconds, 1) : juce::String (whole)) + " s";
+}
+
+std::vector<Trace::Mark> Trace::marks() const
+{
+    if (session.source() == nullptr || ! session.isShown())
+        return {};
+    std::vector<Change> all = session.changesMade();
+    std::stable_sort (all.begin(), all.end(), [] (const Change& a, const Change& b) { return a.from < b.from; });
+    std::vector<Mark> out;
+    const float broad = (float) getWidth(), y = (float) (ruler + strip) + 2.0f;     // under the names of the takes, and clear of the buttons for a selection
+    const juce::Font font = look.type (16.0f, true);
+    for (const Change& c : all)
+    {
+        Mark m { c, xOf (session.toHeard (c.from)), xOf (session.toHeard (c.to)), {}, {} };
+        if (m.to < -2.0f || m.from > broad + 2.0f)
+            continue;
+        const double cut = c.removed / session.source()->audio->sampleRate;
+        switch (c.kind)
+        {
+            case Change::Kind::cut:      m.name = cut >= 0.05 ? "Cut " + lengthOf (cut) : juce::String ("Cut"); break;
+            case Change::Kind::silence:  m.name = "Silenced"; break;
+            case Change::Kind::fadeIn:   m.name = "Fade in"; break;
+            case Change::Kind::fadeOut:  m.name = "Fade out"; break;
+            case Change::Kind::asPlayed: m.name = "As played"; break;
+        }
+        if (c.kind == Change::Kind::cut)
+            m.from = m.to = juce::jlimit (1.0f, broad - 1.0f, m.from);          // also the one at the very end is seen
+        out.push_back (std::move (m));
+    }
+
+    // What is gone can't be seen otherwise, so cuts get their labels first. Each may move aside, but touches what it belongs to.
+    std::vector<juce::Range<float>> taken;
+    for (const bool cuts : { true, false })
+        for (Mark& m : out)
+            if ((m.change.kind == Change::Kind::cut) == cuts && (float) taken.size() * 40.0f < broad)
+            {
+                const float w = CaseLook::widthOf (font, m.name) + 14.0f, a = juce::jmax (0.0f, m.from), b = juce::jmin (broad, m.to);
+                const auto fits = [&] (float x)
+                {
+                    const juce::Range<float> here (x, x + w);
+                    return x >= 2.0f && x + w <= broad - 2.0f && x <= b + 1.0f && x + w >= a - 1.0f
+                        && std::none_of (taken.begin(), taken.end(), [&] (const auto& t) { return t.intersects (here.expanded (3.0f)); });
+                };
+                const float best = juce::jlimit (2.0f, juce::jmax (2.0f, broad - w - 2.0f), 0.5f * (a + b - w));
+                for (float aside = 0.0f; aside <= 0.5f * (w + b - a) && m.label.isEmpty(); aside += 4.0f)
+                    for (const float x : { best + aside, best - aside })
+                        if (fits (x))
+                        {
+                            m.label = { x, y, w, 21.0f };
+                            taken.push_back ({ x, x + w });
+                            break;
+                        }
+            }
+    return out;
+}
+
+/** Lines and tints go under the trace, labels over it. */
+void Trace::drawMarks (juce::Graphics& g, bool labels) const
+{
+    const float bottom = (float) paperArea().getBottom();
+    g.setFont (look.type (16.0f, true));
+    for (const Mark& m : marks())
+    {
+        const bool cut = m.change.kind == Change::Kind::cut;
+        if (! labels)
+        {
+            if (cut)
+            {
+                const float dashes[] { 6.0f, 4.0f };
+                g.setColour (ink::changed);
+                g.drawDashedLine ({ m.from, (float) ruler, m.from, bottom }, dashes, 2, 2.0f);
+            }
+            else
+            {
+                g.setColour (ink::changed.withAlpha (0.13f));
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (m.from, (float) ruler, m.to, bottom));
+            }
+            continue;
+        }
+        g.setColour (ink::changed);
+        if (! cut)
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (m.from, bottom - 3.0f, juce::jmax (m.from + 2.0f, m.to), bottom));
+        if (! m.label.isEmpty())
+        {
+            g.fillRoundedRectangle (m.label, 5.0f);
+            g.setColour (juce::Colours::white);
+            g.drawText (m.name, m.label, juce::Justification::centred, false);
+        }
+        else if (cut)
+        {
+            juce::Path notch;
+            notch.addTriangle (m.from - 6.0f, bottom, m.from + 6.0f, bottom, m.from, bottom - 10.0f);
+            g.fillPath (notch);
+        }
+    }
+}
+
+juce::String Trace::aboutMark (const Mark& m) const
+{
+    const juce::String undo = " Undo takes back your latest change.";
+    switch (m.change.kind)
+    {
+        case Change::Kind::silence:  return "This part is silenced." + undo;
+        case Change::Kind::fadeIn:   return "This part fades in." + undo;
+        case Change::Kind::fadeOut:  return "This part fades out." + undo;
+        case Change::Kind::asPlayed: return "Quantize leaves this part as you played it. Select it and press Leave as played to change that.";
+        case Change::Kind::cut:      break;
+    }
+    const double cut = m.change.removed / session.source()->audio->sampleRate;
+    return (cut >= 0.05 ? lengthOf (cut) + " of the recording was cut " : juce::String ("A moment of the recording was cut "))
+         + (m.change.from == 0 ? "from the beginning." : m.change.from == session.cuts().length() ? "from the end." : "out here.") + undo;
+}
+
+void Trace::setHelp (const juce::String& ofMark) { setHelpText (ofMark.isNotEmpty() ? ofMark : help); }
+
 void Trace::mouseMove (const juce::MouseEvent& e)
 {
+    juce::String about;
+    if (e.y > ruler && e.y < paperArea().getBottom() && ! session.isRecording())
+        for (const Mark& m : marks())
+            if (m.label.contains (e.position) || (e.position.x >= m.from - 4.0f && e.position.x <= m.to + 4.0f))
+            {
+                about = aboutMark (m);
+                if (m.label.contains (e.position))
+                    break;
+            }
+    setHelp (about);
     if (session.source() != nullptr && ! session.isRecording())
         setMouseCursor (takeAt (e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : handleAt (e.position) != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::IBeamCursor);
 }
@@ -543,6 +674,8 @@ void Trace::paint (juce::Graphics& g)
         g.fillRect (b - 1.5f, 0.0f, 3.0f, bottom);
     }
 
+    if (trusted)
+        drawMarks (g, false);
     drawTrace (g, area, left, perPixel);
 
     if (selected.any() && trusted)              // something to take hold of
@@ -557,7 +690,10 @@ void Trace::paint (juce::Graphics& g)
         }
 
     if (trusted)
+    {
+        drawMarks (g, true);
         drawTakes (g);
+    }
     if (o != nullptr && trusted)
     {
         // A pacing spike before every strum that is held on its place. Where they would stand too close, only a short one.
@@ -565,17 +701,19 @@ void Trace::paint (juce::Graphics& g)
         {
             const float tall = (o->strums.back() - o->strums.front()) / (double) o->strums.size() / perPixel > 9.0 ? 15.0f : 5.0f;
             g.setColour (ink::pace);
-            for (const double s : o->strums)
-                if (const float x = xOf (s); x > -2.0f && x < (float) getWidth() + 2.0f)
+            const auto& moves = o->correction.moves;
+            for (size_t i = 0; i < o->strums.size(); ++i)
+                if (const float x = xOf (o->strums[i]); x > -2.0f && x < (float) getWidth() + 2.0f)
+                {
                     g.fillRect (x - 1.0f, top, 2.0f, tall);
-        }
-        g.setColour (ink::quiet);
-        for (const int join : session.cuts().joins())
-        {
-            const float x = xOf (session.toHeard (join));
-            juce::Path notch;
-            notch.addTriangle (x - 5.0f, bottom, x + 5.0f, bottom, x, bottom - 8.0f);
-            g.fillPath (notch);
+                    // And from where it was moved, once that is large enough to be seen. A drift that adds up says nothing.
+                    if (i < moves.size() && std::abs (o->strums[i] - moves[i].from) < 0.25)
+                        if (const float was = xOf (moves[i].from); std::abs (was - x) >= 3.0f)
+                        {
+                            g.fillRect (juce::jmin (was, x), top + tall - 2.0f, std::abs (was - x), 2.0f);
+                            g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ was, top + tall - 1.0f }));
+                        }
+                }
         }
     }
 
@@ -583,6 +721,19 @@ void Trace::paint (juce::Graphics& g)
     const auto below = overviewArea();
     const int across = below.getWidth();
     drawTrace (g, below.reduced (0, 4), 0.0, lengthSeconds() / juce::jmax (1, across));
+    if (trusted)
+    {
+        g.setColour (ink::changed);
+        const auto small = [&] (int frame) { return (float) (session.toHeard (frame) / lengthSeconds() * across); };
+        for (const Change& c : session.changesMade())
+        {
+            const float a = small (c.from), b = small (c.to);
+            if (c.kind == Change::Kind::cut)
+                g.fillRect (juce::jlimit (0.0f, (float) across - 3.0f, a - 1.5f), (float) below.getBottom() - 11.0f, 3.0f, 11.0f);
+            else
+                g.fillRect (a, (float) below.getBottom() - 4.0f, juce::jmax (3.0f, b - a), 4.0f);
+        }
+    }
     if (! wide)
     {
         const double whole = lengthSeconds();

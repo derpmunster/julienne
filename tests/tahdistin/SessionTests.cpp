@@ -720,6 +720,18 @@ int main (int argc, char** argv)
     check (got.getNumSamples() > 44100 && juce::approximatelyEqual (rate, 44100.0) && most < 1.0e-6f, "is what is heard, from a bar line on");
     check (out.getFileName().containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ().") && out.getFileName().startsWith ("saro"), "with a name of plain letters: %s", out.getFileName().toRawUTF8());
     check (s.writeWav (folder()) != out, "and never writes over another one");
+    {
+        check (s.savedAs() == juce::File(), "nothing has a file by itself");
+        s.setSavedAs (out);
+        out.replaceWithText ("older");
+        check (s.writeWavAs (out) && read (out, rate).getNumSamples() == got.getNumSamples() && s.hasWav(), "only when it is told to");
+        juce::MemoryBlock state;
+        s.save (state);
+        tahdistin::Session other;
+        check (other.restore (state.getData(), state.getSize()) && other.savedAs() == out, "the take knows its file the next time");
+        const juce::File nowhere = out.getChildFile ("no folder").getChildFile ("x.wav");
+        check (! s.writeWavAs (nowhere) && out.existsAsFile(), "and says when it can't be written");
+    }
 
     std::puts ("Recording");
     {

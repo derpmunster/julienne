@@ -67,6 +67,19 @@ private:
     /** Whose name on the strip is there, -1 = none. */
     int takeAt (juce::Point<float>) const;
     void drawTakes (juce::Graphics&) const;
+
+    /** Something that was changed there, with its name on the paper if there is room for it. */
+    struct Mark
+    {
+        Change change;
+        float from = 0.0f, to = 0.0f;           // pixels
+        juce::String name;
+        juce::Rectangle<float> label;           // empty if there is no room
+    };
+    std::vector<Mark> marks() const;
+    void drawMarks (juce::Graphics&, bool labels) const;
+    juce::String aboutMark (const Mark&) const;
+    void setHelp (const juce::String& ofMark);
     double lengthSeconds() const;               // of everything there is to see, from 0
     void keepInside();
     int snapped (float x, bool freely) const;   // frame of the take
@@ -87,6 +100,7 @@ private:
 
     enum class Drag { none, select, overview, empty } drag = Drag::none;
     int anchor = 0, take = -1;
+    juce::String help;                          // without anything special under the mouse
     bool moved = false;
 };
 

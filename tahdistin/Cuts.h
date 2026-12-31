@@ -24,6 +24,16 @@ struct Piece
     bool operator== (const Piece&) const = default;
 };
 
+/** Something that was done there, to be shown on the paper. */
+struct Change
+{
+    enum class Kind { cut, silence, fadeIn, fadeOut, asPlayed } kind = Kind::cut;
+    int from = 0, to = 0;                       // frames of the take. A cut has no length there
+    int removed = 0;                            // by a cut: frames of the recording
+
+    bool operator== (const Change&) const = default;
+};
+
 /** All positions here are frames of the take as it is after the earlier cuts. */
 class Cuts
 {
@@ -49,6 +59,9 @@ public:
 
     /** Where joins are, for the window. */
     std::vector<int> joins() const;
+
+    /** All that differs from a recording of so many frames, in order. */
+    std::vector<Change> changes (int frames) const;
 
     /** The take, after `lead` frames of silence. Joins are too soft to click. 16 bits stay 16 bits. */
     AudioData render (const AudioData& recording, int lead) const;
