@@ -1,5 +1,7 @@
 # Finding the beat in recorded guitars
 
+*Current, except for the tables called "first version", which are history. What the text calls the extreme setting is The grid in the window. Which file to change, and what a change does to finished songs: [hearing-and-correcting](../docs/tahdistin/hearing-and-correcting.md).*
+
 This is the quantizer for guitars that were recorded without a click. Tahdistin uses it. It finds the strums, the beats and the bars, corrects the timing and the loudness of the strums, and a test program says how well.
 
 ## The parts
