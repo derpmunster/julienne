@@ -8,7 +8,7 @@ What went wrong before, or would, how it shows, and what to do instead. Search i
 
 **T2 (T). After a new setting, projects lose their settings or are not cleaned.** The names in `Session::saved` or `Session::restore` were forgotten, which compiles. `tahdistin_session` fails in many places. [settings](tahdistin/settings.md#add-a-setting-as-clean-in-37ae9ef).
 
-**T3. A key was renamed, all tests pass, and every old project has lost that value.** Tests save and open with the same code. Keep reading the old key, as `tails` beside `tailAmount`.
+**T3. A key was renamed, the tests pass, and every old project has lost that value.** Tests save and open with the same code. Keep reading the old key, as `tails` beside `tailAmount`.
 
 **T4. Finished songs sound different after an update.** The engine, the correction and the cleaning are worked out anew when a project opens. Tests compare with today's code and see nothing. What is saved: cuts (J); strums and counts (T). What to do: [J](julienne/sound-and-cuts.md#what-reaches-old-projects), [T](tahdistin/hearing-and-correcting.md#steps).
 

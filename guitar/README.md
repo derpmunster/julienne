@@ -119,7 +119,7 @@ How it works:
 
 1. **Tempo.** A row of evenly spaced beats is laid through the strums. It may follow a drift, but not wander far from the middle tempo of the take.
 2. **Count.** Any place within a beat could be the one that counts, so all twelfths of a beat and all beats of the bar are tried. What speaks for each is in the table `places` in `Beats.cpp`. Chord changes say the most, then bass and strength. The 28 numbers were fitted to the rhythm takes of the adjusting set. Numbers fitted without a song still find the beat in 131 of 146 takes, so they don't just know the songs.
-   A recording that begins right with a strum was trimmed to it, and people trim to a beat more often than between two. So that strum gets a small bonus. Of five takes from Eetu, two were half a beat off without it, and three have the same count either way. Eetu approved all five counts by ear. It rests on these five only.
+   A recording that begins right with a strum was trimmed to it, and people trim to a beat more often than between two. So that strum gets a small bonus. Of five real takes, two were half a beat off without it, and three have the same count either way. The owner approved all five counts by ear. It rests on these five only.
 3. **Bar.** The bar is as long as the distance after which strums and chords repeat: 3, 4 or 5 beats, or 6/8.
 4. **Sure.** Only when the best count has more than 80% of the likelihood of all of them. Without a given tempo, that tempo also has to be clearly the best.
 
@@ -183,7 +183,7 @@ These numbers find defects, but they don't say how it sounds. Listening costs ab
 
 For when the player's own pattern isn't tight enough. The same analysis has a second goal for every strum, `grid` and `gridGain` in `Correction.h`, so it can be switched on without a new one:
 
-- **Every strum goes exactly onto the grid**, also the ones that usually come late on purpose, and those without a clear place. Those go to the nearest sixteenth or triplet, but a place that this player uses all the time attracts more: an eighth that came 60 ms early among nothing but eighths is still an eighth. Without that it became a lone sixteenth, a short note and then a long one, which is what Eetu heard in one of the friend's takes. On made-up lists of loosely played eighths this puts about a third fewer strums in the wrong place. Only what is much softer than a strum right next to it, or would land on another one, stays with its neighbour.
+- **Every strum goes exactly onto the grid**, also the ones that usually come late on purpose, and those without a clear place. Those go to the nearest sixteenth or triplet, but a place that this player uses all the time attracts more: an eighth that came 60 ms early among nothing but eighths is still an eighth. Without that it became a lone sixteenth, a short note and then a long one, which is what the owner heard in one take. On made-up lists of loosely played eighths this puts about a third fewer strums in the wrong place. Only what is much softer than a strum right next to it, or would land on another one, stays with its neighbour.
 - **Every strum gets as loud as its place usually is**, by at most 9 dB. With fewer than four strums at a place, the whole take decides. What is more than 12 dB softer is a muted string and stays one.
 - **Julienne's own stretcher fills the time between the strums** (`Stretcher`), as it does for slices. The attacks are still the recording's own, sample by sample, and a gap that keeps its length isn't touched at all.
 
