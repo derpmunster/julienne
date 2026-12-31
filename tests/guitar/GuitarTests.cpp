@@ -704,10 +704,85 @@ void checkCorrection()
     even[33].seconds -= 0.067;
     even.insert (even.begin() + 51, { even[50].seconds + 0.115, 0.7, 0.0 });
     const auto placeOf = [&] (const guitar::Correction& c, size_t i) { return c.moves.size() == even.size() ? (c.moves[i].grid - c.firstBar) / beat : 0.0; };
-    const guitar::Correction now = guitar::findCorrection (silence, even, reading), then = guitar::findCorrection (silence, even, reading, 0.0, true);
+    const guitar::Correction now = guitar::findCorrection (silence, even, reading), then = guitar::findCorrection (silence, even, reading, 0.0, guitar::Rules::upTo031);
     check (std::abs (placeOf (now, 33) - 16.5) < 1.0e-6, "an early eighth among eighths goes to its own place, and not to the sixteenth before it");
     check (std::abs (placeOf (now, 51) - 25.25) < 1.0e-6, "a sixteenth that was meant stays one");
     check (std::abs (placeOf (then, 33) - 16.25) < 1.0e-6, "a project from before sounds as it did");
+
+    // Loose sixteenths: five of them and a pause, over and over. The second one is late, the fourth too. That is how the owner's
+    // guitarist played, and up to 0.6.0 they came out as long and short ones in turn.
+    {
+        constexpr double off[] { 0.0, 0.050, 0.015, 0.030, -0.045 };
+        std::vector<guitar::Strum> riff;
+        std::vector<double> places;
+        Gauss loose (11);
+        for (int half = 0; half < 16; ++half)
+            for (int i = 0; i < 5; ++i)
+            {
+                places.push_back (2.0 * half + 0.25 * i);
+                riff.push_back ({ 0.3 + 0.7 * places.back() + off[i] + 0.015 * std::clamp (loose(), -2.0, 2.0), 1.0, 0.0 });
+            }
+        guitar::Reading slow;
+        for (int i = 0; i <= 32; ++i)
+            slow.beats.push_back (0.3 + 0.7 * i);
+        AudioData quiet = silence;
+        quiet.frames = (int) (24.0 * quiet.sampleRate);
+        quiet.pcmFloat.assign ((size_t) quiet.frames, 0.0f);
+        auto wrong = [&] (guitar::Rules rules)
+        {
+            const guitar::Correction c = guitar::findCorrection (quiet, riff, slow, 0.0, rules);
+            int out = 0;
+            for (size_t i = 0; i < c.moves.size(); ++i)
+                out += std::abs ((c.moves[i].grid - c.moves[0].grid) * c.bpm / 60.0 - places[i]) > 0.01;
+            return out;
+        };
+        const int before = wrong (guitar::Rules::upTo060), after = wrong (guitar::Rules::now);
+        check (after == 0 && before > 0, std::to_string (after) + " of 80 loose sixteenths go to a wrong place, up to 0.6.0 " + std::to_string (before));
+    }
+
+    std::puts ("What rings between two strums that move");
+    {
+        // A chord that rings through: no strum hides anything, so its loudness and its pitch must hold.
+        AudioData chord;
+        chord.channels = 2;
+        chord.frames = 88200;
+        for (int n = 0; n < chord.frames; ++n)
+            for (int c = 0; c < 2; ++c)
+            {
+                double x = 0.0;
+                for (const double hz : { 82.4, 123.5, 164.8, 659.3, 1318.5 })
+                    x += 0.15 * std::sin (6.283185307 * hz * n / chord.sampleRate + hz * (1 + c));
+                chord.pcmFloat.push_back ((float) x);
+            }
+        guitar::Correction c;
+        for (const auto& [from, to] : { std::pair { 0.1, 0.1 }, { 0.5, 0.53 }, { 0.7, 0.70 }, { 1.0, 0.985 }, { 1.4, 1.44 } })
+            c.moves.push_back ({ from, to, 6.0, -1, to, 9.0 });
+        c.loudness = true;
+        auto loudness = [] (const AudioData& a, long at)
+        {
+            double sum = 1.0e-12;
+            for (long n = at; n < at + 1323; ++n)
+                sum += a.at (0, (int) n) * a.at (0, (int) n);
+            return 10.0 * std::log10 (sum);
+        };
+        auto uneven = [&] (guitar::Rules rules)
+        {
+            const AudioData a = guitar::Stretcher (chord, c, rules).render (1.0, 0.0);
+            double least = 99.0, most = -99.0;
+            for (long at = 8820; at + 8820 < a.frames; at += 441)
+            {
+                least = std::min (least, loudness (a, at));
+                most = std::max (most, loudness (a, at));
+            }
+            return most - least;
+        };
+        const double before = uneven (guitar::Rules::upTo060), after = uneven (guitar::Rules::now);
+        check (after < 3.0 && after < before, "a chord swells and dips by " + std::to_string (after) + " dB, with Julienne's stretcher by " + std::to_string (before));
+
+        auto peak = [] (const AudioData& a) { return *std::max_element (a.pcmFloat.begin(), a.pcmFloat.end()); };
+        check (peak (guitar::Stretcher (chord, c).render (1.0, 1.0)) <= 0.9801f && peak (guitar::corrected (chord, c, 1.0, 1.0)) <= 0.9801f
+                   && peak (guitar::corrected (chord, c, 1.0, 1.0, true, guitar::Rules::upTo060)) > 1.0f, "raised by 9 dB it stays below full scale, which it didn't up to 0.6.0");
+    }
 
     std::puts ("The correction on the made-up takes, played loosely");
     std::vector<Take> takes = madeUpTakes (false);

@@ -1,7 +1,7 @@
 cmake_minimum_required (VERSION 3.25)
 project (Julienne VERSION 0.0.10 LANGUAGES C CXX)
 
-set (TAHDISTIN_VERSION 0.6.0)
+set (TAHDISTIN_VERSION 0.6.1)
 
 set (CMAKE_CXX_STANDARD 20)
 set (CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,6 +47,7 @@ endif()
 # ------------------------------------------------------------------ recorded guitars: strums, beats and correcting them, for Tahdistin
 add_library (julienne_guitar STATIC
     guitar/Beats.cpp
+    guitar/Bridge.cpp
     guitar/Corrected.cpp
     guitar/Correction.cpp
     guitar/Short.cpp

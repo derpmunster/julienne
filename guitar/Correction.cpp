@@ -17,9 +17,11 @@ constexpr double habit = 4.0;               // strums, fewer than this in a whol
 constexpr double farthest = 0.050;          // seconds. What is farther off was meant to be somewhere else
 constexpr double rivals = 0.6;              // a place with two strums that are this equal belongs to neither
 constexpr double placeWorth = 0.7;          // how much clearer the strums must get for one more place in the beat
+constexpr double manySixths = 1.4;          // and how much clearer for sixths of a beat instead of sixteenths
 constexpr double usualSpread = 0.015;       // seconds, what to expect from a player before anything is known
 constexpr double astray = 0.035;            // seconds, how far off a strum without a clear place usually is
 constexpr double unusual = 1.5;             // how much less likely a place is that this player hardly uses, as a logarithm
+constexpr double nextBest = 0.100;          // seconds: a strum whose place on the grid is taken goes to the next free one, if that is this close
 constexpr double ownFeel = 0.005;           // seconds, how much the same place differs from beat to beat of the bar
 
 double middleOf (std::vector<double> values)
@@ -207,48 +209,65 @@ Fit fitBeat (const Take& take, std::vector<double> written, double beatLength)
 }
 
 /** The fewest places that explain the strums: one more is only taken when it makes them clearly more likely.
-    halfIsEmpty: also when nobody plays on the half of the beat, which is among the places from the start. */
-Fit divideBeat (const Take& take, double beatLength, bool halfIsEmpty)
+    halfIsEmpty: also when nobody plays on the half of the beat, which is among the places from the start.
+    Up to 0.6.0 the first place that helped decided between sixteenths and triplets for good. */
+Fit divideBeat (const Take& take, double beatLength, bool halfIsEmpty, Rules rules)
 {
     const double worth = placeWorth * std::log ((double) take.at.size());
-    Fit best = fitBeat (take, { 0.0, 0.5 }, beatLength);
-    std::vector<double> others { 0.25, 0.75, 1.0 / 3.0, 2.0 / 3.0, 1.0 / 6.0, 5.0 / 6.0 };
-    auto tryOut = [&] (std::vector<double> written, double cost)
+    auto grow = [&] (const std::vector<double>& others, bool swings)
     {
-        std::sort (written.begin(), written.end());
-        // Nobody mixes sixteenths and triplets all the time, and what is closer together than 70 ms can't be told apart.
-        auto has = [&] (double a, double b) { return std::any_of (written.begin(), written.end(), [&] (double x) { return x == a || x == b; }); };
-        if (has (0.25, 0.75) && (has (1.0 / 3.0, 2.0 / 3.0) || has (1.0 / 6.0, 5.0 / 6.0)))
-            return false;
-        for (size_t k = 0; k < written.size(); ++k)
-            if (((k + 1 < written.size() ? written[k + 1] : 1.0) - written[k]) * beatLength < 0.07)
-                return false;
-        Fit tried = fitBeat (take, written, beatLength);
-        double fewest = 1.0;
-        for (size_t k = 1; k < tried.share.size(); ++k)
-            if (! halfIsEmpty || tried.written[k] != 0.5)
-                fewest = std::min (fewest, tried.share[k]);
-        if (tried.likelihood - cost <= best.likelihood || fewest * (double) take.at.size() < habit)
-            return false;
-        best = std::move (tried);
-        return true;
-    };
-    tryOut ({ 0.0, 2.0 / 3.0 }, 0.0);           // swing
-    for (bool more = true; more;)
-    {
-        more = false;
-        const std::vector<double> now = best.written;
-        for (const double place : others)
+        Fit best = fitBeat (take, { 0.0, 0.5 }, beatLength);
+        auto tryOut = [&] (std::vector<double> written, double cost)
         {
-            if (std::find (now.begin(), now.end(), place) != now.end())
-                continue;
-            std::vector<double> with = now;
-            with.push_back (place);
-            // The best one of them has to beat the places so far by what a place costs, and the others only by itself.
-            more = tryOut (with, more ? 0.0 : worth) || more;
+            std::sort (written.begin(), written.end());
+            // Nobody mixes sixteenths and triplets all the time, and what is closer together than 70 ms can't be told apart.
+            auto has = [&] (double a, double b) { return std::any_of (written.begin(), written.end(), [&] (double x) { return x == a || x == b; }); };
+            if (has (0.25, 0.75) && (has (1.0 / 3.0, 2.0 / 3.0) || has (1.0 / 6.0, 5.0 / 6.0)))
+                return false;
+            for (size_t k = 0; k < written.size(); ++k)
+                if (((k + 1 < written.size() ? written[k + 1] : 1.0) - written[k]) * beatLength < 0.07)
+                    return false;
+            Fit tried = fitBeat (take, written, beatLength);
+            double fewest = 1.0;
+            for (size_t k = 1; k < tried.share.size(); ++k)
+                if (! halfIsEmpty || tried.written[k] != 0.5)
+                    fewest = std::min (fewest, tried.share[k]);
+            if (tried.likelihood - cost <= best.likelihood || fewest * (double) take.at.size() < habit)
+                return false;
+            best = std::move (tried);
+            return true;
+        };
+        if (swings)
+            tryOut ({ 0.0, 2.0 / 3.0 }, 0.0);
+        for (bool more = true; more;)
+        {
+            more = false;
+            const std::vector<double> now = best.written;
+            for (const double place : others)
+            {
+                if (std::find (now.begin(), now.end(), place) != now.end())
+                    continue;
+                std::vector<double> with = now;
+                with.push_back (place);
+                // The best one of them has to beat the places so far by what a place costs, and the others only by itself.
+                more = tryOut (with, more ? 0.0 : worth) || more;
+            }
         }
-    }
-    return best;
+        return best;
+    };
+    if (rules != Rules::now)
+        return grow ({ 0.25, 0.75, 1.0 / 3.0, 2.0 / 3.0, 1.0 / 6.0, 5.0 / 6.0 }, true);
+
+    // Both ways to the end, and only then the choice. Loose sixteenths are also near the sixths of a beat, and those are so
+    // many that some of them always fit. So sixths need far better reasons.
+    Fit straight = grow ({ 0.25, 0.75 }, false), uneven = grow ({ 1.0 / 3.0, 2.0 / 3.0, 1.0 / 6.0, 5.0 / 6.0 }, true);
+    auto isSixth = [] (double w) { return std::abs (w - 1.0 / 6.0) < 0.01 || std::abs (w - 5.0 / 6.0) < 0.01; };
+    auto isThird = [] (double w) { return std::abs (w - 1.0 / 3.0) < 0.01 || std::abs (w - 2.0 / 3.0) < 0.01; };
+    const std::vector<double>& w = uneven.written;
+    const bool halves = std::find (w.begin(), w.end(), 0.5) != w.end() && uneven.share[(size_t) (std::find (w.begin(), w.end(), 0.5) - w.begin())] * (double) take.at.size() >= habit;
+    const bool sixths = std::any_of (w.begin(), w.end(), isSixth) || (halves && std::any_of (w.begin(), w.end(), isThird));
+    const double reasons = worth * ((double) w.size() - (double) straight.written.size()) + (sixths ? manySixths * std::log ((double) take.at.size()) : 0.0);
+    return uneven.likelihood - reasons > straight.likelihood ? uneven : straight;
 }
 
 /** What is special about each place of the bar. Where few strums speak for it, it is like the other beats. */
@@ -477,13 +496,13 @@ void correctLoudness (const AudioData& audio, const Take& take, Correction& out)
 }
 
 /** Where the strums belong, with the tempo that this shows. Returns how many of them have a place, 0 to 1. */
-double placeStrums (Take& take, Fit& fit, Tempo& tempo, bool halfIsEmpty)
+double placeStrums (Take& take, Fit& fit, Tempo& tempo, bool halfIsEmpty, Rules rules)
 {
     const double length = tempo.length();
     for (int round = 0; round < 3; ++round)
     {
         take.count (tempo);
-        fit = divideBeat (take, length, halfIsEmpty);
+        fit = divideBeat (take, length, halfIsEmpty, rules);
         fitBar (take, fit, length);
         choosePlaces (take, fit, length);
         followStrums (take, fit, tempo);
@@ -502,8 +521,9 @@ double placeStrums (Take& take, Fit& fit, Tempo& tempo, bool halfIsEmpty)
 }
 
 /** Every strum onto the strict grid, also those without a clear place. */
-void findGrid (const Take& take, const Fit& fit, double beat, int grid, bool asBefore, Correction& out)
+void findGrid (const Take& take, const Fit& fit, double beat, int grid, Rules rules, Correction& out)
 {
+    const bool asBefore = rules != Rules::now;
     // Any place that such a player could have meant, not only those that come back.
     std::vector<double> written = fit.written;
     const bool triplets = std::any_of (written.begin(), written.end(), [] (double w) { return std::abs (4.0 * w - std::round (4.0 * w)) > 0.01; });
@@ -544,24 +564,31 @@ void findGrid (const Take& take, const Fit& fit, double beat, int grid, bool asB
         const double at = (out.moves[i].to - out.firstBar) / beat, whole = std::floor (at);
         // Between a place that this player uses all the time and one that hardly ever comes, a strum in the middle was meant
         // for the first: an early eighth among eighths, not a lone sixteenth. A strum close to a rare place stays there.
-        double nearest = 1.0e9, least = 1.0e9;
+        std::vector<std::pair<double, double>> wanted;                          // how far-fetched, and where
         for (const double w : written)
-        {
-            const double off = (whole + w - at) * beat / astray;
-            const double cost = 0.5 * off * off + (asBefore || used (w) ? 0.0 : unusual);
-            if (cost < least)
+            for (const double beatsLater : { -1.0, 0.0, 1.0 })
             {
-                least = cost;
-                nearest = whole + w;
+                if (w == 1.0 || (beatsLater != 0.0 && asBefore))
+                    continue;
+                const double off = (whole + beatsLater + w - at) * beat / astray;
+                wanted.emplace_back (0.5 * off * off + (rules == Rules::upTo031 || used (w) ? 0.0 : unusual), whole + beatsLater + w);
             }
-        }
+        if (asBefore)
+            wanted.emplace_back (0.5 * std::pow ((whole + 1.0 - at) * beat / astray, 2.0), whole + 1.0);         // of two equally near places the first one
+        std::sort (wanted.begin(), wanted.end());
         // Two sounds can't be in one place. The softer one, a scratch or a flam, stays with the strum next to it.
         // So does what is much softer than a strum right next to it.
-        const double grid = out.firstBar + nearest * beat;
-        bool free = std::none_of (taken.begin(), taken.end(), [&] (double t) { return std::abs (t - nearest) < 0.01; });
-        for (size_t j = 0; j < strums && free; ++j)
-            free = ! placed[j] || ((j < i) == (out.moves[j].grid < grid)
-                                   && (std::abs (take.strums[j].seconds - take.strums[i].seconds) > 0.09 || take.strums[i].strength > 0.5 * take.strums[j].strength));
+        double nearest = 0.0, grid = 0.0;
+        bool free = false;
+        for (size_t k = 0; k < wanted.size() && ! free && (k == 0 || (! asBefore && std::abs (wanted[k].second - at) * beat < nextBest)); ++k)
+        {
+            nearest = wanted[k].second;
+            grid = out.firstBar + nearest * beat;
+            free = std::none_of (taken.begin(), taken.end(), [&] (double t) { return std::abs (t - nearest) < 0.01; });
+            for (size_t j = 0; j < strums && free; ++j)
+                free = ! placed[j] || ((j < i) == (out.moves[j].grid < grid)
+                                       && (std::abs (take.strums[j].seconds - take.strums[i].seconds) > 0.09 || take.strums[i].strength > 0.5 * take.strums[j].strength));
+        }
         if (free)
         {
             taken.push_back (nearest);
@@ -608,7 +635,7 @@ void findEvenLoudness (const AudioData& audio, const Take& take, Correction& out
 
 } // namespace
 
-Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm, bool asBefore, int grid)
+Correction findCorrection (const AudioData& audio, const std::vector<Strum>& strums, const Reading& reading, double songBpm, Rules rules, int grid)
 {
     if (reading.isShort)
     {
@@ -635,13 +662,13 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
     Tempo tempo { reading.beats, reading.pauses };
     Fit fit;
     constexpr double enough = 0.6;
-    out.clear = placeStrums (take, fit, tempo, false) >= enough;
-    if (! out.clear && asBefore)
+    out.clear = placeStrums (take, fit, tempo, false, rules) >= enough;
+    if (! out.clear && rules == Rules::upTo031)
         return out;
     if (! out.clear)
     {
         tempo = { reading.beats, reading.pauses };
-        out.clear = placeStrums (take, fit, tempo, true) >= enough;
+        out.clear = placeStrums (take, fit, tempo, true, rules) >= enough;
     }
     if (! out.clear)                            // the few places that there are would be chance
     {
@@ -714,7 +741,7 @@ Correction findCorrection (const AudioData& audio, const std::vector<Strum>& str
         m.to = m.from + (1.0 - part) * (a->to - a->from) + part * (b->to - b->from);
     }
 
-    findGrid (take, fit, beat, grid, asBefore, out);
+    findGrid (take, fit, beat, grid, rules, out);
 
     // Nothing may overtake, and nothing starts before the recording does.
     constexpr double least = 0.03;

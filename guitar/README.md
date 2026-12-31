@@ -185,9 +185,20 @@ For when the player's own pattern isn't tight enough. The same analysis has a se
 
 - **Every strum goes exactly onto the grid**, also the ones that usually come late on purpose, and those without a clear place. Those go to the nearest sixteenth or triplet, but a place that this player uses all the time attracts more: an eighth that came 60 ms early among nothing but eighths is still an eighth. Without that it became a lone sixteenth, a short note and then a long one, which is what the owner heard in one take. On made-up lists of loosely played eighths this puts about a third fewer strums in the wrong place. Only what is much softer than a strum right next to it, or would land on another one, stays with its neighbour.
 - **Every strum gets as loud as its place usually is**, by at most 9 dB. With fewer than four strums at a place, the whole take decides. What is more than 12 dB softer is a muted string and stays one.
-- **Julienne's own stretcher fills the time between the strums** (`Stretcher`), as it does for slices. The attacks are still the recording's own, sample by sample, and a gap that keeps its length isn't touched at all.
+- **A stretcher that knows where it has to arrive fills the time between the strums** (`Bridge.cpp`). It is a phase vocoder with a short window for the highs and a long one for the lows, split at 500 Hz. It works out how far off each partial would be at the next strum, and turns it there little by little. So the sound meets the recording in phase, and nothing has to be faded over. The attacks are still the recording's own, sample by sample, and a gap that keeps its length isn't touched at all.
+- **No strum is raised beyond full scale** (0.98), or beyond the recording's own peak if that is higher. That goes for both settings.
 
-The stretcher only gets the strums as hits: it starts afresh at each one, and at the weak ones that `findHits` also lists there is nothing to start. That also used to click, until the stretcher itself was fixed.
+Up to 0.6.0 Julienne's stretcher did this, with a 7 ms fade before each strum. In a riff that rings on, the lows jumped there. Projects from then still use it (`Rules::upTo060`).
+
+Measured on 2026-12-31 with a script that isn't in the repository: how much the loudness of 24 bands (300 Hz to 8 kHz) and 13 bands (60 to 600 Hz) differs from the recording at the same moment of the music, in dB, for the middle gap between two strums at 100%. Each version with its own grid:
+
+| | Highs before | now | Lows before | now |
+| --- | --- | --- | --- | --- |
+| The owner's distorted breakdown riff | 2.63 | 1.40 | 2.65 | 1.28 |
+| Six of the owner's other takes, middle | 2.44 | 1.16 | 1.81 | 0.85 |
+| Four GuitarSet takes, middle | 1.98 | 1.05 | 1.44 | 0.72 |
+
+**Loose sixteenths** were often taken for sixths of a beat, since of so many places some always fit. Now sixteenths and triplets are both tried to the end, and sixths need far better reasons. And a strum whose place is taken goes to the next free one within 100 ms. On made-up lists of sixteenth patterns with every strum off by 16 to 35 ms, 4 to 23% landed in a wrong place before and 0 to 4% now. Real sextuplets that loose got worse, from 31 to 47% wrong at 25 ms. GuitarSet's numbers for `--correct` stay the same within 0.4 ms, and Gate 1 as well.
 
 ## Short licks
 
