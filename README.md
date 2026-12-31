@@ -1,12 +1,12 @@
 # Julienne
 
-This repository has two plugins: **Julienne**, a sample slicer, and [**Tahdistin**](#tahdistin), an editor for recorded guitar takes.
+This repository has two products: **Julienne**, a sample slicer, and [**Tahdistin**](#tahdistin), an editor for recorded guitar takes.
 
-A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and macOS.
+Julienne is a tempo-synced sample slicer for FL Studio on Windows. VST3, a standalone app and macOS are planned.
 
 ![The window: the loop on top, cut into slices on its hits, and the selected slice large below it](docs/window.png)
 
-**Where it stands:** step 2 of 3. The engine is done, and there is a first native FL Studio version for Windows to try. VST3, Standalone, macOS and more editing of single slices come in step 3.
+**Where it stands:** there is a first native FL Studio version for Windows to try. VST3, a standalone app, macOS and more editing of single slices are planned; none of them exists yet.
 
 ## Try it in FL Studio (Windows)
 
@@ -14,7 +14,7 @@ A tempo-synced sample slicer for FL Studio, VST3 and Standalone, on Windows and 
 2. Close FL Studio and run it. It finds every FL Studio on the PC and replaces an older Julienne. Windows may warn about an unknown publisher, because it is not signed: choose **More info**, then **Run anyway**.
 3. In FL, open the Plugin Manager, press **Find installed plugins**, and add Julienne from there.
 
-To copy the files by hand instead, take the zip and follow its `README.txt`. Test builds of the newest code, which may be unfinished, are in the [dev build](https://github.com/derpmunster/julienne/releases/tag/dev).
+To copy the files by hand instead, take the zip and follow its `README.txt`.
 
 How to use everything is in the [user's guide](docs/Julienne%20Users%20Guide.pdf), which the installer brings along. In short:
 
@@ -35,7 +35,7 @@ Drop a loop on the window or on the channel's button. It finds the tempo, cuts t
 
 The arrows undo and redo everything. Click a number to type, double-click it for its standard value. The line at the bottom explains whatever the mouse is on.
 
-The loop is saved inside the project, so it never goes missing.
+The loop is saved inside the project, so it stays when the file is moved or deleted. Only one that takes more than 16 MB as FLAC is still read from its file.
 
 ## Tahdistin
 
@@ -60,7 +60,7 @@ The installer is on [Tahdistin's page](https://eetusalin.fi/projects/tahdistin/)
 
 How well it hears strums and beats is measured in [guitar/README.md](guitar/README.md). It doesn't correct live playing.
 
-The app needs no FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV or an MP3. One Setup file has both, and asks whether to install the app, the plugin, or both. For now that is the one in the dev build; the one on the page is 0.1.1, which has the plugin alone.
+The app needs no FL Studio. It records from the sound card, shows how loud the guitar comes in, takes the song's tempo by hand, opens with the latest take, and saves the finished one as a WAV or an MP3. From version 0.2.0 on, one Setup file has both, and asks whether to install the app, the plugin, or both. Version 0.1.1 has the plugin alone.
 
 ![The app's window: the same, with Save, the sound card and the input level instead of the Playlist and the song](docs/tahdistin-app-window.png)
 
@@ -77,6 +77,8 @@ Needs CMake 3.25 and a C++20 compiler; JUCE and the FL SDK headers are downloade
 `tahdistin_app_host Tahdistin.exe` starts, uses and closes the finished program. It isn't among the tests, because it writes where Tahdistin keeps its latest take.
 
 `tahdistin_card_tests` lets it record and play through a sound card whose output comes back in through its input. The workflow [Tahdistin with a sound card](.github/workflows/sound-card.yml) does both on one of GitHub's Windows machines, with a virtual cable. It is started by hand, because it needs a download from the cable's maker.
+
+Every change to `main` is built and tested on GitHub's machines. The result, which may be unfinished, is the [dev build](https://github.com/derpmunster/julienne/releases/tag/dev), for testing.
 
 One more test plays real drummers. It needs a folder of the [Groove MIDI Dataset](https://magenta.tensorflow.org/datasets/groove) (CC BY 4.0), which has recordings together with what was played:
 
@@ -109,13 +111,14 @@ It adds no latency, and allocates, locks and reads nothing while it plays.
 | --- | --- |
 | `engine/` | Plain C++20 without JUCE. `SliceVoice` plays a slice, `HitDetector` finds hits, `Layers` splits a loop, `ShortSounds` tells kicks and plucks from held notes, `TonalPlayer` and `NoisePlayer` stretch the layers. `Loop` holds the slices, `TempoGuess` finds the tempo, `Instrument` turns notes into voices |
 | `app/` | Reading files in the background and saving projects |
-| `ui/` | The window |
+| `ui/` | Julienne's window. Tahdistin uses its `Look` and `OpenDialog` too |
 | `guitar/` | Finding strums and beats in recorded guitars, and correcting them, for Tahdistin. [What it can do](guitar/README.md) |
 | `tahdistin/` | The rest of Tahdistin: `Clean` removes noise, `Cuts` is the list of cuts, `Player` is the audio thread, `Workshop` does what takes longer, `Session` is the take with undo, `Window` and `Trace` are what you see |
 | `fl/` | The FL Studio wrappers |
 | `standalone/` | Tahdistin as a program of its own: `SoundCard` records and plays, `Keeper` keeps the latest take, `Host` brings them together with the session, and `TahdistinApp` is the program around the window |
 | `tests/` | What all of this promises, measured |
-| `tools/` | The command line tool above, and one that draws the window into a picture |
+| `tools/` | Command line tools: `julienne_stretch` above, `julienne_quantize` for guitar takes, and two that draw the windows into pictures |
+| `docs/` | The user's guides, and notes for whoever works on the code. Start at [CLAUDE.md](CLAUDE.md) |
 
 ## License
 
