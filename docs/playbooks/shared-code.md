@@ -5,7 +5,7 @@ Read this before you change any of it. A change for one product reaches the othe
 | Shared | Used by Julienne for | Used by Tahdistin for |
 | --- | --- | --- |
 | `engine/AudioData.h`, `engine/Kernel.h`, `engine/Fft.h`, `engine/Simd.h` | everything | audio, reading between samples, analysis |
-| `engine/SliceVoice.h` and the players and layers under it | every note | **The grid:** `Stretcher` in `guitar/Corrected.h` makes a `Sample` with the strums as its hits and plays it with a `SliceVoice` |
+| `engine/SliceVoice.h` and the players and layers under it | every note | **The grid, in projects up to 0.6.0** (`Rules`)**:** `Stretcher` in `guitar/Corrected.h` makes a `Sample` with the strums as its hits and plays it with a `SliceVoice` |
 | `app/Pcm.h` | loop to FLAC and back | take to FLAC and back |
 | `LoopFile::extensions()` in `app/LoopFile.h` | dialog and drop | the same list, plus phone files on Windows |
 | `ui/Look.h` (`Look`, `Field`) | the look, IBM Plex | base of `CaseLook`, with National Park |

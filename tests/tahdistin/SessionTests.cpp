@@ -431,6 +431,37 @@ int main (int argc, char** argv)
         }
     }
     {
+        // A project from 0.6.0 on the strict grid, which Julienne stretched. Until it is counted anew.
+        s.set (settingExtreme, 1.0f);
+        s.set (settingOn, 1.0f);
+        settle (s);
+        juce::MemoryBlock now;
+        s.save (now);
+        juce::ValueTree old = tahdistin::unseal (now.getData(), now.getSize());
+        old.getChildWithName ("Take").removeProperty ("stretchedBefore", nullptr);
+        const juce::MemoryBlock sealed = tahdistin::seal (old);
+        tahdistin::Session other;
+        check (other.restore (sealed.getData(), sealed.getSize()) && settle (other) && other.isQuantized(), "a project from 0.6.0 opens");
+        const auto o = other.outcome();
+        const auto stretch = [&] (guitar::Rules rules) { return guitar::Stretcher (*o->sound->clean, o->correction, rules).render (other.get (settingTiming), other.get (settingLoudness)); };
+        const AudioData before = stretch (guitar::Rules::upTo060), today = stretch (guitar::Rules::now);
+        check (same (other.heard(), &before) && ! same (other.heard(), &today), "and is stretched as before");
+        juce::MemoryBlock again;
+        other.save (again);
+        tahdistin::Session third;
+        third.restore (again.getData(), again.getSize());
+        settle (third);
+        check (same (third.heard(), &before), "also when it is saved again");
+        other.detect();
+        settle (other);
+        other.quantize (true);
+        settle (other);
+        const AudioData anew = guitar::Stretcher (*other.outcome()->sound->clean, other.outcome()->correction).render (other.get (settingTiming), other.get (settingLoudness));
+        check (same (other.heard(), &anew), "until its beat is looked for again");
+        s.set (settingExtreme, 0.0f);
+        settle (s);
+    }
+    {
         tahdistin::Session t;
         t.load (wav);
         settle (t);

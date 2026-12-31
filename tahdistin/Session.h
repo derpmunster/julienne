@@ -276,6 +276,7 @@ private:
         bool listens = false, confirmed = false;
         bool evenBars = false;                      // up to 0.2.0 a take that wasn't paced lay on even bars all the same
         bool countedBefore = false;                 // up to 0.3.1 a count that the strums don't keep to moved nothing
+        bool stretchedBefore = false;               // up to 0.6.0 loose sixteenths could come out uneven, and Julienne stretched them
         double startBeat = 0.0;
         bool placedByHand = false;
         std::shared_ptr<const Analysis> known;      // only if it is about exactly these cuts

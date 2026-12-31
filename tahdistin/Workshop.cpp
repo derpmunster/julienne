@@ -383,7 +383,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         steps &= ~(cleaned | corrected);
     if (o.listen != was.listen || o.askedBpm != was.askedBpm || o.askedRoughly != was.askedRoughly || o.songBpm != was.songBpm || o.withSong != was.withSong || ! (o.heard == was.heard))
         steps &= ~(analysed | corrected);
-    if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm || o.asBefore != was.asBefore
+    if (o.reading != was.reading || o.beatsInBar != was.beatsInBar || o.barLater != was.barLater || o.fitBpm != was.fitBpm || o.rules != was.rules
         || o.grid != was.grid || ! (o.asPlayed == was.asPlayed))
         steps &= ~corrected;
     was = o;
@@ -475,7 +475,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
             firstBar = r.firstBar;
             beats = r.beats;
             // A take that was meant for the song gets exactly the song's tempo.
-            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.fitBpm < 0.0 || o.askedRoughly ? 0.0 : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0, o.asBefore, o.grid);
+            correction = guitar::findCorrection (*cut, strums, r, o.fitBpm > 0.0 ? o.fitBpm : o.fitBpm < 0.0 || o.askedRoughly ? 0.0 : o.askedBpm > 0.0 && ! analysis->fitsSong ? o.askedBpm : analysis->fitsSong ? o.songBpm : 0.0, o.rules, o.grid);
             std::vector<std::pair<double, double>> parts;
             int at = lead;
             for (const Piece& p : o.cuts.all())
@@ -516,7 +516,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         if (o.extreme)
         {
             if (stretcher == nullptr)
-                stretcher = std::make_unique<guitar::Stretcher> (*clean, correction);
+                stretcher = std::make_unique<guitar::Stretcher> (*clean, correction, o.rules);
             sound->paced = std::make_shared<const AudioData> (stretcher->render (o.timing, o.loudness));
             for (size_t i = 0; i < out->strums.size(); ++i)
                 out->strums[i] = correction.moves[i].onGrid (o.timing);
@@ -524,7 +524,7 @@ std::shared_ptr<const Outcome> Workshop::work (const Order& o, int number)
         else
         {
             if (splicer == nullptr)
-                splicer = std::make_unique<guitar::Splicer> (*clean, correction);
+                splicer = std::make_unique<guitar::Splicer> (*clean, correction, o.rules);
             const guitar::Plan plan = splicer->plan (o.timing, o.loudness);
             sound->paced = std::make_shared<const AudioData> (guitar::render (*clean, plan));
             for (size_t i = 0; i < std::min (out->strums.size(), plan.strums.size()); ++i)

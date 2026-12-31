@@ -10,16 +10,20 @@
     would be heard: best where the ringing matches itself, or right before an
     attack that hides it.
 
-    Only the extreme setting is different. It moves strums so far that Julienne's
-    own stretcher fills the time between them, as it does for slices. The attacks
-    still come from the recording.
+    Only the extreme setting is different. It moves strums so far that the time
+    between them is stretched, see Bridge.h. The attacks still come from the
+    recording. Up to 0.6.0 Julienne's own stretcher did that, as it does for
+    slices, and projects from then still use it.
   ==============================================================================
 */
 #pragma once
 
+#include "Bridge.h"
 #include "Correction.h"
 
 #include "../engine/SliceVoice.h"
+
+#include <memory>
 
 namespace julienne::guitar
 {
@@ -47,13 +51,14 @@ struct Plan
     std::vector<Join> joins;        // in time order, and no crossfade reaches into the next one
     std::vector<Level> levels;
     std::vector<long> strums;       // for every move, the sample of the result where its strum begins
+    float loudest = 0.0f;           // no sample gets louder than this. 0 = as it comes, up to 0.6.0
 };
 
 /** Listens to the recording once. After that a plan for other strengths takes next to no time. */
 class Splicer
 {
 public:
-    Splicer (const AudioData&, const Correction&);
+    Splicer (const AudioData&, const Correction&, Rules = Rules::now);
 
     /** timing and loudness go from 0, as played, to 1, corrected. */
     Plan plan (double timing, double loudness) const;
@@ -90,6 +95,7 @@ private:
 
     const AudioData& audio;                 // has to outlive this
     Correction correction;
+    float loudest = 0.0f;
     Small small;
     std::vector<Piece> pieces;
     std::vector<int> strumOf;               // for every piece, the move whose strum it begins with. -1 = none
@@ -98,21 +104,25 @@ private:
 /** The sound of a plan. */
 AudioData render (const AudioData&, const Plan&);
 
-/** The extreme setting: every strum on the grid and evenly loud. It prepares the recording once, as Julienne does with a loop. */
+/** The extreme setting: every strum on the grid and evenly loud. */
 class Stretcher
 {
 public:
-    Stretcher (const AudioData&, const Correction&);
+    Stretcher (const AudioData&, const Correction&, Rules = Rules::now);       // the recording has to outlive this
 
     /** timing and loudness go from 0, as played, to 1, exactly on the grid and even. */
     AudioData render (double timing, double loudness) const;
 
 private:
+    AudioData asBefore (const std::vector<Anchor>&, long frames) const;
+
+    const AudioData& audio;
     Correction correction;
-    Sample sample;
+    float loudest = 0.0f;
+    std::unique_ptr<const Sample> sample;       // only up to 0.6.0: the recording prepared as Julienne does with a loop
 };
 
 /** All of it at once. Both at 0 give the recording back. */
-AudioData corrected (const AudioData&, const Correction&, double timing, double loudness, bool extreme = false);
+AudioData corrected (const AudioData&, const Correction&, double timing, double loudness, bool extreme = false, Rules = Rules::now);
 
 } // namespace julienne::guitar

@@ -463,7 +463,7 @@ void Session::order()
     o.confirmed = now.confirmed;
     o.beatsInBar = now.beatsInBar;
     o.barLater = now.barLater;
-    o.asBefore = now.countedBefore;
+    o.rules = now.countedBefore ? guitar::Rules::upTo031 : now.stretchedBefore ? guitar::Rules::upTo060 : guitar::Rules::now;
     o.fitBpm = now.fitBpm;
     o.timing = settings[settingTiming];
     o.loudness = settings[settingLoudness];
@@ -783,7 +783,7 @@ void Session::learnNoise (Selection s)
 /** Another count: it is looked at and listened to before anything moves. */
 void Session::askAgain()
 {
-    now.evenBars = now.countedBefore = false;
+    now.evenBars = now.countedBefore = now.stretchedBefore = false;
     settings[settingOn] = 0.0f;
 }
 
@@ -903,7 +903,7 @@ void Session::sameAsLast()
         now.reading = now.barLater = 0;
         now.beatsInBar = last.beatsInBar;
         now.confirmed = true;
-        now.evenBars = now.countedBefore = false;
+        now.evenBars = now.countedBefore = now.stretchedBefore = false;
         settings[settingOn] = 1.0f;
     }
     joined = false;
@@ -1303,6 +1303,7 @@ Saved Session::saved() const
         take.setProperty ("listens", now.listens, nullptr);
         take.setProperty ("evenBars", now.evenBars, nullptr);
         take.setProperty ("countedBefore", now.countedBefore, nullptr);
+        take.setProperty ("stretchedBefore", now.stretchedBefore, nullptr);
         take.setProperty ("startBeat", now.startBeat, nullptr);
         take.setProperty ("placedByHand", now.placedByHand, nullptr);
 
@@ -1463,6 +1464,7 @@ bool Session::restore (const juce::ValueTree& t, juce::MemoryBlock sound)
             now.listens = take.getProperty ("listens", true);       // up to 0.2.0 every take was listened to
             now.evenBars = take.getProperty ("evenBars", ! take.hasProperty ("listens") && ! isOn (settingOn));
             now.countedBefore = take.getProperty ("countedBefore", true);
+            now.stretchedBefore = take.getProperty ("stretchedBefore", isOn (settingOn));       // what wasn't quantized yet has no old sound to keep
             now.startBeat = take["startBeat"];
             now.placedByHand = take["placedByHand"];
 

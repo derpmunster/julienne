@@ -9,7 +9,7 @@ Read this before you change how strums, beats, bars or takes are found, how stru
 | Strums missed, or found where none are | `guitar/Strums.cpp` | `guitarset --tempo --takes` |
 | Wrong tempo, count, bar, or sure when it should not be | `guitar/Beats.cpp`; under 5 s or 8 strums `guitar/Short.cpp` | `guitarset --elsewhere` (finds the tempo too), `guitarset --tempo --elsewhere`, `made-up` |
 | A strum goes to the wrong place, or is too loud | `guitar/Correction.cpp` | `guitarset --tempo --correct` |
-| Clicks, double strokes, dips in the result | `guitar/Corrected.cpp`: `Splicer`; for The grid `Stretcher`, which is Julienne's engine | `guitarset --tempo --sound` |
+| Clicks, double strokes, dips in the result | `guitar/Corrected.cpp`: `Splicer`; for The grid `Stretcher` with `guitar/Bridge.cpp`, and Julienne's engine only for projects up to 0.6.0 | `guitarset --tempo --sound` |
 | Takes joined, split, or the wrong best one | `guitar/Takes.cpp` | `rehearsals --takes`, `guitarset --rehearsals` |
 | Noise, hum, crackle, spikes | `tahdistin/Clean.cpp` | `tahdistin_clean_tests in.wav out.wav 50 20 0` (percent of noise, crackle, spikes) |
 | Empty ends | `tahdistin/Ends.cpp` | `tahdistin_ends` |

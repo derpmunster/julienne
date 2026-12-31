@@ -18,7 +18,9 @@ constexpr double slack = 0.001;             // seconds: nobody hears a strum thi
 constexpr double reach = 0.080;             // seconds that a piece may go back further than it has to, to find a better match
 constexpr double farthest = 0.5;              // seconds before the end of a piece: no need to look at more of a long one
 constexpr long coarse = 2;                  // steps between the distances that are tried. The best one is made exact afterwards
-constexpr double leveling = 0.006;          // seconds for a change of loudness, ending where the strum begins
+constexpr double leveling = 0.006;          // seconds for a change of loudness, ending where the strum begins, up to 0.6.0
+constexpr double softLeveling = 0.020;      // and now. In a note that rings on, a faster one is a thump
+constexpr double loudestOfAll = 0.98;       // full scale is 1. A recording that is louder than this stays as loud as it is
 constexpr double strokeAgain = 1.2;         // how heard it is when a stroke comes twice,
 constexpr double strokeLost = 0.4;          // or when it goes missing. A join between unlike sounds is about 1
 constexpr double splitHz = 500.0;
@@ -130,9 +132,9 @@ void copy (AudioData& out, const Side& side, long from, long to)
             out.pcmFloat[(size_t) n * (size_t) out.channels + (size_t) c] = side.at (c, n);
 }
 
-void level (AudioData& audio, const std::vector<Level>& levels)
+void level (AudioData& audio, const std::vector<Level>& levels, double seconds)
 {
-    const double glide = std::round (leveling * audio.sampleRate);
+    const double glide = std::round (seconds * audio.sampleRate);
     double before = 1.0;
     for (size_t i = 0; i < levels.size(); ++i)
     {
@@ -145,6 +147,62 @@ void level (AudioData& audio, const std::vector<Level>& levels)
                 audio.pcmFloat[(size_t) n * (size_t) audio.channels + (size_t) c] *= (float) (before + in * (l.gain - before));
         }
         before = l.gain;
+    }
+}
+
+float peakOf (const AudioData& audio, long from, long to)
+{
+    float out = 0.0f;
+    for (long n = std::max (0l, from); n < std::min<long> (to, audio.frames); ++n)
+        for (int c = 0; c < audio.channels; ++c)
+            out = std::max (out, std::abs (audio.at (c, (int) n)));
+    return out;
+}
+
+/** What no sample of the result may exceed: full scale, or the recording's own peak if that is higher. */
+float loudestFor (const AudioData& audio)
+{
+    return std::max ((float) loudestOfAll, peakOf (audio, 0, audio.frames));
+}
+
+/** A strum is only raised as far as there is room for its peak. */
+float roomFor (float gain, float peak, float loudest)
+{
+    return gain > 1.0f && gain * peak > loudest ? std::max (1.0f, loudest / peak) : gain;
+}
+
+/** Turns down the few milliseconds around a peak that is still too high, because two sounds met in it. */
+void keepBelow (AudioData& audio, float loudest)
+{
+    const long block = std::max (1l, std::lround (0.001 * audio.sampleRate)), blocks = (audio.frames + block - 1) / block;
+    constexpr long reaches = 4;
+    std::vector<float> gains ((size_t) blocks, 1.0f);
+    bool fine = true;
+    for (long b = 0; b < blocks; ++b)
+        if (const float peak = peakOf (audio, b * block, (b + 1) * block); peak > loudest)
+        {
+            fine = false;
+            for (long k = std::max (0l, b - reaches); k <= std::min (blocks - 1, b + reaches); ++k)
+                gains[(size_t) k] = std::min (gains[(size_t) k], loudest / peak);
+        }
+    if (fine)
+        return;
+    // The middle of as many as were turned down is never above what the peak needs, also on the way between two blocks.
+    std::vector<float> smooth ((size_t) blocks + 1, 1.0f);
+    for (long b = 0; b <= blocks; ++b)
+    {
+        float sum = 0.0f;
+        for (long k = b - reaches; k < b + reaches; ++k)
+            sum += gains[(size_t) std::clamp (k, 0l, blocks - 1)];
+        smooth[(size_t) b] = sum / (float) (2 * reaches);
+    }
+    for (long n = 0; n < audio.frames; ++n)
+    {
+        const long b = n / block;
+        const float in = (float) (n - b * block) / (float) block, gain = smooth[(size_t) b] + in * (smooth[(size_t) b + 1] - smooth[(size_t) b]);
+        if (gain < 1.0f)
+            for (int c = 0; c < audio.channels; ++c)
+                audio.pcmFloat[(size_t) n * (size_t) audio.channels + (size_t) c] *= gain;
     }
 }
 
@@ -327,7 +385,8 @@ void Splicer::findChoices (Piece& piece, double longer) const
                 piece.choices.push_back (b[i]);
 }
 
-Splicer::Splicer (const AudioData& audioToUse, const Correction& correctionToUse) : audio (audioToUse), correction (correctionToUse)
+Splicer::Splicer (const AudioData& audioToUse, const Correction& correctionToUse, Rules rules)
+    : audio (audioToUse), correction (correctionToUse), loudest (rules == Rules::now ? loudestFor (audioToUse) : 0.0f)
 {
     if (correction.moves.empty() || audio.frames < 1)
         return;
@@ -375,6 +434,8 @@ Plan Splicer::plan (double timing, double loudness) const
     const double rate = audio.sampleRate;
     Plan out;
     out.frames = audio.frames;
+    out.loudest = loudest;
+    const double glide = loudest > 0.0f ? softLeveling : leveling;
     const bool levels = loudness > 0.0 && correction.loudness;
     long shift = 0;                         // result to recording, where we are
     std::vector<long> shifts;               // the same at the beginning of every piece
@@ -385,8 +446,13 @@ Plan Splicer::plan (double timing, double loudness) const
         const long to = piece.from - shift;
         shifts.push_back (shift);
         if (levels && strumOf[p] >= 0)
-            if (const float gain = (float) std::pow (10.0, loudness * correction.moves[(size_t) strumOf[p]].gain / 20.0); gain != (out.levels.empty() ? 1.0f : out.levels.back().gain))
-                out.levels.push_back ({ p == 0 ? -std::lround (leveling * rate) : to - std::lround ((leveling - early) * rate), gain });
+        {
+            float gain = (float) std::pow (10.0, loudness * correction.moves[(size_t) strumOf[p]].gain / 20.0);
+            if (loudest > 0.0f && gain > 1.0f)
+                gain = roomFor (gain, peakOf (audio, piece.from, piece.end), loudest);
+            if (gain != (out.levels.empty() ? 1.0f : out.levels.back().gain))
+                out.levels.push_back ({ p == 0 ? -std::lround (glide * rate) : to - std::lround ((glide - early) * rate), gain });
+        }
         if (p + 1 == pieces.size())
             break;
 
@@ -485,7 +551,9 @@ AudioData render (const AudioData& audio, const Plan& plan)
         shift = j.shift;
     }
     copy (out, { audio, shift }, n, plan.frames);
-    level (out, plan.levels);
+    level (out, plan.levels, plan.loudest > 0.0f ? softLeveling : leveling);
+    if (plan.loudest > 0.0f)
+        keepBelow (out, plan.loudest);
     return out;
 }
 
@@ -504,20 +572,21 @@ std::vector<Hit> hitsOf (const AudioData& audio, const Correction& correction)
 
 } // namespace
 
-Stretcher::Stretcher (const AudioData& audio, const Correction& correctionToUse)
-    : correction (correctionToUse), sample (AudioData (audio), hitsOf (audio, correctionToUse))
+Stretcher::Stretcher (const AudioData& audioToUse, const Correction& correctionToUse, Rules rules)
+    : audio (audioToUse), correction (correctionToUse), loudest (rules == Rules::now ? loudestFor (audioToUse) : 0.0f)
 {
+    if (rules != Rules::now)
+        sample = std::make_unique<const Sample> (AudioData (audio), hitsOf (audio, correction));
 }
 
 AudioData Stretcher::render (double timing, double loudness) const
 {
-    const AudioData& audio = sample.audio;
-    const double rate = audio.sampleRate;
+    const double rate = audio.sampleRate, glide = sample != nullptr ? leveling : softLeveling;
 
     // Which strum comes when.
-    struct Strum { long from, to; };
-    std::vector<Strum> strums { { 0, 0 } };
+    std::vector<Anchor> strums { { 0, 0 } };
     std::vector<Level> levels;
+    std::vector<size_t> leveled;                            // and the strum that each of them is for
     const long least = std::lround (shortest * rate);
     for (const Move& m : correction.moves)
     {
@@ -529,10 +598,48 @@ AudioData Stretcher::render (double timing, double loudness) const
         else
             strums.push_back ({ from, std::max (to, strums.back().to + least) });
         if (loudness > 0.0)
-            levels.push_back ({ strums.back().to - std::lround (leveling * rate), (float) std::pow (10.0, loudness * m.gridGain / 20.0) });
+        {
+            levels.push_back ({ strums.back().to - std::lround (glide * rate), (float) std::pow (10.0, loudness * m.gridGain / 20.0) });
+            leveled.push_back (strums.size() - 1);
+        }
     }
     const long end = strums.back().to + audio.frames - strums.back().from;
+    if (sample != nullptr)
+    {
+        AudioData out = asBefore (strums, end);
+        level (out, levels, leveling);
+        return out;
+    }
 
+    for (size_t i = 0; i < levels.size(); ++i)
+        if (const size_t s = leveled[i]; levels[i].gain > 1.0f)
+            levels[i].gain = roomFor (levels[i].gain, peakOf (audio, strums[s].from, s + 1 < strums.size() ? strums[s + 1].from : audio.frames), loudest);
+
+    AudioData out = bridge (audio, strums, end);
+    // The attacks sample by sample. The stretched sound around them is nearly the same, so a short fade is enough.
+    const long before = std::lround (early * rate), after = std::lround (attackLasts * rate), fade = std::lround (0.005 * rate);
+    for (size_t i = 0; i < strums.size(); ++i)
+    {
+        const long from = i == 0 ? 0 : strums[i].to - before, to = std::min (strums[i].to + after, i + 1 < strums.size() ? strums[i + 1].to - before - 2 * fade : end);
+        for (long n = std::max (0l, from - fade); n < std::min (end, to + fade); ++n)
+        {
+            const float in = (float) std::clamp (std::min ((double) (n - from + fade), (double) (to + fade - n)) / (double) fade, 0.0, 1.0);
+            for (int c = 0; c < out.channels; ++c)
+                if (float& x = out.pcmFloat[(size_t) n * (size_t) out.channels + (size_t) c]; in >= 1.0f)
+                    x = audio.at (c, (int) (n + strums[i].from - strums[i].to));
+                else
+                    x += in * (audio.at (c, (int) (n + strums[i].from - strums[i].to)) - x);
+        }
+    }
+    level (out, levels, softLeveling);
+    keepBelow (out, loudest);
+    return out;
+}
+
+/** With Julienne's stretcher, and the recording faded in at every strum. */
+AudioData Stretcher::asBefore (const std::vector<Anchor>& strums, long end) const
+{
+    const double rate = audio.sampleRate;
     // First everything as the stretcher plays it. What follows a strum keeps its speed for a while.
     const long keeps = std::lround (0.05 * rate);
     std::vector<float> left ((size_t) end), right (left);
@@ -540,7 +647,7 @@ AudioData Stretcher::render (double timing, double loudness) const
         SliceVoice voice;
         TonalWorkspace workspace;
         voice.prepare (rate);
-        voice.start (sample, (int) strums.front().from, audio.frames, false);
+        voice.start (*sample, (int) strums.front().from, audio.frames, false);
         for (size_t i = 0; i < strums.size(); ++i)
         {
             const bool last = i + 1 == strums.size();
@@ -614,17 +721,16 @@ AudioData Stretcher::render (double timing, double loudness) const
         done = best.at + best.fade;
         playing = false;
     }
-    level (out, levels);
     return out;
 }
 
-AudioData corrected (const AudioData& audio, const Correction& correction, double timing, double loudness, bool extreme)
+AudioData corrected (const AudioData& audio, const Correction& correction, double timing, double loudness, bool extreme, Rules rules)
 {
     if (correction.moves.empty() || (timing <= 0.0 && (loudness <= 0.0 || ! (extreme || correction.loudness))))
         return audio;
     if (extreme)
-        return Stretcher (audio, correction).render (timing, loudness);
-    return render (audio, Splicer (audio, correction).plan (timing, loudness));
+        return Stretcher (audio, correction, rules).render (timing, loudness);
+    return render (audio, Splicer (audio, correction, rules).plan (timing, loudness));
 }
 
 } // namespace julienne::guitar

@@ -48,6 +48,7 @@ A new decision gets the next number at the end and a line in the index. A replac
 | D38 | T | Recordings up to half an hour | Holds |
 | D39 | T | Changes are marked on the paper | Holds |
 | D40 | T | Save and Save As, with icons | Holds |
+| D41 | T | The grid has a stretcher of its own | Holds, the owner has not approved the sound yet |
 
 ### D1. Two products in one repository, with one dev release
 28 December, `e1f5316`. Tahdistin uses Julienne's reading of files, its stretcher, build and installer. Each keeps a version, ID, look, guide and page of its own. The price: a merge for one makes a new dev build of both.
@@ -208,3 +209,7 @@ Status: holds.
 ### D40. Save and Save As, with icons
 31 December, version 0.6.0. **Owner.** In the app only: FL Studio keeps Send to Playlist. Chosen while building: the icons keep their words; Save goes on with the file that it or Save As wrote, never the loaded recording; a file that is dragged out or sent to the Playlist is always a new one, since another program goes on using it.
 Status: holds.
+
+### D41. The grid has a stretcher of its own
+31 December, version 0.6.1. **Owner,** after using 0.6.0: quantized clips had artifacts and the stretching was not smooth. Julienne's stretcher starts afresh at each hit. In a riff that rings on, its waves did not fit the recording at the next strum, and the 7 ms fade between them is the likeliest cause of the thumps. `guitar/Bridge.cpp` turns every partial on the way so that it arrives in phase. Finished projects keep the old sound behind `stretchedBefore`, until their beat is looked for again.
+Status: holds, the owner has not approved the sound yet.

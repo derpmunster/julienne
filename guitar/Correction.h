@@ -58,12 +58,19 @@ struct Correction
     bool loudness = false;          // false: the bars are too different to tell what is too loud, so every gain is 0. gridGain is always there
 };
 
+/** Projects keep the sound that they were finished with. So whoever opens an old one asks for the rules of its time. */
+enum class Rules
+{
+    upTo031,        // no answer to a count that the strums don't keep to, and on the grid the nearest place wins
+    upTo060,        // loose sixteenths were often taken for sixths of a beat, and a strum whose place on the grid was taken had none
+    now
+};
+
 /** songBpm = the tempo that the take has to fit, 0 for its own. Whether to trust a reading that isn't sure is up to
     whoever asks; a click on it is a yes. So there is an answer to every count, also to one that the strums don't keep to:
     then they stay where they are between the beats, and only the tempo gets even.
-    grid = how many strict places a beat has, 2, 3 or 4; 0 = whatever this player uses.
-    asBefore: as up to 0.3.1, for projects from then: no answer to such a count, and on the grid the nearest place wins. */
-Correction findCorrection (const AudioData&, const std::vector<Strum>&, const Reading&, double songBpm = 0.0, bool asBefore = false, int grid = 0);
+    grid = how many strict places a beat has, 2, 3 or 4; 0 = whatever this player uses. */
+Correction findCorrection (const AudioData&, const std::vector<Strum>&, const Reading&, double songBpm = 0.0, Rules = Rules::now, int grid = 0);
 
 /** The strums in there keep the timing and the loudness that they were played with, among themselves. As a whole they go along
     with the first of them, so that what comes after still fits. Seconds. */

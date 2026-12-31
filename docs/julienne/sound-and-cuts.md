@@ -50,5 +50,5 @@ The owner found on 26 December that 128 to 98 BPM was "not as good as hoped". `0
 - At the loop's own tempo and pitch still bit for bit (`recorded`), with a hit exactly on its beat (`time`).
 - Slower and faster, pitch up and down, reversed slices, a wash, a held chord, one slice alone and the whole loop.
 - Load and memory (`budget`, `instrument_budget`), and 500 ms for loading four bars.
-- Tahdistin: The grid.
+- Tahdistin: The grid in projects up to 0.6.0.
 - Guide and README if a promise changes; a clip before and after for the owner.
