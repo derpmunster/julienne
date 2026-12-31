@@ -50,7 +50,7 @@ juce::String Keeper::open()
 Keeper::Mark Keeper::mark() const
 {
     const auto o = session.outcome();
-    return { session.edition(), o != nullptr ? o->order : -1, o != nullptr && o->preliminary, session.hasWav() };
+    return { session.edition(), o != nullptr ? o->order : -1, o != nullptr && o->preliminary, session.hasWav(), session.savedAs() };
 }
 
 void Keeper::look()

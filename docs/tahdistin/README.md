@@ -32,7 +32,7 @@ An editor for whole recorded guitar takes (the name is Finnish for pacemaker): r
 9. **The judging set is for totals only.** The takes listed in `tests/guitar/GuitarSet.h` are never looked at or tuned on ([how](hearing-and-correcting.md#the-two-sets)).
 10. **A count that is not sure says so.** Licks never claim to be sure.
 11. **Windows' own sound only.** ASIO would need an agreement with Steinberg.
-12. **Exactly one thing is filled with blue: what to do next.** Red means recording, too loud or something wrong. Text is 16 px or larger, and nothing is told by color alone. The four big buttons are the owner's choice (pull request 22).
+12. **Exactly one thing is filled with blue: what to do next.** Red means recording, too loud or something wrong, and green (`ink::changed`) that something was changed there. Text is 16 px or larger, and nothing is told by color alone. The four big buttons are the owner's choice (pull request 22).
 
 ## How a take becomes sound
 
@@ -61,7 +61,7 @@ Threads: message (Session, Window), loader (files, FLAC), workshop, audio (`Play
 - **FL project:** 4 bytes of size, mark `TAHT`, a checksum, then a JUCE tree `Tahdistin`: the nine settings, `grid`, `purpose`, `habit`, `stoppedBySending`, and `Take` with cuts, noise, count, strums and the recording as `flac`.
 - **App:** `%LOCALAPPDATA%\Tahdistin\Latest take\`, the state and the FLAC as two files; its settings beside that folder.
 - **Shared by the app and all plugins:** `%APPDATA%\Tahdistin\Preferences.xml`, with the user's own purposes.
-- **Saved takes:** the folder Tahdistin in the user's Documents.
+- **Saved takes:** the folder Tahdistin in the user's Documents, or where Save As put them. `savedAs` in `Take` is the file that Save writes over.
 
 ## Known faults and limits, not fixed
 

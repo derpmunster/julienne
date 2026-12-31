@@ -46,6 +46,8 @@ A new decision gets the next number at the end and a line in the index. A replac
 | D36 | T | Windows decodes phone recordings and encodes MP3 | Holds |
 | D37 | T | FL's Stop also ends listening in the window | Holds |
 | D38 | T | Recordings up to half an hour | Holds |
+| D39 | T | Changes are marked on the paper | Holds |
+| D40 | T | Save and Save As, with icons | Holds |
 
 ### D1. Two products in one repository, with one dev release
 28 December, `e1f5316`. Tahdistin uses Julienne's reading of files, its stretcher, build and installer. Each keeps a version, ID, look, guide and page of its own. The price: a merge for one makes a new dev build of both.
@@ -197,4 +199,12 @@ Status: holds.
 
 ### D38. Recordings up to half an hour
 31 December, `83b202b`, for Find takes. It was ten minutes.
+Status: holds.
+
+### D39. Changes are marked on the paper
+31 December, version 0.6.0. **Owner,** after using 0.5.0: users should see where they have made changes. Green, with a word on each, since nothing is told by color alone; blue and red keep their meanings. Cuts get their labels first, because what is gone can't be seen otherwise.
+Status: holds.
+
+### D40. Save and Save As, with icons
+31 December, version 0.6.0. **Owner.** In the app only: FL Studio keeps Send to Playlist. Chosen while building: the icons keep their words; Save goes on with the file that it or Save As wrote, never the loaded recording; a file that is dragged out or sent to the Playlist is always a new one, since another program goes on using it.
 Status: holds.

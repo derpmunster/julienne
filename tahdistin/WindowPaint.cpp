@@ -52,6 +52,11 @@ void Window::layOut()
     juce::TextButton* const big[] { &clean, &find, &quantize, &send };
     for (int i = 0; i < 4; ++i)
         big[i]->setBounds (bigX (i), bigY, bigWidth, 56);
+    if (host.isApp())                           // Save and Save As share the last place
+    {
+        send.setBounds (bigX (3), bigY, 119, 56);
+        saveAs.setBounds (bigX (3) + 125, bigY, bigWidth - 125, 56);
+    }
     cleanMore.setBounds (bigX (0) - 7, 506, bigWidth + 14, 24);
     quantizeMore.setBounds (bigX (2) - 7, 506, bigWidth + 14, 24);
     sendMore.setBounds (bigX (3) - 7, 506, bigWidth + 14, 24);
@@ -341,13 +346,15 @@ void Window::paintPanel (juce::Graphics& g)
             {
                 if (canWriteMp3())
                 {
-                    say ("Save as", leftX, y + 8, 90, 18.0f);
+                    say ("Kind", leftX, y + 8, 90, 18.0f);
                     say (juce::String ("MP3 is small enough to send. WAV keeps every detail.") + (isSaved() ? " The other kind is saved beside this one when you press it." : ""), leftX, y + 56, 470);
                 }
                 else
                     say ("It is saved as a WAV, which keeps every detail. Your recording stays as it is.", leftX, y, 470, 18.0f);
-                say ("In Documents, in the folder Tahdistin", rightX, y, 500, 20.0f, true);
-                say (isSaved() ? file.getFileName() + ", " + juce::File::descriptionOfSizeInBytes (file.getSize()) : juce::String ("Press Save, or drag it from there into another program."), rightX, y + 34, 500);
+                const juce::File folder = isSaved() ? file.getParentDirectory() : session.savedAs() != juce::File() ? session.savedAs().getParentDirectory() : Session::standardFolder();
+                say (folder == Session::standardFolder() ? juce::String ("In Documents, in the folder Tahdistin") : "In the folder " + folder.getFileName(), rightX, y, 500, 20.0f, true);
+                say (isSaved() ? file.getFileName() + ", " + juce::File::descriptionOfSizeInBytes (file.getSize()) : session.savedAs() != juce::File() ? "Save puts your changes into " + session.savedAs().getFileName() + ". Save As makes another file."
+                                    : juce::String ("Press Save, or Save As to choose the name and the place."), rightX, y + 34, 500);
             }
             else
             {

@@ -38,6 +38,7 @@ namespace ink
     const juce::Colour dashes   { 0xff7f898e };
     const juce::Colour waiting  { 0xff6b757a };         // an amount that isn't used yet
     const juce::Colour pace     { 0xff1660b8 };
+    const juce::Colour changed  { 0xff146b55 };         // where something was changed. A word or a shape says so too
     const juce::Colour record   { 0xffc02a1e };
 }
 
@@ -53,6 +54,8 @@ juce::Path heartbeat (juce::Rectangle<float> area);
       card     a line of explanation under its name
       tick     a box with a tick, and the name behind it
       plain    only words
+      chip     a small one in a crowd; best: with a star
+      disk     a disk before its name; with a pen if it says "as"
       amount   a slider as a row of pulses; live: it does something now; pacing: in blue
     What is on has a tick as well, so nothing is said by colour alone. */
 class CaseLook final : public Look

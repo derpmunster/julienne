@@ -97,17 +97,21 @@ void Host::beforeReplacing (std::function<void()> go)
         return go();
     if (std::exchange (asking, true))
         return;
+    // Into the file that Save has for this take, if it has one.
+    const juce::File known = session.savedAs();
+    const bool again = known.hasFileExtension ("wav") && known.getParentDirectory().isDirectory();
+    const juce::String place = again ? known.getFullPathName() : Session::standardFolder().getFullPathName();
     ask ("Save " + take->name + " first?",
          "It isn't saved as a WAV yet. Once there is a new take, only Undo brings this one back, and only until you close Tahdistin.\n\n"
-         "Save puts it in " + Session::standardFolder().getFullPathName() + ".",
+         "Save puts it in " + place + ".",
          { "Save", "Don't save", "Cancel" },
-         [self = juce::WeakReference<Host> (this), go = std::move (go)] (int answer)
+         [self = juce::WeakReference<Host> (this), go = std::move (go), known, again, place] (int answer)
          {
              if (self == nullptr)
                  return;
              self->asking = false;
-             if (answer == 0 && self->session.writeWav (Session::standardFolder()) == juce::File())
-                 self->session.complain ("The WAV couldn't be written to " + Session::standardFolder().getFullPathName() + ".");
+             if (answer == 0 && ! (again ? self->session.writeWavAs (known) : self->session.writeWav (Session::standardFolder()) != juce::File()))
+                 self->session.complain ("The WAV couldn't be written to " + place + ".");
              else if (answer == 0 || answer == 1)
                  go();
          });

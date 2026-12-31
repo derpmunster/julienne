@@ -2,7 +2,7 @@
   ==============================================================================
     Julienne - OpenDialog.h
 
-    The system's dialog for choosing a loop.
+    The system's dialogs for choosing a loop, and for the name of a new file.
 
     On Windows this is not JUCE's. Until JUCE's dialog has come to its very end the
     plugin's window ignores every click and drop, and that end includes Windows
@@ -30,12 +30,17 @@ public:
         If a dialog is open already, that one comes to the front. filter: "*.wav;*.mp3" */
     void show (juce::Component& owner, const juce::String& title, const juce::String& filter, std::function<void (const juce::File&)> chosen);
 
+    /** The same for a name to save under. It begins with the one suggested, and asks before another file is replaced.
+        kinds: "WAV", "MP3", each with its ending in small letters. The name that arrives has one of them. */
+    void showSave (juce::Component& owner, const juce::String& title, const juce::File& suggested, const juce::StringArray& kinds, std::function<void (const juce::File&)> chosen);
+
     /** Without choosing anything. */
     void close();
 
 private:
    #if JUCE_WINDOWS
     struct State;
+    void begin (juce::Component& owner, std::shared_ptr<State>);
     std::shared_ptr<State> state;
    #else
     std::unique_ptr<juce::FileChooser> chooser;

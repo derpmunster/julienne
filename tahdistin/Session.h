@@ -127,6 +127,8 @@ public:
     void keepAllTakes();
     /** Which one is kept. -1 = none, or it was cut since. */
     int keptTake() const noexcept { return now.kept >= 0 && now.cuts == now.keptAs ? now.kept : -1; }
+    /** What was cut, silenced, faded or left as played, for the paper. */
+    std::vector<Change> changesMade() const;
     /** Where one of them is, as long as all are there. */
     Selection placeOfTake (int) const;
 
@@ -216,6 +218,13 @@ public:
     //==============================================================================
     /** The finished take as a WAV that begins on a bar. Empty if it can't be written. */
     juce::File writeWav (const juce::File& folder);
+    /** The same, over whatever has that name. What was there stays if it can't be written. */
+    bool writeWavAs (const juce::File&);
+    /** A name in that folder that nothing has yet. */
+    juce::File freeName (const juce::File& folder, const juce::String& ending) const;
+    /** The file that Save keeps up to date, if this take has one. Never the recording that was loaded. */
+    juce::File savedAs() const { return savedFor != nullptr && savedFor == now.source ? savedFile : juce::File(); }
+    void setSavedAs (const juce::File& f) { savedFile = f; savedFor = now.source; if (onEdit) onEdit(); }
     static juce::File standardFolder();
     /** Cut, counted or cleaned by hand since it came in. The settings don't count: the next take gets them too. */
     bool isWorkedOn() const;
@@ -328,6 +337,8 @@ private:
     std::atomic<int> wanted { 0 };
 
     int changes = 0;
+    juce::File savedFile;
+    std::shared_ptr<const Source> savedFor;
     int edits = 0, editsInWav = -1;                 // of the take alone, to know which of them a WAV has
 
     std::shared_ptr<const Outcome> shown;

@@ -13,7 +13,7 @@ The versions people get are on eetusalin.fi. How a file gets from `dev` to the w
 1. **Settle what is in it:** `git log --oneline <commit of the last version>..main -- engine app ui fl` for Julienne; add `guitar tahdistin standalone` for Tahdistin. Changes of `engine/` belong to both.
 2. **The number,** one line each in `CMakeLists.txt`: `project (Julienne VERSION ...)`, `set (TAHDISTIN_VERSION ...)`. DLL, app and CI's installer step read them there, the last with a pattern, so keep the spelling: digits and dots only. Each product counts by itself. Never give a build with other content the number of one that is on the website: Windows shows only the number.
    - Julienne: `main` is newer than what was first called 0.0.10 (`27c9654` changed the sound). The next number is OPEN (Q2), 0.0.11 recommended.
-   - Tahdistin: whether 0.5.0 goes out before the owner has tried it is OPEN (Q3).
+   - Tahdistin: whether 0.6.0 goes out before the owner has tried it is OPEN (Q3).
 3. **Texts:** README table, the guide, pictures ([windows](windows.md#look-at-it)), `installer/windows/README.txt` if installing by hand changed.
 4. **Pull request** without `[skip ci]`. Wait for Windows; it takes the pictures, builds both Setup files, installs them, and updates over one made with the number 0.0.1.
 5. **Ask the owner** with the Setup file from that run (`Windows-x64` among its files), what changes in old projects, and what nobody has tried.

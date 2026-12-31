@@ -51,6 +51,8 @@ public:
     std::function<void (Setting)> onSetting;                // changed here, by hand
     /** Asks for the name of a purpose that is made of the amounts as they are now. */
     void nameOwn();
+    /** What Save As does once the name is chosen. Save goes on with that file. */
+    void saveAsFile (const juce::File&);
     juce::String message() const;                           // the line above the paper: what came of it, and what is next
     juce::String explanation() const;                       // the line at the bottom: what is under the mouse
     Trace& paper() noexcept { return trace; }
@@ -103,7 +105,9 @@ private:
     void pressRecord();
     void replaceTake (std::function<void()>);
     void save();
-    juce::File write();
+    juce::String write (const juce::File&);
+    juce::File target() const;
+    bool saveTo (const juce::File&, const juce::String& text);
     void pressLevel();
     void followLevel();
     void pressClean();
@@ -123,7 +127,8 @@ private:
     void turn (Field&, Setting);
     void toggle (Setting, bool on);
     void reported (Setting);
-    void saveAs (bool asMp3);
+    void chooseName();
+    void chooseKind (bool asMp3);
     void travel (bool back);
 
     void open (Panel);
@@ -165,7 +170,7 @@ private:
     juce::TextButton remove { "Delete" }, silence { "Silence" }, fadeIn { "Fade in" }, fadeOut { "Fade out" }, keep { "Keep only this" }, noiseHere { "This is only noise" }, leave { "Leave as played" };
 
     // The four, and what stands below each
-    juce::TextButton clean { "Clean" }, find { "Find the beat" }, quantize { "Quantize" }, send { "Save" };
+    juce::TextButton clean { "Clean" }, find { "Find the beat" }, quantize { "Quantize" }, send { "Save" }, saveAs { "Save As" };
     juce::TextButton cleanMore, quantizeMore, sendMore, tapButton { "Tap" };
     juce::Label bpm;
 
@@ -203,6 +208,8 @@ private:
     double cutSeconds = 0.0;                                // by the last Delete
     std::shared_ptr<const Source> source;                   // the take that the window knows about
     juce::File file;                                        // that was written last
+    struct Written { juce::File file; int edition; };
+    std::vector<Written> writes;                            // all of this take that were
     std::shared_ptr<const Outcome> zoomedFor;
     int take = -1;                                          // the one that is looked at
     const FoundTakes* takesSeen = nullptr;                  // only to notice new ones
