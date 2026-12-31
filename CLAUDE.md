@@ -28,6 +28,8 @@ C++20, CMake, JUCE and the FL SDK headers at pinned versions, downloaded by CMak
 
 ## Rules for both products
 
+**When a request goes against one of these rules,** the owner's too, change nothing yet. Say what would be lost, offer the nearest safe way, and go on only after a second yes. (Owner, 2026-12-31.)
+
 Each product has more of its own in its README. "No test" means that only you can catch the mistake.
 
 1. **FL parameters are only ever added at the end,** and a released one keeps its place, range and meaning. FL Studio stores automation by number. Guard: only a few places are tested, see the parameter playbooks.
