@@ -70,7 +70,7 @@ Then run `python3 tools/check_docs.py`: dead paths, missing symbols, files over 
 
 ## Relatives
 
-- **ÄfÄX** (`derpmunster/afax`): the patterns of the FL wrapper, `fl/version.rc.in`, the installer, the built-in runtime and the dev release came from there and were adapted. Nothing is kept in step, but a fault in one may be in the other.
+- **ÄfÄX** (`derpmunster/afax`): the patterns of the FL wrapper, `fl/version.rc.in`, the installer, the built-in runtime and the dev release came from there and were adapted. Nothing is kept in step, but a fault in one may be in the other, and in Poljin, whose wrapper and installer are close to ÄfÄX's.
 - **No other product uses this engine.** `engine/Simd.h` only shares its name with a file of TapparSAW and NiilBongo.
 - **Inside this repository** `fl/JulienneFl.cpp` and `fl/TahdistinFl.cpp` repeat the helpers `copyText`, `fromFl`, `readAll` and `showMenu`: mend a fault in both.
 - Fixes to copied code are carried over by hand (owner, 2026-12-31). Name in your report the products that a fix may concern.
