@@ -19,7 +19,6 @@ What is out, what is open and what waits for the owner, for both products. As of
 | Q2 | Julienne: the next number | 0.0.11, since `main` sounds different from the first 0.0.10 | The next build for the website |
 | Q3 | Tahdistin: does 0.6.1 go out before or after the owner has tried it? The owner used 0.5.0 on 31 December and asked for the marks and for Save As. Nobody has reported a try in real FL Studio, with a guitar through a sound card, or with a phone's recording | After: those three first | Its first public version with the app |
 | Q4 | Tahdistin: do cleaning, moved strums and the amounts of the four purposes sound right? They were measured, not heard | Keep the amounts until then | Whether they may be tuned |
-| Q6 | Tahdistin: does The grid sound right with its new stretcher? Measured, not heard | Wait for the owner's ears | Whether 0.6.1 can go to the website |
 | Q5 | How does a build get from `dev` to the website, and who does it? | The owner tells it once, and it goes into the release playbook | The last step of a release |
 
 Not reported by the owner so far, for Julienne: tempo guess, Send to Piano roll, moving cuts, Reverse, fades.
