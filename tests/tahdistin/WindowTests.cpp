@@ -344,15 +344,15 @@ void testTasks()
         b.settle();
         check (files().size() == before.size() + 1 && after[0].getSize() < had && b.says().startsWith ("Saved again"), "and goes into the same file: %s", b.says().toRawUTF8());
         const juce::File named = juce::File::createTempFile (".wav");
-        const auto small = after[0].getSize();
+        const auto half = after[0].getSize();
         b.window.saveAsFile (named);
         b.settle();
-        check (named.getSize() == small && b.session.savedAs() == named && b.says().startsWith ("Saved as " + named.getFileName()), "Save As: %s", b.says().toRawUTF8());
+        check (named.getSize() == half && b.session.savedAs() == named && b.says().startsWith ("Saved as " + named.getFileName()), "Save As: %s", b.says().toRawUTF8());
         b.mouse.press ("undo");
         b.settle();
         b.mouse.press ("send");
         b.settle();
-        check (named.getSize() == had && after[0].getSize() == small, "and Save goes on with that one");
+        check (named.getSize() == had && after[0].getSize() == half, "and Save goes on with that one");
         const auto original = file.getSize();
         b.window.saveAsFile (file);
         check (file.getSize() == original && b.says().contains ("recording itself"), "but never over the recording: %s", b.says().toRawUTF8());
