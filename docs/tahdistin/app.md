@@ -13,7 +13,7 @@ Read this before you change `standalone/`, recording, `Player`, or what files ar
 
 ## What must hold
 
-- **One side of the card at a time, soon neither.** Nothing that comes in is heard, and each side keeps the sample rate it has in Windows.
+- **One side of the card at a time, soon neither.** Nothing that comes in is heard (`Player::keepInputSilent`, called by `SoundCard`, is the second safeguard; no test looks at it alone), and each side keeps the sample rate it has in Windows.
 - **An input that is not connected is never replaced.** Nobody wants a whole take from the wrong microphone. A missing output is replaced.
 - **Our own input stays:** JUCE's holds about 20 ms and lost pieces when the computer stalled for 25 ms; ours lets Windows keep up to a second (`59a4bed`). JUCE's is used only where ours can't be: two inputs with one name, or an odd format.
 - **`Player::process` allocates nothing, waits for nothing, reads no files.**

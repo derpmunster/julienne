@@ -28,7 +28,10 @@ Every GuitarSet take begins on beat 1 at 0 s, so a finder that hears nothing loo
 
 1. Reproduce it. `build/julienne_quantize FOLDER take.wav` writes six files for each take to listen to: as played, 50 % and 100 % and the grid with a click, the last two again without. `--bpm N` gives the tempo, `--suggestion N` another count. For a take whose strums don't keep to the count it writes nothing and says "not understood".
 2. Measure the adjusting set before and after.
-3. **Decide what happens to finished songs.** Strums and counts are saved, so `guitar/Strums.cpp`, `guitar/Beats.cpp` and `guitar/Short.cpp` (its counting) reach only takes that are counted anew. Correction, joins, the grid, cleaning and the takes found in a recording are worked out again whenever a project opens. If their result changes, either the owner agrees that finished songs change, or you keep the old way: a saved mark in `Moment` whose missing key means "old", passed down as `asBefore` is. That one stays: it keeps projects up to 0.3.1.
+3. **Decide what happens to finished songs.** Strums and counts are saved, so `guitar/Strums.cpp`, `guitar/Beats.cpp` and `guitar/Short.cpp` (its counting) reach only takes that are counted anew. Correction, joins, the grid, cleaning and the takes found in a recording are worked out again whenever a project opens. If their result changes, either the owner agrees that finished songs change, or you keep the old way: the next value in `Rules` (`guitar/Correction.h`), before `now`.
+   - There now: `upTo031` and `upTo060`, chosen in `Session::order` by the marks `countedBefore` and `stretchedBefore` ([what each keeps and what ends it](saved-state.md#marks-for-an-old-sound)). Both stay.
+   - To add one: a mark in `Moment`, saved and read, whose missing key means "old" for a finished take; a line in `order()`; cleared in `askAgain` and `sameAsLast`. Then read every comparison with `Rules::now`: what the newest old projects should keep doing as today must not fall to the older way.
+   - A test like "a project from 0.6.0" in `tests/tahdistin/SessionTests.cpp`.
 4. `ctest --test-dir build -R "guitar|tahdistin"`. The session tests compare a project with the code of today, so they do not notice that every project changed alike.
 5. When the round is done: `build/julienne_guitar_tests guitarset --gate`. Gate 1 needs at least 28 of 34 right with a click and at most 2 wrong while sure; `guitar/README.md` has it at 33 and 0. The exit code is 0 either way: read the line.
 6. New numbers with the date into [guitar/README.md](../../guitar/README.md).
@@ -38,7 +41,7 @@ Every GuitarSet take begins on beat 1 at 0 s, so a finder that hears nothing loo
 - `findBeats` says when it is unsure, and licks are never sure: nobody checks a wrong count that claims to be sure before pressing Quantize.
 - 3/4 and 6/8 have the same strums: the other one is always offered.
 - The song's tempo counts only if the take was recorded with it, is close to it by itself, or is a lick. One 17 % off once gave a wrong count that claimed to be sure (pull request 9).
-- `findCorrection` answers every count that a person picks, except with `asBefore`.
+- `findCorrection` answers every count that a person picks, except with `Rules::upTo031`.
 - Every attack is the recording's own, from 3 ms before a strum to 24 ms after it. Nothing is stretched, except on The grid.
 - `findEnds` keeps too much when in doubt, and says `unclear` when the noise is as loud as the playing.
 - Cleaning moves no sample.

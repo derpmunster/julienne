@@ -32,6 +32,14 @@ Tried on 2026-12-31 in a throwaway copy, steps 1 to 3 with a setting that does n
 
 **Check:** in a full build, `ctest --test-dir build -R tahdistin` passes, and a project saved before your change sounds the same.
 
+## Split a released setting in two (as Hum out of Noise would be)
+
+Worked out from the code, not tried. Noise drives both: `removeHum` in `tahdistin/Clean.cpp` takes away `min (1, 2 x noise)` of the hum, so from 50 % on all of it.
+
+1. The old setting keeps its number, key and range, and one of the two jobs. The new one goes last, as above, and gets a field of its own in `clean::Amounts`.
+2. Without its key, `restore` gives the new one what the old one did: here `min (1, 2 x noise)`, not a fixed value. The same for users' own purposes in `Preferences.xml`.
+3. **Old automation moves only the old setting,** and nothing tells an old clip from a new one. If a finished song should keep both, save a mark, missing in old projects, by which the new one follows the old until somebody turns it.
+
 ## Add something that a take remembers (as `grid`, `asPlayed`)
 
 1. A field in `Moment` in `tahdistin/Session.h`, with a default that means "as before". Undo then has it by itself.
@@ -45,6 +53,8 @@ Tried on 2026-12-31 in a throwaway copy, steps 1 to 3 with a setting that does n
 `habit` packs three switches and the beats in a bar into one number up to 63. A fourth switch needs a key of its own.
 
 ## Purposes
+
+The names in `tahdistin/Purposes.cpp` are [saved keys](saved-state.md#keys-whose-names-mislead).
 
 `standardPurposes` in `tahdistin/Purposes.cpp` has the four. A purpose only sets where the amounts start and what comes next.
 

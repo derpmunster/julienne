@@ -34,13 +34,14 @@ There is no switch for an older sound. If the owner wants one, save a number wit
 5. Real drummers, if you have a folder of the Groove MIDI Dataset (outside the repository): `build/julienne_tests drummers groove/drummer1`.
 6. Tahdistin's grid uses the same voices: `ctest --test-dir build -R "guitar|tahdistin"`.
 
-The owner found on 26 December that 128 to 98 BPM was "not as good as hoped". `0537e1e` of the same day keeps up to 100 ms of each hit as recorded instead of 30; whether that solved it is OPEN (Q1). Only the owner's ears can close it.
+The owner found on 26 December that 128 to 98 BPM was "not as good as hoped". `0537e1e` of the same day keeps up to 100 ms of each hit as recorded instead of 30 (`SliceVoice::restartLayers`); whether that solved it is OPEN (Q1). Only the owner's ears can close it.
 
 ## Tempo and files
 
 - `guessTempo` in `engine/TempoGuess.cpp`: data in the file, then its name, then its length. Half or double is the usual mistake, and the window has buttons for it. Tests: `instrument_tempo`, `session` ("Files").
 - Formats and limits are in `LoopFile::fromDisk`: WAV, AIFF, MP3, FLAC, OGG, one minute. `LoopFile::extensions()` is the list for dialogs and drops, **and Tahdistin uses it too.** Messages for the user are the texts given to `failed`.
-- **Another format, or a longer loop** (`longestSeconds` in `app/LoopFile.h`): the texts that name them are in `LoopFile::fromDisk`, `DropZone` in `ui/Window.cpp`, `Session::unreadable` and `tahdistin/Trace.cpp`, and in both guides. A longer loop also meets the 16 MB limit and the 50 MB of memory.
+- **Another format:** `LoopFile::extensions()`, and the texts in `LoopFile::fromDisk`, `DropZone` in `ui/Window.cpp`, `Session::unreadable` in `tahdistin/Session.cpp`, `tahdistin/Trace.cpp` and both guides.
+- **A longer loop** (`longestSeconds` in `app/LoopFile.h`): the texts in `LoopFile::fromDisk` and `DropZone`, and Julienne's guide. Tahdistin has a limit of its own. It also meets three limits of size: 16 MB of FLAC and 64 MB of saved state ([known faults](README.md#known-faults-not-fixed)), and 50 MB of memory.
 - The loader adds 0.75 s of silence after the loop; `recorded` is the length without it.
 - What is analyzed, played and saved is the same whole-number sound (`app/Pcm.h`): keep it so, or a project opens with other slices than it was saved with.
 

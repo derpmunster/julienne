@@ -35,7 +35,7 @@ xvfb-run build-all/tahdistin_screenshot app 2 song=110 load=take.wav wait press=
 
 Julienne: picture, loop, scale, `shapes` or `all` for a window at work, number of slices (its own help calls that "slices to the beat", which is out of date). Tahdistin: `app` or `fl`, scale, then steps, listed at the top of `tools/TahdistinScreenshot.cpp`; it stops at a step that it cannot do. Both overwrite the picture. Not run for these notes: they need the full build.
 
-`docs/window.png`, `docs/tahdistin-window.png`, `docs/tahdistin-app-window.png` and `docs/tahdistin-takes.png` are in the README. Use made-up or synthesized sounds in pictures, never somebody's recording. How the present pictures were made is not recorded for Julienne.
+`docs/window.png`, `docs/tahdistin-window.png`, `docs/tahdistin-app-window.png`, `docs/tahdistin-takes.png` and `docs/tahdistin-changes.png` are in the README. Use made-up or synthesized sounds in pictures, never somebody's recording. How the present pictures were made is not recorded for Julienne.
 
 Fonts are in `assets/fonts/`, built in by `CMakeLists.txt`. Another one needs its license there and in `THIRD_PARTY_NOTICES.md`, and `installer/art/make_art.js` draws with them too.
 
