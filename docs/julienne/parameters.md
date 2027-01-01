@@ -36,7 +36,14 @@ First decide to whom it belongs: Punch and Tails stay when another loop is loade
 
 ## Something for each slice (as Attack or Reverse)
 
-It goes into `Shape` in `engine/Loop.h`, and FL cannot automate it. An **untouched slice is not stored** (unless All was used), so it opens with whatever `Shape` has as defaults then: another default for attack, decay or reverse would change every old project. No test notices a changed default (tried with `decayCurve`). A new field needs a default that changes nothing, a line in `toProject` and one in `fromProject` in `app/Session.cpp`, with the default when the key is missing. `Shape` is compared with `operator==`, so undo and saving see a new field by themselves.
+It goes into `Shape` in `engine/Loop.h`, and FL cannot automate it. An **untouched slice is not stored** (unless All was used), so it opens with whatever `Shape` has as defaults then: another default for attack, decay or reverse would change every old project. No test notices a changed default (tried with `decayCurve`). `Shape` is compared with `operator==`, so undo and saving see a new field by themselves.
+
+1. **The field goes last in `Shape`,** since tests fill it by position, with a default that changes nothing.
+2. **Saving,** in `app/Session.cpp`: a line in `toProject` and one in `fromProject`. A missing key read as `t["key"]` gives 0; where the default is not 0, use `getProperty` with it, as the curves do.
+3. **Setter:** through `Session::shape`, as `setAttack`. It does undo, All and rebuilding; clamp the value.
+4. **Sound:** `Instrument::begin` copies the slice's `Shape` when a note starts. Use it there, or in `Instrument::renderSlot` while the note sounds, for reversed slices too. `Instrument::shapeSound` **returns early without attack and decay**, and only after that return counts `played`: a field used there needs its own condition.
+5. **Window:** the field and `showShape` in `ui/Window.cpp`; `ui/Slices.cpp` if it is drawn.
+6. **Tests:** `testShapes` in `tests/InstrumentTests.cpp` and in `tests/SessionTests.cpp`, and the shapes in `tests/WindowTests.cpp`.
 
 ## A complete answer or change also covers
 

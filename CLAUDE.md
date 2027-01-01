@@ -16,6 +16,7 @@ C++20, CMake, JUCE and the FL SDK headers at pinned versions, downloaded by CMak
 | Change how Julienne cuts, stretches, guesses tempo or loads files | [docs/julienne/sound-and-cuts.md](docs/julienne/sound-and-cuts.md) |
 | VST3, standalone or Mac for Julienne | [docs/julienne/formats.md](docs/julienne/formats.md) |
 | Anything in Tahdistin | [docs/tahdistin/README.md](docs/tahdistin/README.md) |
+| A saved key of Tahdistin, or an old project that sounds old after an update | [docs/tahdistin/saved-state.md](docs/tahdistin/saved-state.md) |
 | Add a Tahdistin setting, something saved with a take, or a purpose | [docs/tahdistin/settings.md](docs/tahdistin/settings.md) |
 | Change how Tahdistin hears, corrects, cleans or trims | [docs/tahdistin/hearing-and-correcting.md](docs/tahdistin/hearing-and-correcting.md) |
 | The app: recording, sound card, keeping the take | [docs/tahdistin/app.md](docs/tahdistin/app.md) |
@@ -64,6 +65,7 @@ That leaves out all of `app/`, `ui/`, `fl/`, `standalone/`, both sessions and bo
 | Anything a user notices | `README.md`, the guide ([how](docs/playbooks/release.md#the-guides)), pictures in `docs/` |
 | A part, thread, saved key or parameter | The product's README; its playbook if the steps changed |
 | How well strums and beats are found | `guitar/README.md`, with the date |
+| Something replaced or renamed | Every text that `git grep -n` finds for the old name, the old way and the last version's number, in `docs/` and `guitar/` too |
 | A decision, by the owner or by measurement | [docs/DECISIONS.md](docs/DECISIONS.md) |
 | A mistake that cost time | [docs/TRAPS.md](docs/TRAPS.md) |
 | Merged, released, or a question answered | [docs/STATUS.md](docs/STATUS.md) |

@@ -12,6 +12,8 @@ What went wrong before, or would, how it shows, and what to do instead. Search i
 
 **T4. Finished songs sound different after an update.** The engine, the correction and the cleaning are worked out anew when a project opens. Tests compare with today's code and see nothing. What is saved: cuts (J); strums and counts (T). What to do: [J](julienne/sound-and-cuts.md#what-reaches-old-projects), [T](tahdistin/hearing-and-correcting.md#steps).
 
+**T29 (T). An update changes nothing in an old project.** On purpose: a finished take keeps its old sound by saved marks. Find the beat does not end that once there is a count, it only shows it. What does, and for whom: [saved-state](tahdistin/saved-state.md#marks-for-an-old-sound).
+
 **T5 (J). A loop is gone from a project, with "Not found" and a path.** Its FLAC was over 16 MB, so only the path was saved, and the file has moved. Bring the file back **before** the project is saved again: saving without it loses the cuts.
 
 **T6 (J). Double-click on Loop tempo gives 120.** The project was opened from its FLAC, which does not say what tempo was found. Known fault; Undo helps.

@@ -29,7 +29,7 @@ A new decision gets the next number at the end and a line in the index. A replac
 | D19 | J | Send to Piano roll only adds notes | Holds |
 | D20 | J | Slate, off-white and orange | Holds |
 | D21 | T | The player's own pattern is the goal, not a grid | Holds |
-| D22 | T | A strict grid as a second goal | Holds |
+| D22 | T | A strict grid as a second goal | Holds; its stretcher replaced by D41 |
 | D23 | T | Strums are moved by joins, not by stretching | Holds |
 | D24 | T | Strums are found by new notes, not by sudden noise | Holds |
 | D25 | T | A trimmed recording begins on a beat | Holds |
@@ -49,6 +49,7 @@ A new decision gets the next number at the end and a line in the index. A replac
 | D39 | T | Changes are marked on the paper | Holds |
 | D40 | T | Save and Save As, with icons | Holds |
 | D41 | T | The grid has a stretcher of its own | Holds |
+| D42 | T | In the app the input is never heard | Holds |
 
 ### D1. Two products in one repository, with one dev release
 28 December, `e1f5316`. Tahdistin uses Julienne's reading of files, its stretcher, build and installer. Each keeps a version, ID, look, guide and page of its own. The price: a merge for one makes a new dev build of both.
@@ -135,8 +136,8 @@ Status: holds.
 Status: holds.
 
 ### D22. A strict grid as a second goal
-28 December, `f5a4020`. First called Extreme, and still so in code. Julienne's stretcher fills the gaps, since strums move too far for joins.
-Status: holds.
+28 December, `f5a4020`. First called Extreme, and still so in code. The gaps are stretched, since strums move too far for joins: up to 0.6.0 by Julienne's stretcher, since then as in D41.
+Status: holds, but for the stretcher.
 
 ### D23. Strums are moved by joins, not by stretching
 27 December, `d26e069`. Every attack stays the recording's own. Rejected: stretching, except for D22.
@@ -211,6 +212,12 @@ Status: holds.
 Status: holds.
 
 ### D41. The grid has a stretcher of its own
-31 December, version 0.6.1. **Owner,** after using 0.6.0: quantized clips had artifacts and the stretching was not smooth. Julienne's stretcher starts afresh at each hit. In a riff that rings on, its waves did not fit the recording at the next strum, and the 7 ms fade between them is the likeliest cause of the thumps. `guitar/Bridge.cpp` turns every partial on the way so that it arrives in phase. Finished projects keep the old sound behind `stretchedBefore`, until their beat is looked for again.
+31 December, version 0.6.1. **Owner,** after using 0.6.0: quantized clips had artifacts and the stretching was not smooth. Julienne's stretcher starts afresh at each hit. In a riff that rings on, its waves did not fit the recording at the next strum, and the 7 ms fade between them is the likeliest cause of the thumps. `guitar/Bridge.cpp` turns every partial on the way so that it arrives in phase. This replaces the stretcher of D22.
+In the same version, for both goals: loose sixteenths are no longer taken for sixths of a beat, a strum whose place is taken goes to the next free one, and leveling raises no strum beyond full scale. Real sextuplets played very loosely got worse ([guitar/README.md](../guitar/README.md)).
+Finished projects keep all of the old sound behind `stretchedBefore`, until they are counted anew; the button Find the beat alone does not do that ([saved-state](tahdistin/saved-state.md#marks-for-an-old-sound)).
 The owner approved the sound the same night, on a before and after of that riff.
+Status: holds.
+
+### D42. In the app the input is never heard
+29 December, `570299b`. A microphone would howl through the speakers. Two safeguards: only one side of the sound card is open at a time, and `Player::keepInputSilent`, called by `SoundCard`, mutes what comes in. Keep both. In FL Studio the plugin passes its input on, as an effect should.
 Status: holds.
